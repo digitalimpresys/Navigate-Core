@@ -29,7 +29,9 @@ export function createChart(container, { onFollowChange } = {}) {
   const trackEl = svg.querySelector('#track');
 
   const view = { cx: 0, cy: 0, scale: 70, follow: true };
-  const boat = { x: 0, y: 0, cog: 0, sog: 0, heading: 0 };
+  // cog/sog/heading: null quando non arrivano (o sono scaduti); stale = posizione non aggiornata.
+  const boat = { x: 0, y: 0, cog: null, sog: null, heading: null, stale: true };
+  const MOVING_MS = 0.5 * 0.514444;   // sotto mezzo nodo la rotta GPS non dice dove punta la barca
   let track = [];
   let ais = [];
   let nextWp = 1;
@@ -100,13 +102,27 @@ export function createChart(container, { onFollowChange } = {}) {
         <text class="ais-label" x="${px + 10}" y="${py + 16}">${a.name}</text>`;
     }
 
-    // Barca: vettore COG 10 minuti + sagoma orientata secondo la prua.
+    // Barca: vettore COG 10 minuti (solo con COG e SOG validi), sagoma orientata secondo la prua
+    // vera; senza prua, se la barca si muove, secondo il COG (scritto accanto); ferma e senza prua,
+    // un simbolo senza direzione.
     const [bx, by] = toScreen(boat.x, boat.y);
-    const vlen = (boat.sog * 1.943844 / 6) * view.scale;
-    s += `<g transform="translate(${bx} ${by}) rotate(${deg(boat.cog)})"><line class="cog-vec" x1="0" y1="0" x2="0" y2="${-vlen}"/></g>`;
-    s += `<g transform="translate(${bx} ${by}) rotate(${deg(boat.heading)})">
-      <circle r="22" fill="var(--accent)" opacity="0.15"/>
-      <path class="ownship" d="M0,-16 C6,-10 8,0 7,9 L5,14 L-5,14 L-7,9 C-8,0 -6,-10 0,-16 Z"/></g>`;
+    const moving = Number.isFinite(boat.cog) && Number.isFinite(boat.sog) && boat.sog >= MOVING_MS;
+    if (moving && !boat.stale) {
+      const vlen = (boat.sog * 1.943844 / 6) * view.scale;
+      s += `<g transform="translate(${bx} ${by}) rotate(${deg(boat.cog)})"><line class="cog-vec" x1="0" y1="0" x2="0" y2="${-vlen}"/></g>`;
+    }
+    const dir = Number.isFinite(boat.heading) ? boat.heading : (moving ? boat.cog : null);
+    const cls = boat.stale ? 'ownship stale' : 'ownship';
+    if (dir === null) {
+      s += `<g transform="translate(${bx} ${by})"><circle r="22" fill="var(--accent)" opacity="0.15"/>
+        <circle class="${cls}" r="7"/></g>`;
+    } else {
+      s += `<g transform="translate(${bx} ${by}) rotate(${deg(dir)})">
+        <circle r="22" fill="var(--accent)" opacity="0.15"/>
+        <path class="${cls}" d="M0,-16 C6,-10 8,0 7,9 L5,14 L-5,14 L-7,9 C-8,0 -6,-10 0,-16 Z"/></g>`;
+      if (!Number.isFinite(boat.heading)) s += `<text class="ais-label" x="${bx + 18}" y="${by + 4}">COG</text>`;
+    }
+    if (boat.stale) s += `<text class="ais-label" x="${bx + 18}" y="${by - 12}">posizione non aggiornata</text>`;
 
     // Barra di scala.
     const nmPx = view.scale >= 40 ? view.scale : view.scale * 5;
@@ -171,6 +187,7 @@ export function createChart(container, { onFollowChange } = {}) {
       nextWpReal = nextWpPos ?? null;
       const named = ROUTE.waypoints.findIndex((w) => w.name === nextWpPos?.name);
       if (named >= 0) nextWp = named;
+      boat.stale = !position;
       if (position) {
         const p = toXY(position.lat, position.lon);
         boat.x = p.x; boat.y = p.y;
@@ -180,9 +197,10 @@ export function createChart(container, { onFollowChange } = {}) {
           if (track.length > 3000) track.shift();
         }
       }
-      if (Number.isFinite(cog)) boat.cog = cog;
-      if (Number.isFinite(sog)) boat.sog = sog;
-      if (Number.isFinite(heading)) boat.heading = heading;
+      // Un valore scaduto arriva come undefined: non si tiene l'ultimo, sembrerebbe ancora valido.
+      boat.cog = Number.isFinite(cog) ? cog : null;
+      boat.sog = Number.isFinite(sog) ? sog : null;
+      boat.heading = Number.isFinite(heading) ? heading : null;
       if (aisTargets) ais = aisTargets;
       if (Number.isInteger(nextWpIndex)) nextWp = nextWpIndex;
       render();

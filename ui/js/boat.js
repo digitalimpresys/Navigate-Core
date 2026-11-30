@@ -188,15 +188,18 @@ export function createBoat(container) {
   requestAnimationFrame(frame);
 
   return {
-    update({ heading, awa, twa, sog, roll }) {
+    update({ heading, cog, awa, twa, sog, roll }) {
+      // Senza prua (giroscopio spento o assente) la barca segue il COG quando si muove.
       if (Number.isFinite(heading)) target.hdg = deg(heading);
+      else if (Number.isFinite(cog) && Number.isFinite(sog) && sog >= 0.5 * 0.514444) target.hdg = deg(cog);
       if (Number.isFinite(awa)) target.awa = deg(awa);
       if (Number.isFinite(twa)) target.twa = deg(twa);
       // Senza anemometro le frecce del vento spariscono invece di restare ferme.
       el.wApp.style.display = Number.isFinite(awa) ? '' : 'none';
       el.wTrue.style.display = Number.isFinite(twa) ? '' : 'none';
-      if (Number.isFinite(sog)) target.sog = sog * 1.943844;
-      if (Number.isFinite(roll)) target.roll = deg(roll);
+      target.sog = Number.isFinite(sog) ? sog * 1.943844 : 0;
+      // Sbandamento scaduto: la barca torna dritta invece di restare inclinata.
+      target.roll = Number.isFinite(roll) ? deg(roll) : 0;
     },
   };
 }

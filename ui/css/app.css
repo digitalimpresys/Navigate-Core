@@ -451,6 +451,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .chart .wp-label { fill: var(--text); font-size: 13px; font-weight: 600; paint-order: stroke; stroke: var(--sea-deep); stroke-width: 4px; }
 .chart .place { fill: var(--text-2); font-size: 13px; font-style: italic; letter-spacing: 0.06em; }
 .chart .ownship { fill: var(--accent); stroke: #fff; stroke-width: 2; }
+.chart .ownship.stale { fill: var(--muted, #888); opacity: 0.6; }
 .chart .cog-vec { stroke: var(--text); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 5; }
 .chart .ais { fill: none; stroke: var(--good); stroke-width: 2; }
 .chart .ais-vec { stroke: var(--good); stroke-width: 1.5; }

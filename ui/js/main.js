@@ -140,7 +140,7 @@ function render(msg) {
   }
   $('#tile-depth').classList.toggle('alarm', Number.isFinite(depth) && depth < SHALLOW_ALARM_M);
 
-  boat.update({ heading: g('nav.heading'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll') });
+  boat.update({ heading: g('nav.heading'), cog: g('nav.cog'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll') });
 
   if (msg.values['sim.trackHistory']) chart.seedTrack(msg.values['sim.trackHistory']);
   const routeWps = g('route.active')?.waypoints;
