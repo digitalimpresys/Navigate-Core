@@ -67,7 +67,9 @@ fi
 # --- 4. Chromium a schermo intero all'accesso ------------------------------
 say "Avvio automatico di Chromium in modalità kiosk"
 LAUNCH="$PREFIX/navigate-kiosk.sh"
-as_user() { sudo -u "$KIOSK_USER" "$@"; }
+# Se lo script gira già come l'utente del kiosk non serve sudo (con sudo e use_pty
+# l'input in pipe può andare perso e i file risultano vuoti).
+as_user() { if [ "$(id -un)" = "$KIOSK_USER" ]; then "$@"; else sudo -u "$KIOSK_USER" "$@"; fi; }
 
 # Desktop labwc (Raspberry Pi OS da fine 2024)
 as_user mkdir -p "$KIOSK_HOME/.config/labwc"
@@ -96,7 +98,8 @@ fi
 # Voce di menu per riaprire il kiosk dopo averlo chiuso con Alt+F4.
 APPS="$KIOSK_HOME/.local/share/applications"
 as_user mkdir -p "$APPS"
-cat <<DESKTOP | as_user tee "$APPS/navigate-core.desktop" >/dev/null
+DESKTOP_TMP="$(mktemp)"
+cat > "$DESKTOP_TMP" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Navigate Core
@@ -106,6 +109,9 @@ Icon=applications-internet
 Categories=Utility;
 Terminal=false
 DESKTOP
+sudo install -o "$KIOSK_USER" -g "$(id -gn "$KIOSK_USER")" -m 644 "$DESKTOP_TMP" "$APPS/navigate-core.desktop"
+rm -f "$DESKTOP_TMP"
+[ -s "$APPS/navigate-core.desktop" ] && echo "Voce di menu creata: Navigate Core (Accessori)"
 
 # --- Controllo finale -----------------------------------------------------
 say "Controllo del server"
