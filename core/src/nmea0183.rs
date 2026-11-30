@@ -80,6 +80,7 @@ pub fn parse(line: &str) -> Result<Updates, Error> {
         "GGA" => {
             // ora, lat, N/S, lon, E/W, qualità, satelliti, HDOP, altitudine, M, ...
             let quality = f.num(5).unwrap_or(0.0) as i64;
+            out.push(("sys.gnss.quality", json!(quality)));
             if quality > 0 {
                 position(&mut out, f.lat_lon(1));
             } else {

@@ -22,6 +22,15 @@ time_scale = 1.0
 # sorgente con numero più alto subentra solo se quella preferita tace per 5 s.
 # Per vedere i dispositivi seriali:   ls -l /dev/serial/by-id/
 
+# Heltec V4 (o V2) con il firmware "modem" Navigate via USB: GPS della V4 e, più
+# avanti, LoRa (barche Navigate vicine) e giroscopio ESP-NOW. La porta non va
+# condivisa con altri programmi (es. il servizio navplotter).
+# [[source]]
+# name = "heltec"
+# kind = "modem"
+# device = "auto"
+# priority = 1
+
 # GPS USB (u-blox e simili): di solito 9600 baud, a volte 4800.
 # [[source]]
 # name = "gps"

@@ -73,7 +73,12 @@ const bindings = {
   btw: () => fmt.bearing(g('route.btw')),
   eta: () => fmt.time(g('route.eta')),
   xte: () => fmt.xte(g('route.xte')),
-  gnss: () => { const f = g('sys.gnss.fix'); return f ? `GPS ${f} · ${g('sys.gnss.sats')} sat` : 'GPS —'; },
+  gnss: () => {
+    // GSA dà 2D/3D; un GPS che manda solo RMC/GGA (es. Heltec V4) dà solo la qualità.
+    const f = g('sys.gnss.fix') ?? (g('sys.gnss.quality') > 0 ? 'OK' : undefined);
+    const sats = g('sys.gnss.sats');
+    return f && f !== 'none' ? `GPS ${f}${sats !== undefined ? ` · ${sats} sat` : ''}` : f === 'none' ? 'GPS senza fix' : 'GPS —';
+  },
 };
 const bound = [...document.querySelectorAll('[data-bind]')].map((el) => [el, bindings[el.dataset.bind]]);
 
@@ -119,7 +124,8 @@ function render(msg) {
 
   const soc = g('elec.battery.house.soc');
   $('#soc-bar').style.width = Number.isFinite(soc) ? `${soc * 100}%` : '0';
-  $('#sb-gps').classList.toggle('ok', g('sys.gnss.fix') === '3D');
+  const fix = g('sys.gnss.fix');
+  $('#sb-gps').classList.toggle('ok', fix === '3D' || fix === '2D' || (fix === undefined && g('sys.gnss.quality') > 0));
 
   const depth = g('nav.depth');
   if (Number.isFinite(depth)) {

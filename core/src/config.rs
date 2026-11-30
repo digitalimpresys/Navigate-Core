@@ -86,6 +86,16 @@ pub enum SourceKind {
     Udp { listen: String },
     /// Gateway che offre NMEA su una porta TCP.
     Tcp { connect: String },
+    /// Heltec V2/V4 con il firmware "modem" Navigate/NavPlotter via USB (115200 baud):
+    /// righe `GPS <frase NMEA>` dal GPS della V4. `device = "auto"` cerca la scheda da solo.
+    Modem {
+        #[serde(default = "default_auto")]
+        device: String,
+    },
+}
+
+fn default_auto() -> String {
+    "auto".into()
 }
 
 fn default_baud() -> u32 {
@@ -98,6 +108,7 @@ impl SourceKind {
             SourceKind::Serial { device, baud } => format!("seriale {device} @ {baud}"),
             SourceKind::Udp { listen } => format!("UDP {listen}"),
             SourceKind::Tcp { connect } => format!("TCP {connect}"),
+            SourceKind::Modem { device } => format!("Heltec modem {device}"),
         }
     }
 }

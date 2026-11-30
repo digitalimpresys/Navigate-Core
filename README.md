@@ -33,7 +33,7 @@ o da un server statico (compare **SIMULAZIONE**, dati generati nel browser).
 
 I sensori si configurano in `/etc/navigate/core.toml` (esempio commentato in
 [core/core.example.toml](core/core.example.toml)): GPS USB, adattatori seriali NMEA 0183,
-gateway UDP o TCP, con una priorità per sorgente. Senza file di configurazione parte il simulatore.
+gateway UDP o TCP, la Heltec V4/V2 con il firmware modem (righe `GPS <frase>`), con una priorità per sorgente. Senza file di configurazione parte il simulatore.
 
 | Comando | A cosa serve |
 |---|---|

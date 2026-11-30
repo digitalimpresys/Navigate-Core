@@ -25,6 +25,8 @@ pub struct Stats {
     unsupported: AtomicU64,
     last_ms: AtomicU64,
     last_error: Mutex<Option<String>>,
+    device_info: Mutex<Option<String>>,
+    lora_packets: AtomicU64,
 }
 
 #[derive(Serialize)]
@@ -39,6 +41,10 @@ pub struct StatsView {
     /// Millisecondi dall'ultima frase valida (null se mai ricevuta).
     pub last_age_ms: Option<u64>,
     pub last_error: Option<String>,
+    /// Riga READY del modem Heltec (versione, id del nodo, radio).
+    pub device_info: Option<String>,
+    /// Pacchetti LoRa ricevuti dal modem (barche Navigate vicine).
+    pub lora_packets: u64,
 }
 
 pub struct Input {
@@ -59,6 +65,26 @@ impl Input {
     }
 
     /// Gestisce una riga ricevuta: parsing e pubblicazione sul bus.
+    /// Riga dal modem Heltec: `GPS <frase>` e `IMU <frase>` sono NMEA; `READY`
+    /// identifica la scheda; `RX` (pacchetti LoRa) per ora sono solo contati.
+    pub fn modem_line(&self, raw: &[u8]) {
+        let Ok(text) = std::str::from_utf8(raw) else {
+            return;
+        };
+        let text = text.trim();
+        if let Some(nmea) = text
+            .strip_prefix("GPS ")
+            .or_else(|| text.strip_prefix("IMU "))
+        {
+            self.line(nmea.as_bytes());
+        } else if text.starts_with("READY") {
+            info!("{}: {text}", self.source.name);
+            *self.stats.device_info.lock().unwrap() = Some(text.to_string());
+        } else if text.starts_with("RX ") {
+            self.stats.lora_packets.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     pub fn line(&self, raw: &[u8]) {
         let Ok(text) = std::str::from_utf8(raw) else {
             self.stats.errors.fetch_add(1, Ordering::Relaxed);
@@ -114,6 +140,8 @@ impl Input {
             unsupported: s.unsupported.load(Ordering::Relaxed),
             last_age_ms: (last > 0).then(|| now_ms().saturating_sub(last)),
             last_error: s.last_error.lock().unwrap().clone(),
+            device_info: s.device_info.lock().unwrap().clone(),
+            lora_packets: s.lora_packets.load(Ordering::Relaxed),
         }
     }
 }
@@ -127,6 +155,7 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg) -> Arc<Input> {
             SourceKind::Serial { device, baud } => run_serial(task, device, baud).await,
             SourceKind::Udp { listen } => run_udp(task, listen).await,
             SourceKind::Tcp { connect } => run_tcp(task, connect).await,
+            SourceKind::Modem { device } => run_modem(task, device).await,
         }
     });
     input
@@ -142,6 +171,49 @@ async fn run_serial(input: Arc<Input>, device: String, baud: u32) {
                 input.set_connected(false, Some(format!("{device}: {err}")));
             }
             Err(e) => input.set_connected(false, Some(format!("{device}: {e}"))),
+        }
+        tokio::time::sleep(RETRY).await;
+    }
+}
+
+/// Schede Heltec viste da Linux: V4 (USB dell'ESP32-S3) e V2 (CP2102).
+const MODEM_IDS: [&str; 2] = ["Espressif", "CP210"];
+
+fn find_modem() -> Option<String> {
+    let mut found: Vec<String> = std::fs::read_dir("/dev/serial/by-id")
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path().to_string_lossy().into_owned())
+        .filter(|p| MODEM_IDS.iter().any(|id| p.contains(id)))
+        .collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+async fn run_modem(input: Arc<Input>, device: String) {
+    use tokio::io::AsyncWriteExt;
+    use tokio_serial::SerialPortBuilderExt;
+    loop {
+        let path = if device == "auto" {
+            find_modem()
+        } else {
+            Some(device.clone())
+        };
+        let Some(path) = path else {
+            input.set_connected(false, Some("Heltec non trovata sulle porte USB".into()));
+            tokio::time::sleep(RETRY).await;
+            continue;
+        };
+        match tokio_serial::new(&path, 115_200).open_native_async() {
+            Ok(port) => {
+                input.set_connected(true, None);
+                let (reader, mut writer) = tokio::io::split(port);
+                // La V4 non si riavvia all'apertura della porta: le si chiede di presentarsi.
+                let _ = writer.write_all(b"INFO\n").await;
+                let err = read_lines_with(reader, None, |l| input.modem_line(l)).await;
+                input.set_connected(false, Some(format!("{path}: {err}")));
+            }
+            Err(e) => input.set_connected(false, Some(format!("{path}: {e}"))),
         }
         tokio::time::sleep(RETRY).await;
     }
@@ -190,10 +262,14 @@ async fn run_udp(input: Arc<Input>, addr: String) {
 }
 
 /// Legge righe terminate da `\n` (o `\r`) finché lo stream non si chiude o va in errore.
-async fn read_lines<R: AsyncRead + Unpin>(
+async fn read_lines<R: AsyncRead + Unpin>(r: R, input: &Input, idle: Option<Duration>) -> String {
+    read_lines_with(r, idle, |l| input.line(l)).await
+}
+
+async fn read_lines_with<R: AsyncRead + Unpin>(
     mut r: R,
-    input: &Input,
     idle: Option<Duration>,
+    mut on_line: impl FnMut(&[u8]),
 ) -> String {
     let mut buf = [0u8; 4096];
     let mut line: Vec<u8> = Vec::with_capacity(MAX_LINE);
@@ -214,12 +290,33 @@ async fn read_lines<R: AsyncRead + Unpin>(
         for &b in &buf[..n] {
             if b == b'\n' || b == b'\r' {
                 if !line.is_empty() {
-                    input.line(&line);
+                    on_line(&line);
                     line.clear();
                 }
             } else if line.len() < MAX_LINE {
                 line.push(b);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modem_lines() {
+        let bus = Arc::new(Bus::new(Default::default()));
+        let input = Input::new(bus.clone(), Source::new("heltec", 1), "modem".into());
+        input.modem_line(b"READY 0.2.0 A7C94F1B 869.525 9 22");
+        input.modem_line(b"GPS $GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A");
+        input.modem_line(b"RX 4e50010204 -97 6.5");
+        input.modem_line(b"# diagnostica");
+        let v = input.view();
+        assert_eq!(v.sentences, 1);
+        assert_eq!(v.lora_packets, 1);
+        assert_eq!(v.errors, 0);
+        assert!(v.device_info.unwrap().contains("A7C94F1B"));
+        assert!(bus.snapshot(|p| p == "nav.position").contains_key("nav.position"));
     }
 }
