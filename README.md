@@ -1,0 +1,96 @@
+# Navigate Core
+
+Sistema di bordo autonomo per barca: un **core server** che gira in locale su Raspberry Pi
+o Linux (Ubuntu/Debian) e un'**interfaccia interamente touch** in stile infotainment
+automobilistico, con la barca a vela disegnata al centro dello schermo.
+
+Non dipende da OpenCPN né da SignalK: parser NMEA, modello dati e protocollo verso la UI
+sono del progetto.
+
+![Pagina di avvio con le luci di navigazione](docs/screenshots/avvio-notte.png)
+
+![Navigazione, tema notte](docs/screenshots/navigazione-notte.png)
+
+## Stato
+
+**Fase 0** — architettura e starter dell'interfaccia con dati simulati.
+Vedi [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) per stack, bus dati, hardware e fasi.
+
+## Provare l'interfaccia
+
+Non servono dipendenze: basta un server HTTP statico (i moduli ES non si aprono da `file://`).
+
+```bash
+cd ui
+python3 -m http.server 8080
+# poi aprire http://localhost:8080
+```
+
+Si apre la **pagina di avvio** con la barca 3D (trascina per ruotare, pizzica per lo zoom)
+e le luci di navigazione; il pulsante **Plancia** porta alla schermata di navigazione
+(`nav.html`). Da un tablet sulla stessa rete Wi-Fi: `http://<ip-del-raspberry>:8080`.
+
+## Avvio automatico su Raspberry Pi
+
+Per far partire il Raspberry direttamente sull'infotainment (Raspberry Pi OS Bookworm con desktop):
+
+```bash
+git clone https://github.com/digitalimpresys/navigate-core.git
+cd navigate-core
+./deploy/raspberry-pi/install.sh
+sudo reboot
+```
+
+Lo script installa il servizio `navigate-ui` (server web sulla porta 8080, parte al boot, con il comando locale "esci al desktop"),
+attiva il login automatico al desktop, tiene lo schermo sempre acceso e apre Chromium a
+schermo intero sulla pagina di avvio a ogni accensione. Se Chromium va in crash si riapre da solo; se lo chiudi con Alt+F4 resta chiuso e torni al desktop.
+
+| Operazione | Comando |
+|---|---|
+| Aggiornare dopo `git pull` | `./deploy/raspberry-pi/install.sh` |
+| Uscire dal kiosk (fino al prossimo avvio) | Plancia > Impostazioni > **Esci al desktop**, oppure tieni premuto il logo Navigate per 1,5 s; da SSH `/opt/navigate-core/navigate-kiosk.sh stop` |
+| Riaprire il kiosk | menu del desktop > **Navigate Core** |
+| Stato del server | `systemctl status navigate-ui` |
+| Togliere l'avvio automatico | `./deploy/raspberry-pi/uninstall.sh` |
+
+Parametri utili nell'indirizzo:
+
+| Parametro | Effetto |
+|---|---|
+| `?theme=day` / `night` / `red` | Tema giorno, notte, notte rossa |
+| `nav.html?app=instruments` | Apre direttamente un'app della plancia (`nav`, `instruments`, `cameras`, `energy`, `anchor`, `settings`) |
+| `?mode=sail` / `motor` / `anchor` / `off` | Pagina di avvio: combinazione di luci simulata |
+| `?view=90` | Pagina di avvio: guarda la barca da quel rilevamento (0 = prua, 90 = dritta) |
+| `?ws=ws://host:8080/api/v1/stream` | Usa il core reale invece della simulazione (fase 1) |
+
+La simulazione è accelerata (1 s reale = 30 s di navigazione) e usa una geografia
+inventata: una barca percorre una rotta attorno all'"Isola Grande", con vento, profondità,
+energia e due bersagli AIS.
+
+## Struttura
+
+```
+docs/ARCHITECTURE.md   architettura e piano di sviluppo
+ui/index.html          pagina di avvio (barca 3D e luci di navigazione)
+ui/nav.html            plancia: barca, carta, strumenti, energia
+ui/panel.html          pannello elettrico: 32 interruttori (2 schede KC868-A16), strumenti, selettore
+ui/panel-setup.html    setup del pannello: nomi e simboli dei 32 canali
+ui/js/osk.js           tastiera a schermo italiana per il kiosk (disattivabile con ?osk=0)
+ui/css/app.css         temi e layout
+ui/js/main.js          avvio e collegamento dei dati
+ui/js/store.js         stato dei dati (snapshot/delta, scadenza dei valori)
+ui/js/mock-source.js   simulatore, stesso formato messaggi del core
+ui/js/ws-source.js     collegamento WebSocket al core
+ui/js/boat.js          scena della barca a vela vista dall'alto (SVG)
+ui/js/boat3d.js        barca a vela 3D e luci COLREG (three.js)
+ui/js/home.js          logica della pagina di avvio
+ui/js/circuits.js      circuiti del quadro: canali A1–A16 e B1–B16, valori predefiniti
+ui/js/electrical-source.js  quadro elettrico simulato (elec.*, lights.nav.*)
+ui/vendor/three/       three.js r170 (MIT), incluso per l'uso offline
+deploy/raspberry-pi/   installazione, server dell'interfaccia e avvio automatico in modalità kiosk
+ui/js/chart.js         carta semplificata (sarà MapLibre in fase 3)
+ui/js/world.js         geografia della simulazione
+ui/js/units.js         conversioni SI → nodi/gradi/miglia
+```
+
+> Navigate Core è un ausilio alla navigazione e non sostituisce le carte ufficiali.

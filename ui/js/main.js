@@ -1,0 +1,176 @@
+// Avvio dell'interfaccia: sceglie la sorgente dati, collega store, barca, carta e app.
+
+import * as store from './store.js';
+import { fmt } from './units.js';
+import { createBoat } from './boat.js';
+import { createChart } from './chart.js';
+import { startMock } from './mock-source.js';
+import { connectWebSocket } from './ws-source.js';
+import { initKioskExit } from './kiosk.js';
+
+const $ = (s) => document.querySelector(s);
+const g = store.get;
+
+// ---------- Tema ----------
+const THEMES = [['night', 'Notte'], ['day', 'Giorno'], ['red', 'Notte rossa']];
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $('#theme-label').textContent = THEMES.find(([k]) => k === t)[1];
+  document.querySelectorAll('#theme-seg button').forEach((b) => b.classList.toggle('on', b.dataset.theme === t));
+  try { localStorage.setItem('nc.theme', t); } catch { /* storage non disponibile */ }
+}
+$('#theme-btn').addEventListener('click', () => {
+  const i = THEMES.findIndex(([k]) => k === document.documentElement.dataset.theme);
+  setTheme(THEMES[(i + 1) % THEMES.length][0]);
+});
+document.querySelectorAll('#theme-seg button').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.theme)));
+const params = new URLSearchParams(location.search);
+let savedTheme = null;
+try { savedTheme = localStorage.getItem('nc.theme'); } catch { /* ignorato */ }
+setTheme(params.get('theme') || savedTheme || 'night');
+
+initKioskExit();
+
+// ---------- Dock / app ----------
+function openApp(name) {
+  document.querySelectorAll('.dock-btn').forEach((b) => b.classList.toggle('active', b.dataset.app === name));
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === name));
+}
+document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => openApp(b.dataset.app)));
+if (params.get('app')) openApp(params.get('app'));
+
+// ---------- Orologio ----------
+const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); };
+tick(); setInterval(tick, 10000);
+
+// ---------- Barca e carta ----------
+const boat = createBoat($('#boat-stage'));
+const chart = createChart($('#chart'), {
+  onFollowChange: (on) => $('#recenter').classList.toggle('on', on),
+});
+$('#recenter').classList.add('on');
+$('#zoom-in').addEventListener('click', () => chart.zoom(1.4));
+$('#zoom-out').addEventListener('click', () => chart.zoom(1 / 1.4));
+$('#recenter').addEventListener('click', () => chart.recenter());
+
+// ---------- Collegamento dati ----------
+const bindings = {
+  sog: () => fmt.knots(g('nav.sog')),
+  hdg: () => fmt.bearing(g('nav.heading')),
+  cog: () => fmt.bearing(g('nav.cog')),
+  depth: () => fmt.meters(g('nav.depth')),
+  tws: () => fmt.knots(g('wind.tws')),
+  twd: () => fmt.bearing(g('wind.twd')),
+  aws: () => fmt.knots(g('wind.aws')),
+  awa: () => fmt.relAngle(g('wind.awa')),
+  soc: () => fmt.percent(g('elec.battery.house.soc')),
+  battV: () => fmt.volts(g('elec.battery.house.voltage')),
+  airT: () => fmt.celsius(g('env.airTemp')),
+  lat: () => fmt.lat(g('nav.position')?.lat),
+  lon: () => fmt.lon(g('nav.position')?.lon),
+  wpName: () => g('route.nextWp')?.name ?? 'Nessuna rotta',
+  routeName: () => g('route.active')?.name ?? '',
+  dtw: () => fmt.nm(g('route.dtw')),
+  btw: () => fmt.bearing(g('route.btw')),
+  eta: () => fmt.time(g('route.eta')),
+  xte: () => fmt.xte(g('route.xte')),
+  gnss: () => { const f = g('sys.gnss.fix'); return f ? `GPS ${f} · ${g('sys.gnss.sats')} sat` : 'GPS —'; },
+};
+const bound = [...document.querySelectorAll('[data-bind]')].map((el) => [el, bindings[el.dataset.bind]]);
+
+const depthHist = [];
+const SHALLOW_ALARM_M = 5;
+
+const INSTRUMENTS = [
+  ['SOG', 'nodi', () => fmt.knots(g('nav.sog'))],
+  ['STW', 'nodi', () => fmt.knots(g('nav.stw'))],
+  ['Prua', 'magnetica', () => fmt.bearing(g('nav.heading'))],
+  ['COG', 'vera', () => fmt.bearing(g('nav.cog'))],
+  ['Profondità', 'metri', () => fmt.meters(g('nav.depth'))],
+  ['Vento reale', 'nodi', () => fmt.knots(g('wind.tws'))],
+  ['Angolo vento reale', 'D = dritta · S = sinistra', () => fmt.relShort(g('wind.twa'))],
+  ['Direzione vento', 'da', () => fmt.bearing(g('wind.twd'))],
+  ['Vento apparente', 'nodi', () => fmt.knots(g('wind.aws'))],
+  ['Angolo apparente', 'D = dritta · S = sinistra', () => fmt.relShort(g('wind.awa'))],
+  ['Temp. acqua', '°C', () => { const v = g('env.waterTemp'); return Number.isFinite(v) ? v.toFixed(1) : '—'; }],
+  ['Pressione', 'hPa', () => { const v = g('env.pressure'); return Number.isFinite(v) ? (v / 100).toFixed(1) : '—'; }],
+];
+$('#inst-grid').innerHTML = INSTRUMENTS.map(([label, unit]) =>
+  `<div class="inst"><div class="t-label">${label}</div><div class="big">—</div><div class="unit">${unit}</div></div>`).join('');
+const instEls = [...document.querySelectorAll('#inst-grid .big')];
+
+$('#energy-grid').innerHTML = `
+  <div class="e-card"><h3>Batteria servizi</h3>
+    <div class="e-big"><span id="e-soc">—</span><small>%</small></div>
+    <div class="t-bar"><i id="e-soc-bar"></i></div>
+    <div class="e-row"><span>Tensione</span><b id="e-v">—</b></div>
+    <div class="e-row"><span>Corrente</span><b id="e-a">—</b></div>
+  </div>
+  <div class="e-card"><h3>Solare</h3>
+    <div class="e-big"><span id="e-solar">—</span><small>W</small></div>
+    <div class="e-row"><span>Bilancio</span><b id="e-balance">—</b></div>
+  </div>
+  <div class="e-card"><h3>Serbatoi</h3>
+    <div class="tank"><div class="e-row"><span>Gasolio</span><b id="e-fuel">—</b></div><div class="tank-bar"><i id="e-fuel-bar"></i></div></div>
+    <div class="tank"><div class="e-row"><span>Acqua</span><b id="e-water">—</b></div><div class="tank-bar"><i id="e-water-bar"></i></div></div>
+  </div>`;
+
+function render(msg) {
+  for (const [el, fn] of bound) if (fn) el.textContent = fn();
+
+  const soc = g('elec.battery.house.soc');
+  $('#soc-bar').style.width = Number.isFinite(soc) ? `${soc * 100}%` : '0';
+  $('#sb-gps').classList.toggle('ok', g('sys.gnss.fix') === '3D');
+
+  const depth = g('nav.depth');
+  if (Number.isFinite(depth)) {
+    depthHist.push(depth);
+    if (depthHist.length > 120) depthHist.shift();
+    const max = Math.max(...depthHist, 10);
+    $('#depth-spark').setAttribute('d', 'M' + depthHist.map((d, i) => `${(i / 119) * 100},${(d / max) * 22 + 1}`).join('L'));
+  }
+  $('#tile-depth').classList.toggle('alarm', Number.isFinite(depth) && depth < SHALLOW_ALARM_M);
+
+  boat.update({ heading: g('nav.heading'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll') });
+
+  if (msg.values['sim.trackHistory']) chart.seedTrack(msg.values['sim.trackHistory']);
+  const routeWps = g('route.active')?.waypoints;
+  const next = g('route.nextWp');
+  chart.update({
+    position: g('nav.position'), cog: g('nav.cog'), sog: g('nav.sog'), heading: g('nav.heading'),
+    aisTargets: g('ais.targets'), nextWpIndex: routeWps && next ? next.index : undefined,
+  });
+
+  instEls.forEach((el, i) => { el.textContent = INSTRUMENTS[i][2](); });
+
+  const cur = g('elec.battery.house.current');
+  const solar = g('elec.solar.power');
+  $('#e-soc').textContent = fmt.percent(soc);
+  $('#e-soc-bar').style.width = Number.isFinite(soc) ? `${soc * 100}%` : '0';
+  $('#e-v').textContent = fmt.volts(g('elec.battery.house.voltage'));
+  $('#e-a').textContent = Number.isFinite(cur) ? `${cur >= 0 ? '+' : ''}${cur.toFixed(1)} A` : '—';
+  $('#e-solar').textContent = Number.isFinite(solar) ? Math.round(solar) : '—';
+  $('#e-balance').textContent = Number.isFinite(cur) ? (cur >= 0 ? 'In carica' : 'In scarica') : '—';
+  for (const t of ['fuel', 'water']) {
+    const v = g(`tank.${t}.level`);
+    $(`#e-${t}`).textContent = Number.isFinite(v) ? `${Math.round(v * 100)}%` : '—';
+    $(`#e-${t}-bar`).style.width = Number.isFinite(v) ? `${v * 100}%` : '0';
+  }
+}
+
+store.onUpdate(render);
+
+const wsUrl = params.get('ws');
+if (wsUrl) {
+  $('#sb-source').textContent = 'CORE';
+  $('#set-source').textContent = wsUrl;
+  connectWebSocket(wsUrl, store.apply, (st) => {
+    $('#sb-source').classList.toggle('live', st === 'live');
+    $('#sb-source').textContent = st === 'live' ? 'CORE' : 'CORE OFFLINE';
+  });
+} else {
+  startMock(store.apply);
+}
+
+// Aggiorna anche senza messaggi, così i dati scaduti diventano "—".
+setInterval(() => render({ values: {} }), 2000);
