@@ -40,23 +40,22 @@
               <circle class="knob-ring" r="62"/>
               <g id="knob"><circle class="knob" r="50"/><rect class="knob-grip" x="-9" y="-52" width="18" height="70" rx="9"/><circle class="knob-dot" cy="-38" r="5"/></g>
             </svg>
-            <button data-sel="off" style="--a:-75deg">OFF</button>
-            <button data-sel="1" style="--a:-25deg">1</button>
-            <button data-sel="both" style="--a:25deg">1+2</button>
-            <button data-sel="2" style="--a:75deg">2</button>
+            <button data-sel="engine" style="--a:-90deg;--r:120px">Motore</button>
+            <button data-sel="off" style="--a:0deg;--r:66px">OFF</button>
+            <button data-sel="house" style="--a:90deg;--r:120px">Servizi</button>
           </div>
         </div>
 
         <div class="meter-card" id="volt-card">
-          <div class="mc-head"><span>Voltmetro</span><span class="muted-s">batteria servizi</span></div>
+          <div class="mc-head"><span>Voltmetro</span><span class="muted-s" id="volt-label">batteria servizi</span></div>
           <svg class="gauge" id="volt-gauge" viewBox="-120 -110 240 130"></svg>
           <div class="mc-value"><span id="volt-val">—</span><small>V</small></div>
         </div>
       </section>
 
       <section class="circuits">
-        <div class="col" id="col-0"></div>
-        <div class="col" id="col-1"></div>
+        <div class="side" id="side-A"></div>
+        <div class="side" id="side-B"></div>
       </section>
     </main>
 
@@ -69,6 +68,9 @@
       </a>
       <a class="dock-btn active" href="panel.html">
         <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="11" r="1.5"/></svg><span>Pannello</span>
+      </a>
+      <a class="dock-btn" href="panel-setup.html">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Setup</span>
       </a>
     </nav>
   </div>

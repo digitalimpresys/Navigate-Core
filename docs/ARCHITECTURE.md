@@ -138,7 +138,7 @@ Percorsi iniziali (estendibili):
 | Rotta | `route.active`, `route.nextWp`, `route.dtw`, `route.btw`, `route.xte`, `route.eta` |
 | Energia | `elec.battery.house.voltage`, `.current`, `.soc`, `elec.solar.power` |
 | Serbatoi | `tank.fuel.level`, `tank.water.level` |
-| Quadro elettrico | `elec.selector` (`off`/`1`/`2`/`both`), `elec.circuit.<id>.on`, `.powered`, `.current`, `elec.load.current` |
+| Quadro elettrico | `elec.selector` (`engine`/`off`/`house`), `elec.circuit.<id>.on`, `.powered`, `.current` (id = `A1`…`A16`, `B1`…`B16`), `elec.battery.engine.voltage`, `elec.load.current` |
 | Luci di navigazione | `lights.nav.starboard`, `lights.nav.port`, `lights.nav.stern`, `lights.nav.steaming`, `lights.nav.anchor` (booleani: accesa/spenta) |
 | Sistema | `sys.gnss.fix`, `sys.gnss.sats`, `sys.cpu.temp` |
 
@@ -240,7 +240,7 @@ stessi interruttori. Dalla pagina di avvio si entra in plancia.
 | Energia | Batterie, solare, consumi, serbatoi | 0 (mock) → 2 |
 | Ancora | Allarme ancora con raggio di brandeggio | 5 |
 | Impostazioni | Temi, unità, sorgenti dati, rete | 1 |
-| Pannello elettrico | Amperometro, voltmetro, selettore batterie e i 12 circuiti del quadro di bordo; comanda le luci di navigazione | 0 (mock) → hardware da definire |
+| Pannello elettrico | Amperometro, voltmetro, selettore batterie (motore / OFF / servizi) e 32 interruttori (16 per lato); comanda le luci di navigazione. Pagina Setup per nominare i canali | 0 (mock) → 2 (schede KC868-A16) |
 
 ---
 
@@ -284,7 +284,35 @@ stessi interruttori. Dalla pagina di avvio si entra in plancia.
 Mini PC fanless **Intel N100/N150** a 12 V con Ubuntu 24.04: più potenza per carte 3D,
 più flussi video e decodifica hardware delle telecamere. Stesso software, stessa UI.
 
-### 7.3 Opzionali
+### 7.3 Attuazione: luci e utenze (pannello elettrico)
+
+Le uscite del pannello elettrico saranno comandate da **due schede KinCony KC868-A16**
+(ESP32 con Ethernet e Wi-Fi, 16 uscite e 16 ingressi ciascuna), una per lato del pannello:
+
+| Lato del pannello | Scheda | Canali | Percorsi |
+|---|---|---|---|
+| Sinistro | KC868-A16 n. 1 (scheda A) | 16 | `elec.circuit.A1` … `elec.circuit.A16` |
+| Destro | KC868-A16 n. 2 (scheda B) | 16 | `elec.circuit.B1` … `elec.circuit.B16` |
+
+- **Collegamento:** cavo Ethernet sulla LAN di bordo (più affidabile del Wi-Fi). Le schede si
+  programmano con **ESPHome** (supportato dalla comunità per la KC868-A16) e parlano con il core via
+  MQTT; il core traduce i comandi `{ "type": "command", "path": "elec.circuit.A1.on" }` nell'uscita
+  della scheda giusta e ripubblica lo stato confermato dalla scheda.
+- **Stato reale:** lo stato mostrato a schermo è quello confermato dalla scheda, non il comando
+  inviato. Se una scheda non risponde, i suoi 16 canali appaiono "non disponibili".
+- **Ingressi:** i 16 ingressi di ogni scheda possono leggere la conferma dei carichi (per esempio
+  un sensore di corrente o un contatto ausiliario) o pulsanti fisici di riserva.
+- **Da verificare sull'hardware:** il tipo di uscita della propria versione di scheda (relè a bordo
+  oppure uscite a transistor per pilotare relè esterni) e la corrente massima per canale. Utenze
+  forti (pompa acqua, frigorifero, proiettori) vanno su **relè di potenza dimensionati, con fusibile
+  o interruttore magnetotermico per ogni circuito**, come nel quadro attuale.
+- **Sicurezza:** all'avvio le uscite restano nello stato salvato; le luci di navigazione devono
+  restare comandabili anche se il Raspberry si spegne (pulsanti fisici in parallelo o firmware
+  della scheda che mantiene l'ultimo stato).
+- **Nomi:** la pagina **Setup** del pannello assegna nome, descrizione, simbolo, ruolo (luci di
+  navigazione, fanale di via, fonda) e assorbimento a ogni canale.
+
+### 7.4 Opzionali
 
 Ricevitore AIS (o transponder classe B), IMU 9 assi, adattatore VE.Direct per Victron,
 sensori 1-Wire per temperature, switch PoE per le telecamere, router 4G/5G.

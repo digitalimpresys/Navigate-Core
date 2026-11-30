@@ -1,8 +1,8 @@
-// Pannello elettrico: strumenti (amperometro, voltmetro), selettore batterie e circuiti.
+// Pannello elettrico: strumenti (amperometro, voltmetro), selettore batterie e 32 circuiti.
 
 import * as store from './store.js';
 import { initTheme } from './theme.js';
-import { CIRCUITS, ICONS } from './circuits.js';
+import { BOARDS, ICONS, displayName } from './circuits.js';
 import { startElectricalMock } from './electrical-source.js';
 
 const $ = (s) => document.querySelector(s);
@@ -37,31 +37,42 @@ function gauge(svg, { min, max, step, major, zone }) {
   const needle = svg.querySelector('.g-needle');
   return (v) => {
     const c = Math.max(min, Math.min(max, Number.isFinite(v) ? v : min));
-    const deg = ((c - min) / (max - min) - 0.5) * ARC;
-    needle.style.transform = `rotate(${deg}deg)`;
+    needle.style.transform = `rotate(${((c - min) / (max - min) - 0.5) * ARC}deg)`;
   };
 }
 const ampGauge = gauge($('#amp-gauge'), { min: 0, max: 30, step: 2, major: 10 });
 const voltGauge = gauge($('#volt-gauge'), { min: 0, max: 15, step: 1, major: 5, zone: [12, 14.4] });
 
 // ---------- Circuiti ----------
-for (const col of [0, 1]) {
-  $(`#col-${col}`).innerHTML = CIRCUITS.filter((c) => c.col === col).map((c) => `
-    <button class="circuit" data-id="${c.id}" aria-pressed="false">
-      <span class="c-icon"><svg viewBox="0 0 24 24">${ICONS[c.icon]}</svg></span>
-      <span style="min-width:0"><div class="c-name">${c.name}</div><div class="c-sub">${c.sub}</div></span>
-      <span class="c-amp">—</span>
-      <span class="led" aria-hidden="true"></span>
-      <span class="sw" aria-hidden="true"></span>
-    </button>`).join('');
-}
-const rows = [...document.querySelectorAll('.circuit')];
+const SEL_LABEL = { engine: 'Batteria motore', off: 'Spento: nessuna alimentazione', house: 'Batteria servizi' };
+const SEL_ANGLE = { engine: -90, off: 0, house: 90 };
+store.onUpdate(render);
+const panel = startElectricalMock(store.apply);
 
-const SEL_LABEL = { off: 'Spento: nessuna alimentazione', 1: 'Batteria 1', 2: 'Batteria 2', both: 'Batterie 1 e 2 in parallelo' };
-const SEL_ANGLE = { off: -75, 1: -25, both: 25, 2: 75 };
+function build() {
+  const circuits = panel.circuits();
+  for (const b of BOARDS) {
+    const list = circuits.filter((c) => c.board === b.id);
+    $(`#side-${b.id}`).innerHTML = `
+      <div class="side-head"><span>${b.name}</span><span>Scheda ${b.id} · ${b.hw}</span></div>
+      <div class="side-grid">${list.map((c) => `
+        <button class="circuit${c.name ? '' : ' free'}" data-id="${c.id}" aria-pressed="false" title="${displayName(c)}${c.sub ? ' · ' + c.sub : ''}">
+          <span class="c-icon"><svg viewBox="0 0 24 24">${ICONS[c.icon] || ICONS.power}</svg></span>
+          <span style="min-width:0"><div class="c-name">${displayName(c)}</div><div class="c-sub"><b>${c.id}</b> · <span class="c-amp">—</span></div></span>
+          <span class="led" aria-hidden="true"></span>
+          <span class="sw" aria-hidden="true"></span>
+        </button>`).join('')}</div>`;
+  }
+  document.querySelectorAll('.circuit').forEach((row) => row.addEventListener('click', () => {
+    const id = row.dataset.id;
+    panel.setCircuit(id, g(`elec.circuit.${id}.on`) !== true);
+  }));
+}
+build();
+window.addEventListener('storage', (e) => { if (e.key === 'nc.circuits') build(); });
 
 function render() {
-  for (const row of rows) {
+  for (const row of document.querySelectorAll('.circuit')) {
     const id = row.dataset.id;
     const on = g(`elec.circuit.${id}.on`) === true;
     const powered = g(`elec.circuit.${id}.powered`) === true;
@@ -69,27 +80,21 @@ function render() {
     row.classList.toggle('on', on);
     row.classList.toggle('powered', powered);
     row.setAttribute('aria-pressed', String(on));
-    row.querySelector('.c-amp').textContent = powered && Number.isFinite(amps) ? `${amps.toFixed(1)} A` : on ? '0 A' : '—';
+    row.querySelector('.c-amp').textContent = powered && Number.isFinite(amps) ? `${amps.toFixed(1)} A` : on ? 'senza alimentazione' : 'spento';
   }
+  const sel = g('elec.selector') ?? 'off';
   const load = g('elec.load.current');
-  const volt = g('elec.battery.house.voltage');
+  const volt = g(sel === 'engine' ? 'elec.battery.engine.voltage' : 'elec.battery.house.voltage');
   ampGauge(load); voltGauge(volt);
   $('#amp-val').textContent = Number.isFinite(load) ? load.toFixed(1) : '—';
   $('#volt-val').textContent = Number.isFinite(volt) ? volt.toFixed(2) : '—';
+  $('#volt-label').textContent = sel === 'engine' ? 'batteria motore' : 'batteria servizi';
   $('#sb-volt').textContent = Number.isFinite(volt) ? `${volt.toFixed(1)} V` : '—';
 
-  const sel = g('elec.selector') ?? 'off';
   $('#knob').style.transform = `rotate(${SEL_ANGLE[sel]}deg)`;
   $('#sel-state').textContent = SEL_LABEL[sel];
   document.querySelectorAll('#selector button').forEach((b) => b.classList.toggle('on', b.dataset.sel === sel));
   document.querySelector('.selector-card').classList.toggle('off', sel === 'off');
 }
 
-store.onUpdate(render);
-const panel = startElectricalMock(store.apply);
-
-rows.forEach((row) => row.addEventListener('click', () => {
-  const id = row.dataset.id;
-  panel.setCircuit(id, g(`elec.circuit.${id}.on`) !== true);
-}));
 document.querySelectorAll('#selector button').forEach((b) => b.addEventListener('click', () => panel.setSelector(b.dataset.sel)));

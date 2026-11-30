@@ -88,8 +88,8 @@ boat.setLights(state());
 boat.setSailsUp(!state().steaming && !state().anchor);
 renderStates();
 
-document.querySelectorAll('#mode-seg button').forEach((b) => b.addEventListener('click', () => panel.setCircuits(MODE_CIRCUITS[b.dataset.mode])));
-if (MODE_CIRCUITS[params.get('mode')]) panel.setCircuits(MODE_CIRCUITS[params.get('mode')]);
+document.querySelectorAll('#mode-seg button').forEach((b) => b.addEventListener('click', () => panel.setRoles(MODE_CIRCUITS[b.dataset.mode])));
+if (MODE_CIRCUITS[params.get('mode')]) panel.setRoles(MODE_CIRCUITS[params.get("mode")]);
 
 // ---------- Viste rapide ----------
 document.querySelectorAll('.view-btns button[data-view]').forEach((b) => b.addEventListener('click', () => boat.viewFrom(+b.dataset.view)));
