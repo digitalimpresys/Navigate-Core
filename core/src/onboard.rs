@@ -2,10 +2,11 @@
 //! resta attivo anche se lo schermo si ricarica e tutti gli schermi vedono la stessa cosa.
 //!
 //! - MOB: `POST /api/v1/mob` accende l'allarme **sempre**, anche senza GPS: lo stato sta in
-//!   `<data_dir>/mob.json`, separato dai waypoint, e si spegne solo con `POST /api/v1/mob/clear`.
+//!   `<data_dir>/mob.json`, separato dai waypoint, e si spegne solo con `POST /api/v1/mob/clear`
+//!   che elenca le pressioni viste (una persona segnalata nel frattempo non si chiude).
 //!   Il primo punto non cambia più: altre pressioni si aggiungono come punti in più. Se c'è una
 //!   posizione, il punto diventa anche waypoint di destinazione (comodo per tornarci).
-//!   `alarm.mob` = `{name, t, lat, lon, fixAgeMs, presses, others}` ogni secondo.
+//!   `alarm.mob` = `{name, t, lat, lon, fixAgeMs, presses, others, ids, unsaved, unknown}` ogni secondo.
 //! - Ancora: `POST /api/v1/anchor` (`action` = `drop` | `raise` | `radius`, `radius` in metri) con
 //!   stato in `<data_dir>/anchor.json`. Ogni secondo `anchor.*` (`anchor.gps` = `ok` | `lost`) e,
 //!   se si è fuori dal cerchio o senza posizione da più di `GPS_LOST_MS`, `alarm.anchor`.
@@ -31,7 +32,9 @@ const RADIUS_MIN: f64 = 10.0;
 const RADIUS_MAX: f64 = 500.0;
 const RADIUS_DEFAULT: f64 = 40.0;
 
-/// Scrive un file per intero (temporaneo, sync, rinomina): o il vecchio o il nuovo, mai a metà.
+/// Scrive un file per intero (temporaneo, sync, rinomina, sync della cartella): o il vecchio o il
+/// nuovo, mai a metà. Un errore in qualunque passo si restituisce: chi chiama non deve dire
+/// "salvato" se la rinomina potrebbe non essere su disco.
 pub fn write_atomic(p: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = p.with_extension("tmp");
@@ -39,16 +42,22 @@ pub fn write_atomic(p: &Path, text: &str) -> std::io::Result<()> {
     f.write_all(text.as_bytes())?;
     f.sync_all()?;
     std::fs::rename(&tmp, p)?;
-    if let Some(dir) = p.parent().and_then(|d| std::fs::File::open(d).ok()) {
-        let _ = dir.sync_all();
-    }
-    Ok(())
+    sync_dir(p)
 }
 
+fn sync_dir(p: &Path) -> std::io::Result<()> {
+    match p.parent() {
+        Some(d) => std::fs::File::open(d)?.sync_all(),
+        None => Ok(()),
+    }
+}
+
+/// Toglie un file (se c'è) e sincronizza la cartella, così non ricompare dopo un blackout.
 fn remove(p: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(p) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(()) => sync_dir(p),
     }
 }
 
@@ -144,35 +153,44 @@ pub struct MobPoint {
     pub fix_age_ms: Option<u64>,
     /// ora della pressione (ms, ora di sistema: solo da mostrare)
     pub t: u64,
-    /// quanto dopo la pressione è arrivata la richiesta (ms), se lo schermo l'ha detto
+    /// quanto dopo la pressione è partita la richiesta (ms), se lo schermo l'ha detto
     pub delay_ms: Option<u64>,
-    /// ora o posizione non affidabili (richiesta molto in ritardo, orologio dello schermo strano)
+    /// ora o posizione non affidabili: non diventa destinazione da sola
     pub uncertain: bool,
-    /// da dove viene la posizione: "core" (cronologia del core) o "schermo"
+    /// da dove viene la posizione: "schermo" (vista alla pressione) o "core" (sua cronologia)
     pub src: Option<&'static str>,
+    /// posizione del core diversa da quella dello schermo: si tengono entrambe
+    pub alt: Option<LatLon>,
+    /// il core usava il simulatore: posizione inventata
+    pub sim: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mob {
     pub name: String,
     pub first: MobPoint,
-    /// pressioni successive: altri punti, il primo non cambia
+    /// pressioni successive (altre persone): altri punti, il primo non cambia
     pub others: Vec<MobPoint>,
-    /// id delle richieste già registrate: ripetere la stessa non crea un altro punto
+    /// id delle pressioni registrate: ripetere la stessa non crea un altro punto
     pub ids: Vec<String>,
+}
+
+fn ll(v: &Value, lat: &str, lon: &str) -> Option<LatLon> {
+    Some(LatLon {
+        lat: v[lat].as_f64()?,
+        lon: v[lon].as_f64()?,
+    })
 }
 
 fn point_json(p: &MobPoint) -> Value {
     json!({ "lat": p.pos.map(|p| p.lat), "lon": p.pos.map(|p| p.lon), "fixAgeMs": p.fix_age_ms,
-            "t": p.t, "delayMs": p.delay_ms, "uncertain": p.uncertain, "src": p.src })
+            "t": p.t, "delayMs": p.delay_ms, "uncertain": p.uncertain, "src": p.src,
+            "altLat": p.alt.map(|p| p.lat), "altLon": p.alt.map(|p| p.lon), "sim": p.sim })
 }
 
 fn point_from(v: &Value) -> MobPoint {
     MobPoint {
-        pos: match (v["lat"].as_f64(), v["lon"].as_f64()) {
-            (Some(lat), Some(lon)) => Some(LatLon { lat, lon }),
-            _ => None,
-        },
+        pos: ll(v, "lat", "lon"),
         fix_age_ms: v["fixAgeMs"].as_u64(),
         t: v["t"].as_u64().unwrap_or(0),
         delay_ms: v["delayMs"].as_u64(),
@@ -182,6 +200,8 @@ fn point_from(v: &Value) -> MobPoint {
             Some("schermo") => Some("schermo"),
             _ => None,
         },
+        alt: ll(v, "altLat", "altLon"),
+        sim: v["sim"].as_bool().unwrap_or(false),
     }
 }
 
@@ -215,128 +235,196 @@ impl Mob {
     }
 }
 
+/// Un id di pressione accettato così com'è; gli altri (vuoti, lunghi, strani) si sostituiscono
+/// con uno nuovo del core, restituito allo schermo per i tentativi successivi.
+pub fn valid_id(s: &str) -> bool {
+    (8..=64).contains(&s.len())
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// Esito di una pressione.
 #[derive(Debug, PartialEq)]
 pub enum Press {
     First,
     Another,
-    /// stessa richiesta già registrata (ripetuta dopo un errore di rete)
+    /// stessa pressione già registrata nel MOB attivo (ripetuta dopo un errore di rete)
     Repeated,
+    /// pressione di un MOB già chiuso: non lo si riapre
+    AlreadyClosed,
 }
 
+/// Esito di una chiusura.
+#[derive(Debug, PartialEq)]
+pub enum Cleared {
+    Closed,
+    /// nessun MOB attivo
+    Nothing,
+    /// il MOB ha pressioni che chi chiude non ha visto: resta attivo
+    Changed(Mob),
+}
+
+#[derive(Default)]
+struct MobState {
+    cur: Option<Mob>,
+    /// mob.json c'è ma non si legge: non lo si tocca, lo stato di prima è sconosciuto
+    main_bad: bool,
+    /// lo stesso per mob-2.json (dove si salva finché mob.json è illeggibile)
+    alt_bad: bool,
+    /// il MOB in memoria non è ancora su disco (si riprova ogni secondo)
+    unsaved: bool,
+    /// id dei MOB **chiusi con successo**: una richiesta arrivata in ritardo non li riapre
+    closed: Vec<String>,
+}
+
+/// Stato MOB su disco:
+/// - `mob.json`: il MOB attivo, con gli id delle sue pressioni (un solo file, un solo salvataggio);
+/// - `mob-2.json`: dove si salva un nuovo MOB finché `mob.json` è illeggibile (non lo si
+///   sovrascrive mai); si rilegge all'avvio;
+/// - `mob-closed.json`: id dei MOB chiusi.
+///
+/// Lo stato "sconosciuto" (file illeggibile) è separato dal MOB attivo: si chiude a parte.
 pub struct MobStore {
-    path: Option<PathBuf>,
+    main: Option<PathBuf>,
+    alt: Option<PathBuf>,
     closed_path: Option<PathBuf>,
-    /// mob.json illeggibile e non copiato: non lo si tocca (niente salvataggi)
-    frozen: bool,
-    cur: Mutex<Option<Mob>>,
-    /// mob.json c'è ma non si legge: lo stato MOB è sconosciuto (allarme finché non si chiude)
-    unknown: Mutex<bool>,
-    /// lo stato in memoria non è ancora su disco (si riprova ogni secondo)
-    unsaved: Mutex<bool>,
-    /// id dei MOB **chiusi con successo**: una richiesta arrivata in ritardo non li riapre.
-    /// Gli id del MOB attivo stanno in mob.json, salvati insieme al MOB.
-    closed: Mutex<Vec<String>>,
+    st: Mutex<MobState>,
 }
 
 impl MobStore {
     pub fn new(data_dir: Option<&PathBuf>) -> Arc<Self> {
-        let path = data_dir.map(|d| d.join("mob.json"));
-        let (cur, unknown, frozen) = match path.as_ref().map(|p| read_state(p, Mob::from_json)) {
-            Some(Ok(m)) => (m, false, false),
-            Some(Err(copied)) => {
-                tracing::error!("stato MOB sconosciuto");
-                (None, true, !copied)
-            }
-            None => (None, false, false),
-        };
-        if cur.is_some() {
-            tracing::warn!("MOB ancora attivo dall'avvio precedente");
-        }
+        let main = data_dir.map(|d| d.join("mob.json"));
+        let alt = data_dir.map(|d| d.join("mob-2.json"));
         let closed_path = data_dir.map(|d| d.join("mob-closed.json"));
-        let closed = match closed_path.as_ref().map(|p| {
-            read_state(p, |v| {
+        let mut st = MobState::default();
+        if let Some(p) = &main {
+            match read_state(p, Mob::from_json) {
+                Ok(m) => st.cur = m,
+                Err(_) => st.main_bad = true,
+            }
+        }
+        if let Some(p) = &alt {
+            match read_state(p, Mob::from_json) {
+                Ok(Some(m)) if st.cur.is_none() => st.cur = Some(m),
+                Ok(Some(_)) => {
+                    tracing::error!("mob-2.json e mob.json entrambi con un MOB: vale mob.json")
+                }
+                Ok(None) => {}
+                Err(_) => st.alt_bad = true,
+            }
+        }
+        if st.main_bad || st.alt_bad {
+            tracing::error!("stato MOB sconosciuto: file illeggibile");
+        }
+        if let Some(p) = &closed_path {
+            match read_state(p, |v| {
                 v.as_array().map(|a| {
                     a.iter()
                         .filter_map(|i| i.as_str().map(String::from))
                         .collect::<Vec<_>>()
                 })
-            })
-        }) {
-            Some(Ok(Some(v))) => v,
-            Some(Err(_)) => {
+            }) {
+                Ok(Some(v)) => st.closed = v,
+                Ok(None) => {}
                 // Meglio rischiare di riaprire un MOB chiuso che perderne uno.
-                tracing::error!("elenco dei MOB chiusi illeggibile: si riparte vuoto");
-                vec![]
+                Err(_) => tracing::error!("elenco dei MOB chiusi illeggibile: si riparte vuoto"),
             }
-            _ => vec![],
-        };
-        Arc::new(Self {
-            path,
+        }
+        if let Some(m) = &st.cur {
+            tracing::warn!("MOB ancora attivo dall'avvio precedente");
+            // Chiusura interrotta (id già "chiusi" ma MOB ancora su disco): resta attivo.
+            st.closed.retain(|i| !m.ids.contains(i));
+        }
+        let s = Self {
+            main,
+            alt,
             closed_path,
-            frozen,
-            cur: Mutex::new(cur),
-            unknown: Mutex::new(unknown),
-            unsaved: Mutex::new(false),
-            closed: Mutex::new(closed),
-        })
+            st: Mutex::new(st),
+        };
+        // Un MOB rimasto in mob-2.json con mob.json di nuovo libero torna in mob.json.
+        {
+            let mut st = s.st.lock().unwrap();
+            if !st.main_bad
+                && st.cur.is_some()
+                && s.main.as_ref().is_some_and(|p| !p.exists())
+                && s.alt.as_ref().is_some_and(|p| p.exists())
+            {
+                let m = st.cur.clone().unwrap();
+                let _ = s.save(&mut st, &m);
+            }
+        }
+        Arc::new(s)
     }
 
     pub fn get(&self) -> Option<Mob> {
-        self.cur.lock().unwrap().clone()
+        self.st.lock().unwrap().cur.clone()
     }
 
+    /// Un file di stato MOB non si legge: non si sa se c'era un MOB attivo.
     pub fn unknown(&self) -> bool {
-        *self.unknown.lock().unwrap()
+        let st = self.st.lock().unwrap();
+        st.main_bad || st.alt_bad
     }
 
     pub fn unsaved(&self) -> bool {
-        *self.unsaved.lock().unwrap()
+        self.st.lock().unwrap().unsaved
     }
 
-    fn save(&self, m: &Mob) -> std::io::Result<()> {
-        let r = match &self.path {
-            _ if self.frozen => Err(std::io::Error::other(
-                "mob.json illeggibile e non copiato: non lo sovrascrivo",
+    /// Salva il MOB in mob.json, o in mob-2.json se mob.json è illeggibile. Mai sopra un file
+    /// illeggibile. Salvato in mob.json, una copia vecchia in mob-2.json si toglie.
+    fn save(&self, st: &mut MobState, m: &Mob) -> std::io::Result<()> {
+        let text = m.to_json().to_string();
+        let r = match (&self.main, &self.alt) {
+            (None, _) => Ok(()),
+            (Some(p), alt) if !st.main_bad => write_atomic(p, &text).and_then(|_| match alt {
+                Some(a) if !st.alt_bad => remove(a),
+                _ => Ok(()),
+            }),
+            (_, Some(a)) if !st.alt_bad => write_atomic(a, &text),
+            _ => Err(std::io::Error::other(
+                "file di stato MOB illeggibili: non li sovrascrivo",
             )),
-            Some(path) => write_atomic(path, &m.to_json().to_string()),
-            None => Ok(()),
         };
-        *self.unsaved.lock().unwrap() = r.is_err();
+        st.unsaved = r.is_err();
         r
     }
 
     /// Ogni secondo: se il MOB non è ancora su disco, si riprova.
     pub fn retry_save(&self) {
-        if !self.unsaved() {
+        let mut st = self.st.lock().unwrap();
+        if !st.unsaved {
             return;
         }
-        let cur = self.cur.lock().unwrap();
-        if let Some(m) = cur.as_ref()
-            && self.save(m).is_ok()
+        if let Some(m) = st.cur.clone()
+            && self.save(&mut st, &m).is_ok()
         {
             tracing::info!("MOB salvato su disco");
         }
     }
 
-    /// Una pressione del pulsante: il primo MOB, oppure un punto in più (il primo non cambia).
-    /// Il MOB si salva **insieme al suo id**, in un solo file. Se il disco non risponde
-    /// l'allarme parte lo stesso (in memoria) e l'errore si restituisce.
+    /// Una pressione del pulsante con il suo id (valido): il primo MOB, oppure un punto in più (il
+    /// primo non cambia). Il MOB si salva **insieme al suo id**. Se il disco non risponde
+    /// l'allarme parte lo stesso (in memoria). L'ultimo valore dice se **questa** pressione è su
+    /// disco: solo allora lo schermo può buttare la sua copia.
     pub fn press(
         &self,
         p: MobPoint,
         name: &str,
-        id: Option<&str>,
-    ) -> (Option<Mob>, Press, std::io::Result<()>) {
-        let mut cur = self.cur.lock().unwrap();
-        if let Some(id) = id
-            && (cur.as_ref().is_some_and(|m| m.ids.iter().any(|i| i == id))
-                || self.closed.lock().unwrap().iter().any(|i| i == id))
+        id: &str,
+    ) -> (Option<Mob>, Press, std::io::Result<()>, bool) {
+        let mut st = self.st.lock().unwrap();
+        if st
+            .cur
+            .as_ref()
+            .is_some_and(|m| m.ids.iter().any(|i| i == id))
         {
-            // Già registrata: non si aggiunge niente e un MOB chiuso resta chiuso.
-            return (cur.clone(), Press::Repeated, Ok(()));
+            let saved = !st.unsaved;
+            return (st.cur.clone(), Press::Repeated, Ok(()), saved);
         }
-        let (mut next, kind) = match cur.clone() {
+        if st.closed.iter().any(|i| i == id) {
+            return (st.cur.clone(), Press::AlreadyClosed, Ok(()), true);
+        }
+        let (mut next, kind) = match st.cur.clone() {
             Some(mut m) => {
                 m.others.push(p);
                 (m, Press::Another)
@@ -351,41 +439,81 @@ impl MobStore {
                 Press::First,
             ),
         };
-        if let Some(id) = id {
-            next.ids.push(id.chars().take(40).collect());
-        }
-        *cur = Some(next.clone());
-        let r = self.save(&next);
-        (Some(next), kind, r)
+        next.ids.push(id.to_string());
+        st.cur = Some(next.clone());
+        let r = self.save(&mut st, &next);
+        let saved = r.is_ok();
+        (Some(next), kind, r, saved)
     }
 
-    /// Chiude il MOB, in quest'ordine: si salvano gli id come "chiusi", si toglie mob.json, solo
-    /// dopo si spegne l'allarme. Se un passo non riesce il MOB resta attivo (e lo si dice).
-    pub fn clear(&self) -> std::io::Result<bool> {
-        let mut cur = self.cur.lock().unwrap();
-        if let Some(m) = cur.as_ref() {
-            let mut closed = self.closed.lock().unwrap().clone();
-            closed.extend(m.ids.iter().cloned());
-            let n = closed.len();
-            if n > 500 {
-                closed.drain(..n - 500);
-            }
-            if let Some(cp) = &self.closed_path {
-                write_atomic(cp, &json!(closed).to_string())?;
-            }
-            *self.closed.lock().unwrap() = closed;
+    /// Chiude il MOB, solo se chi chiude ha visto **tutte** le sue pressioni (`seen`): una
+    /// persona segnalata nel frattempo non si chiude insieme alla prima. Ordine: id "chiusi" su
+    /// disco, poi via i file del MOB, solo dopo via l'allarme. Se un passo non riesce il MOB resta
+    /// attivo. Lo stato sconosciuto non c'entra (si chiude con `clear_unknown`).
+    pub fn clear(&self, seen: &[String]) -> std::io::Result<Cleared> {
+        let mut st = self.st.lock().unwrap();
+        let Some(m) = st.cur.clone() else {
+            return Ok(Cleared::Nothing);
+        };
+        if m.ids.iter().any(|i| !seen.contains(i)) {
+            return Ok(Cleared::Changed(m));
         }
-        if let Some(p) = &self.path {
-            if self.frozen {
-                return Err(std::io::Error::other(
-                    "mob.json illeggibile e non copiato: non lo tocco",
-                ));
-            }
+        let mut closed = st.closed.clone();
+        closed.extend(m.ids.iter().cloned());
+        let n = closed.len();
+        if n > 500 {
+            closed.drain(..n - 500);
+        }
+        if let Some(cp) = &self.closed_path {
+            write_atomic(cp, &json!(closed).to_string())?;
+        }
+        st.closed = closed;
+        if let Some(p) = &self.main
+            && !st.main_bad
+        {
             remove(p)?;
         }
-        *self.unknown.lock().unwrap() = false;
-        *self.unsaved.lock().unwrap() = false;
-        Ok(cur.take().is_some())
+        if let Some(p) = &self.alt
+            && !st.alt_bad
+        {
+            remove(p)?;
+        }
+        st.cur = None;
+        st.unsaved = false;
+        Ok(Cleared::Closed)
+    }
+
+    /// Chiude lo stato "sconosciuto" (confermato da chi è a bordo): i file illeggibili si
+    /// spostano da parte (rinomina: niente spazio richiesto, il contenuto resta). Un MOB attivo
+    /// resta attivo e torna in mob.json.
+    pub fn clear_unknown(&self) -> std::io::Result<bool> {
+        let mut st = self.st.lock().unwrap();
+        if !(st.main_bad || st.alt_bad) {
+            return Ok(false);
+        }
+        let aside = |p: &Path| -> std::io::Result<()> {
+            let to = p.with_extension(format!("json.illeggibile-chiuso-{}", now_ms()));
+            match std::fs::rename(p, &to) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => sync_dir(p),
+            }
+        };
+        if st.main_bad {
+            if let Some(p) = &self.main {
+                aside(p)?;
+            }
+            st.main_bad = false;
+        }
+        if st.alt_bad {
+            if let Some(p) = &self.alt {
+                aside(p)?;
+            }
+            st.alt_bad = false;
+        }
+        if let Some(m) = st.cur.clone() {
+            let _ = self.save(&mut st, &m);
+        }
+        Ok(true)
     }
 }
 
@@ -489,6 +617,8 @@ pub struct Onboard {
     pub anchor: Arc<AnchorStore>,
     pub mob: Arc<MobStore>,
     pub pos: Arc<PosTracker>,
+    /// il core usa il simulatore: le posizioni sono inventate
+    pub simulated: bool,
 }
 
 pub fn router(app: Onboard) -> Router {
@@ -553,23 +683,35 @@ pub fn clear_mob(ud: &mut Value) -> bool {
 /// Oltre quest'età la posizione è solo "ultima nota": non diventa la destinazione da sola.
 pub const MOB_DEST_MAX_AGE_MS: u64 = 120_000;
 
-/// Una richiesta arrivata più di così dopo la pressione (o con l'orologio dello schermo strano)
-/// ha ora e posizione incerte: si registra, ma il punto non diventa destinazione da solo.
+/// Una richiesta partita più di così dopo la pressione (o con l'orologio dello schermo strano)
+/// ha ora incerta: si registra, ma il punto non diventa destinazione da solo.
 pub const MOB_LATE_MS: u64 = 600_000;
 
-/// Il punto di una pressione. Lo schermo nuovo manda ciò che sapeva **al momento della
-/// pressione** (`pressedAgoMs` = quanto prima dell'invio, misurato sul suo orologio, e la
-/// posizione che vedeva con la sua età): così un nuovo tentativo arrivato in ritardo non prende la
-/// posizione di adesso. Senza questi campi (client vecchio) vale la posizione del core.
+/// Distanza oltre la quale la posizione dello schermo e quella del core "non concordano":
+/// 50 m più 10 m/s per ogni secondo di differenza fra le loro età.
+fn disagree(a: (LatLon, u64), b: (LatLon, u64)) -> bool {
+    let (d, _) = dist_brg(a.0, b.0);
+    d > 50.0 + 10.0 * (a.1.abs_diff(b.1) as f64 / 1000.0)
+}
+
+/// Il punto di una pressione. Lo schermo manda ciò che vedeva **al momento della pressione**
+/// (posizione con la sua età) e quanto prima dell'invio è stata premuta (`pressedAgoMs`, sul suo
+/// orologio monotono; `clockUnverified` se non si può misurare bene).
+///
+/// - Vale **sempre** la posizione dello schermo: non dipende da orologi o da quanto la richiesta
+///   resta in viaggio.
+/// - La cronologia del core (`fix_at(ago)`) serve solo da controllo: se non concorda, si tengono
+///   entrambe e il punto è incerto. Se lo schermo non aveva posizione, si usa quella del core, ma
+///   il punto è incerto (la richiesta può essere arrivata in ritardo).
+/// - Client vecchio (niente `pressedAgoMs`): la pressione è adesso, posizione del core.
 pub fn press_point(b: &Value, fix_at: impl Fn(u64) -> Option<(LatLon, u64)>, now: u64) -> MobPoint {
-    // Client vecchio (niente pressedAgoMs): la pressione è adesso.
-    let raw = if b.get("pressedAgoMs").is_some() {
-        b["pressedAgoMs"].as_i64().unwrap_or(-1)
-    } else {
+    let legacy = b.get("pressedAgoMs").is_none();
+    let raw = if legacy {
         0
+    } else {
+        b["pressedAgoMs"].as_i64().unwrap_or(-1)
     };
-    // Orologio dello schermo non verificabile (pagina ricaricata) o valori strani: incerta.
-    let uncertain =
+    let mut uncertain =
         !(0..=MOB_LATE_MS as i64).contains(&raw) || b["clockUnverified"].as_bool() == Some(true);
     let ago = raw.clamp(0, MOB_LATE_MS as i64 * 100) as u64;
     let screen = match (b["lat"].as_f64(), b["lon"].as_f64()) {
@@ -583,22 +725,32 @@ pub fn press_point(b: &Value, fix_at: impl Fn(u64) -> Option<(LatLon, u64)>, now
         }
         _ => None,
     };
-    // Prima la cronologia del core: l'ultima posizione arrivata non dopo la pressione. Se il core
-    // non ne ha, quella che vedeva lo schermo. Se nessuno ne ha, niente: mai una successiva.
-    let (fix, src) = match (fix_at(ago), screen) {
-        (Some(c), _) => (Some(c), Some("core")),
-        (None, Some(s)) => (Some(s), Some("schermo")),
-        (None, None) => (None, None),
+    let core = fix_at(ago);
+    let (fix, src, alt) = match (screen, core) {
+        (Some(s), Some(c)) if disagree(s, c) => {
+            uncertain = true;
+            (Some(s), Some("schermo"), Some(c.0))
+        }
+        (Some(s), _) => (Some(s), Some("schermo"), None),
+        (None, Some(c)) => {
+            uncertain |= !legacy;
+            (Some(c), Some("core"), None)
+        }
+        (None, None) => (None, None, None),
     };
     MobPoint {
         pos: fix.map(|(p, _)| p),
         fix_age_ms: fix.map(|(_, a)| a).filter(|a| *a != u64::MAX),
         t: now.saturating_sub(ago),
-        delay_ms: b.get("pressedAgoMs").map(|_| ago),
+        delay_ms: (!legacy).then_some(ago),
         uncertain,
         src,
+        alt,
+        sim: false,
     }
 }
+
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response {
     app.pos.poll(&app.bus);
@@ -607,17 +759,28 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
         .as_str()
         .map(|n| n.chars().take(20).collect::<String>())
         .unwrap_or_else(|| "MOB".into());
-    let id = b["id"].as_str();
-    let point = press_point(&b, |ago| app.pos.at(ago), now_ms());
+    let id = match b["id"].as_str() {
+        Some(i) if valid_id(i) => i.to_string(),
+        _ => format!(
+            "core-{}-{}",
+            now_ms(),
+            NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ),
+    };
+    let mut point = press_point(&b, |ago| app.pos.at(ago), now_ms());
+    point.sim = app.simulated;
     // Prima l'allarme, poi tutto il resto: un errore dopo non lo deve fermare.
-    let (state, kind, disk) = app.mob.press(point.clone(), &name, id);
+    let (state, kind, disk, saved) = app.mob.press(point.clone(), &name, &id);
     if let Err(e) = &disk {
         tracing::error!("MOB: stato non salvato su disco: {e}");
     }
     publish_mob(&app);
-    if kind == Press::Repeated {
-        return Json(json!({ "ok": true, "first": false, "repeated": true,
-                            "closed": state.is_none(), "mob": state.map(|m| m.to_json()) }))
+    if matches!(kind, Press::Repeated | Press::AlreadyClosed) {
+        return Json(
+            json!({ "ok": true, "id": id, "first": false, "repeated": true, "saved": saved,
+                            "closed": kind == Press::AlreadyClosed,
+                            "mob": state.map(|m| m.to_json()) }),
+        )
         .into_response();
     }
     let state = state.expect("MOB appena registrato");
@@ -634,7 +797,7 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
             None => "non disponibile".into(),
         },
         match point.delay_ms {
-            Some(d) if d > 2000 => format!(", richiesta arrivata {} s dopo", d / 1000),
+            Some(d) if d > 2000 => format!(", richiesta partita {} s dopo", d / 1000),
             _ => String::new(),
         }
     );
@@ -645,9 +808,11 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
         } else {
             format!("{} ({})", name, state.others.len() + 1)
         };
-        // Una posizione vecchia o incerta resta sulla carta, ma non cambia la destinazione.
-        let dest =
-            first && !point.uncertain && point.fix_age_ms.is_some_and(|a| a <= MOB_DEST_MAX_AGE_MS);
+        // Una posizione vecchia, incerta o simulata resta sulla carta, ma non cambia la destinazione.
+        let dest = first
+            && !point.uncertain
+            && !point.sim
+            && point.fix_age_ms.is_some_and(|a| a <= MOB_DEST_MAX_AGE_MS);
         if let Err(e) = app
             .userdata
             .update(|ud| Some(add_mob(ud, p, point.t, &wname, dest)))
@@ -656,33 +821,71 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
             wp_err = Some(e.to_string());
         }
     }
-    Json(json!({ "ok": true, "first": first, "mob": state.to_json(),
-                 "diskError": disk.err().map(|e| e.to_string()), "waypointError": wp_err }))
+    Json(
+        json!({ "ok": true, "id": id, "first": first, "saved": saved, "mob": state.to_json(),
+                 "diskError": disk.err().map(|e| e.to_string()), "waypointError": wp_err }),
+    )
     .into_response()
 }
 
-async fn mob_clear(State(app): State<Onboard>) -> Response {
-    if let Err(e) = app.mob.clear() {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string());
+/// `{"ids": [...]}` chiude il MOB se gli id sono tutti quelli visti sullo schermo (altrimenti 409
+/// e il MOB resta); `{"unknown": true}` chiude lo stato sconosciuto. Sono due cose separate.
+async fn mob_clear(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response {
+    let b = body.map(|Json(v)| v).unwrap_or(Value::Null);
+    if b["unknown"].as_bool() == Some(true) {
+        return match app.mob.clear_unknown() {
+            Ok(_) => {
+                tracing::info!("stato MOB sconosciuto chiuso");
+                publish_mob(&app);
+                Json(json!({ "ok": true })).into_response()
+            }
+            Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        };
     }
-    publish_mob(&app);
-    let r = app.userdata.update(|ud| clear_mob(ud).then_some(()));
-    tracing::info!("MOB chiuso");
-    match r {
-        Ok(_) => Json(json!({ "ok": true })).into_response(),
-        // L'allarme è chiuso; resta solo il waypoint da togliere a mano.
-        Err(e) => Json(json!({ "ok": true, "waypointError": e.to_string() })).into_response(),
+    let Some(ids) = b["ids"].as_array() else {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "Mancano gli id del MOB da chiudere",
+        );
+    };
+    let seen: Vec<String> = ids
+        .iter()
+        .filter_map(|i| i.as_str().map(String::from))
+        .collect();
+    match app.mob.clear(&seen) {
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        Ok(Cleared::Changed(m)) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "changed": true, "mob": m.to_json(),
+                         "error": "Nel frattempo è stata segnalata un'altra pressione MOB: l'allarme resta attivo" })),
+        )
+            .into_response(),
+        Ok(Cleared::Nothing) => Json(json!({ "ok": true, "closed": false })).into_response(),
+        Ok(Cleared::Closed) => {
+            publish_mob(&app);
+            tracing::info!("MOB chiuso");
+            match app.userdata.update(|ud| clear_mob(ud).then_some(())) {
+                Ok(_) => Json(json!({ "ok": true, "closed": true })).into_response(),
+                // L'allarme è chiuso; resta solo il waypoint da togliere a mano.
+                Err(e) => Json(json!({ "ok": true, "closed": true, "waypointError": e.to_string() }))
+                    .into_response(),
+            }
+        }
     }
 }
 
+/// `alarm.mob`: il MOB attivo (con `unsaved`), e `unknown: true` se lo stato di prima non si
+/// legge. Senza MOB e con lo stato sconosciuto: solo `{unknown: true}`.
 fn publish_mob(app: &Onboard) {
+    let unknown = app.mob.unknown();
     let v = match app.mob.get() {
         Some(m) => {
             let mut v = m.to_json();
             v["unsaved"] = json!(app.mob.unsaved());
+            v["unknown"] = json!(unknown);
             v
         }
-        None if app.mob.unknown() => json!({ "unknown": true, "name": "STATO MOB SCONOSCIUTO" }),
+        None if unknown => json!({ "unknown": true, "name": "STATO MOB SCONOSCIUTO" }),
         None => Value::Null,
     };
     app.bus.publish(&Source::new("mob", 20), [("alarm.mob", v)]);
@@ -835,61 +1038,109 @@ mod tests {
         assert!(!clear_mob(&mut ud));
     }
 
-    fn press(s: &MobStore, p: &MobPoint, name: &str, id: Option<&str>) -> (Mob, Press) {
-        let (m, k, r) = s.press(p.clone(), name, id);
+    fn pt(pos: Option<LatLon>, t: u64) -> MobPoint {
+        MobPoint {
+            pos,
+            fix_age_ms: pos.map(|_| 0),
+            t,
+            delay_ms: None,
+            uncertain: false,
+            src: None,
+            alt: None,
+            sim: false,
+        }
+    }
+
+    fn press(s: &MobStore, p: &MobPoint, name: &str, id: &str) -> (Mob, Press) {
+        let (m, k, r, saved) = s.press(p.clone(), name, id);
         r.unwrap();
+        assert!(saved);
         (m.unwrap(), k)
+    }
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
     }
 
     #[test]
     fn mob_first_point_stays_and_survives_restart() {
         let d = tmpdir("mob");
         let s = MobStore::new(Some(&d));
-        let p1 = MobPoint {
-            pos: Some(P),
-            fix_age_ms: Some(800),
-            t: 1,
-            delay_ms: None,
-            uncertain: false,
-            src: None,
-        };
-        let (m, k) = press(&s, &p1, "MOB 12:00", Some("a"));
+        let p1 = pt(Some(P), 1);
+        let (m, k) = press(&s, &p1, "MOB 12:00", "aaaaaaaa");
         assert_eq!(k, Press::First);
-        let far = MobPoint {
-            pos: Some(LatLon {
+        let far = pt(
+            Some(LatLon {
                 lat: 43.8,
                 lon: 10.3,
             }),
-            fix_age_ms: Some(10),
-            t: 2,
-            delay_ms: None,
-            uncertain: false,
-            src: None,
-        };
-        let (m2, k2) = press(&s, &far, "ignorato", Some("b"));
+            2,
+        );
+        let (m2, k2) = press(&s, &far, "ignorato", "bbbbbbbb");
         assert_eq!(k2, Press::Another);
         assert_eq!(m2.first, m.first);
         assert_eq!(m2.name, "MOB 12:00");
         assert_eq!(m2.others, vec![far.clone()]);
         // la stessa richiesta ripetuta (rete) non aggiunge punti
-        let (m3, k3) = press(&s, &far, "x", Some("b"));
+        let (m3, k3) = press(&s, &far, "x", "bbbbbbbb");
         assert_eq!(k3, Press::Repeated);
         assert_eq!(m3.others.len(), 1);
         // riavvio: lo stesso MOB, con il primo punto
         let again = MobStore::new(Some(&d)).get().unwrap();
         assert_eq!(again, m2);
         assert_eq!(again.to_json()["presses"], json!(2));
-        assert!(s.clear().unwrap());
+        assert_eq!(
+            s.clear(&ids(&["aaaaaaaa", "bbbbbbbb"])).unwrap(),
+            Cleared::Closed
+        );
         assert!(MobStore::new(Some(&d)).get().is_none());
         // una richiesta già vista arrivata dopo la chiusura non riapre il MOB (anche dopo un riavvio)
         let s2 = MobStore::new(Some(&d));
-        let (m, k, _) = s2.press(far.clone(), "x", Some("a"));
-        assert_eq!(k, Press::Repeated);
-        assert!(m.is_none() && s2.get().is_none());
+        let (m, k, _, saved) = s2.press(far.clone(), "x", "aaaaaaaa");
+        assert_eq!(k, Press::AlreadyClosed);
+        assert!(saved && m.is_none() && s2.get().is_none());
     }
 
     #[test]
-    fn late_retry_keeps_press_time_position() {
+    fn clear_only_what_was_seen() {
+        // A attivo; B segnalato mentre è aperta la conferma di chiusura di A
+        let d = tmpdir("seen");
+        let s = MobStore::new(Some(&d));
+        press(&s, &pt(Some(P), 1), "MOB", "aaaaaaaa");
+        press(&s, &pt(Some(P), 2), "MOB", "bbbbbbbb");
+        let r = s.clear(&ids(&["aaaaaaaa"])).unwrap();
+        assert!(matches!(r, Cleared::Changed(_)));
+        assert!(s.get().is_some());
+        // B riprovato: è ancora nel MOB attivo, non "già chiuso"
+        let (_, k, _, _) = s.press(pt(Some(P), 2), "MOB", "bbbbbbbb");
+        assert_eq!(k, Press::Repeated);
+        // una chiusura arrivata in ritardo (vuota) non chiude niente
+        assert!(matches!(s.clear(&[]).unwrap(), Cleared::Changed(_)));
+        assert_eq!(
+            s.clear(&ids(&["aaaaaaaa", "bbbbbbbb"])).unwrap(),
+            Cleared::Closed
+        );
+        assert_eq!(s.clear(&ids(&["aaaaaaaa"])).unwrap(), Cleared::Nothing);
+    }
+
+    #[test]
+    fn ids_are_checked() {
+        assert!(valid_id("1d4aa8fd-ed6e-4e20-a996-ffe5f0a9ec61"));
+        assert!(!valid_id(""));
+        assert!(!valid_id("abc"));
+        assert!(!valid_id(&"a".repeat(65)));
+        assert!(!valid_id("aaaaaaaa\"x"));
+        // id lungo 64: salvato intero, una ripetizione dopo la chiusura non riapre
+        let s = MobStore::new(Some(&tmpdir("ids")));
+        let long = "a".repeat(64);
+        press(&s, &pt(None, 1), "MOB", &long);
+        assert_eq!(s.get().unwrap().ids, vec![long.clone()]);
+        s.clear(std::slice::from_ref(&long)).unwrap();
+        assert_eq!(s.press(pt(None, 1), "MOB", &long).1, Press::AlreadyClosed);
+    }
+
+    #[test]
+    fn screen_position_always_wins() {
         let now = 1_000_000;
         let at_press = LatLon {
             lat: 10.0,
@@ -899,42 +1150,38 @@ mod tests {
             lat: 11.0,
             lon: 10.0,
         };
-        // cronologia del core: lat 10 fino a 4 s fa, poi lat 11
-        let hist = |ago: u64| {
-            if ago >= 4000 {
-                Some((at_press, ago - 4000 + 200))
-            } else {
-                Some((later, 100))
-            }
-        };
-        // premuto 6 s fa: la posizione del core di quel momento, anche se lo schermo non ne aveva
-        let p = press_point(&json!({ "pressedAgoMs": 6000 }), hist, now);
-        assert_eq!(p.pos, Some(at_press));
+        // richiesta rimasta ferma: per il core la pressione è "adesso" e la barca è già a 11
+        let stalled = |_ago: u64| Some((later, 100));
+        let b = json!({ "pressedAgoMs": 5, "lat": 10.0, "lon": 10.0, "fixAgeMs": 300 });
+        let p = press_point(&b, stalled, now);
         assert_eq!(
-            (p.t, p.fix_age_ms, p.src, p.uncertain),
-            (994_000, Some(2200), Some("core"), false)
+            (p.pos, p.src, p.alt),
+            (Some(at_press), Some("schermo"), Some(later))
         );
-        // il core non ha niente di prima della pressione: quella dello schermo, mai una successiva
-        let none_before = |ago: u64| if ago == 0 { Some((later, 0)) } else { None };
-        let b = json!({ "pressedAgoMs": 6000, "lat": 10.0, "lon": 10.0, "fixAgeMs": 300 });
-        let p = press_point(&b, none_before, now);
-        assert_eq!((p.pos, p.src), (Some(at_press), Some("schermo")));
-        let p = press_point(&json!({ "pressedAgoMs": 6000 }), none_before, now);
+        assert!(p.uncertain, "posizioni discordi: incerto, non destinazione");
+        // posizioni che concordano: certo
+        let same = |_ago: u64| Some((at_press, 250));
+        let p = press_point(&b, same, now);
+        assert_eq!((p.pos, p.alt, p.uncertain), (Some(at_press), None, false));
+        assert_eq!((p.t, p.fix_age_ms), (999_995, Some(300)));
+        // orologio tornato indietro dopo un ricaricamento: posizione dello schermo, incerta
+        let b = json!({ "pressedAgoMs": -60000, "clockUnverified": true, "lat": 10.0, "lon": 10.0, "fixAgeMs": 300 });
+        let p = press_point(&b, stalled, now);
+        assert_eq!(p.pos, Some(at_press));
+        assert!(p.uncertain);
+        // lo schermo non aveva posizione: quella del core, ma incerta
+        let p = press_point(&json!({ "pressedAgoMs": 6000 }), same, now);
+        assert_eq!(
+            (p.pos, p.src, p.uncertain),
+            (Some(at_press), Some("core"), true)
+        );
+        let p = press_point(&json!({ "pressedAgoMs": 6000 }), |_| None, now);
         assert!(p.pos.is_none() && p.src.is_none());
-        // orologio dello schermo strano, richiesta vecchissima o pagina ricaricata: incerta
-        assert!(press_point(&json!({ "pressedAgoMs": -5 }), |_| None, now).uncertain);
+        // richiesta vecchissima: incerta
         assert!(press_point(&json!({ "pressedAgoMs": 3_600_000 }), |_| None, now).uncertain);
-        assert!(
-            press_point(
-                &json!({ "pressedAgoMs": 5, "clockUnverified": true }),
-                |_| None,
-                now
-            )
-            .uncertain
-        );
         // client vecchio: posizione del core adesso
-        let p = press_point(&json!({ "name": "MOB" }), hist, now);
-        assert_eq!(p.pos, Some(later));
+        let p = press_point(&json!({ "name": "MOB" }), stalled, now);
+        assert_eq!((p.pos, p.uncertain), (Some(later), false));
     }
 
     #[test]
@@ -943,25 +1190,16 @@ mod tests {
         // ripetendo la richiesta il MOB si registra (non "già chiuso").
         let d = tmpdir("crash");
         let s = MobStore::new(Some(&d));
-        let pt = MobPoint {
-            pos: Some(P),
-            fix_age_ms: Some(0),
-            t: 1,
-            delay_ms: None,
-            uncertain: false,
-            src: None,
-        };
-        let (_, k, _) = s.press(pt.clone(), "MOB", Some("x"));
+        let (_, k, _, _) = s.press(pt(Some(P), 1), "MOB", "xxxxxxxx");
         assert_eq!(k, Press::First);
         std::fs::remove_file(d.join("mob.json")).unwrap();
         let s2 = MobStore::new(Some(&d));
-        let (m, k, _) = s2.press(pt.clone(), "MOB", Some("x"));
+        let (m, k, _, _) = s2.press(pt(Some(P), 1), "MOB", "xxxxxxxx");
         assert_eq!(k, Press::First);
         assert!(m.is_some());
-        // gli id del MOB attivo stanno in mob.json
         assert_eq!(
             MobStore::new(Some(&d)).get().unwrap().ids,
-            vec!["x".to_string()]
+            ids(&["xxxxxxxx"])
         );
     }
 
@@ -986,19 +1224,7 @@ mod tests {
     #[test]
     fn mob_without_fix_still_alarms() {
         let s = MobStore::new(None);
-        let (m, _) = press(
-            &s,
-            &MobPoint {
-                pos: None,
-                fix_age_ms: None,
-                t: 5,
-                delay_ms: None,
-                uncertain: false,
-                src: None,
-            },
-            "MOB",
-            None,
-        );
+        let (m, _) = press(&s, &pt(None, 5), "MOB", "nofix-001");
         let v = m.to_json();
         assert!(v["lat"].is_null() && v["fixAgeMs"].is_null());
         assert_eq!(v["t"], json!(5));
@@ -1006,7 +1232,7 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_state_is_unknown_not_off() {
+    fn unknown_state_is_separate_from_new_mob() {
         let d = tmpdir("bad");
         std::fs::write(d.join("mob.json"), "{\"name\":").unwrap();
         std::fs::write(d.join("anchor.json"), "").unwrap();
@@ -1016,44 +1242,70 @@ mod tests {
         assert!(a.get().is_none() && a.unknown());
         // il file illeggibile resta, con una copia
         assert!(d.join("mob.json").exists());
-        let copies = std::fs::read_dir(&d)
-            .unwrap()
-            .filter(|e| {
-                e.as_ref()
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .contains("illeggibile")
-            })
-            .count();
-        assert_eq!(copies, 2);
-        // chiudere il MOB (con conferma) toglie lo stato sconosciuto
-        m.clear().unwrap();
-        assert!(!m.unknown());
+        // un nuovo MOB: salvato a parte, mob.json non si tocca, lo stato sconosciuto resta
+        press(&m, &pt(Some(P), 1), "MOB", "newmob-01");
+        assert_eq!(
+            std::fs::read_to_string(d.join("mob.json")).unwrap(),
+            "{\"name\":"
+        );
+        assert!(m.unknown());
+        // riavvio: il nuovo MOB c'è ancora e lo stato resta sconosciuto
+        let m2 = MobStore::new(Some(&d));
+        assert!(m2.unknown() && m2.get().is_some());
+        // chiudere il nuovo MOB non chiude lo stato sconosciuto
+        assert_eq!(m2.clear(&ids(&["newmob-01"])).unwrap(), Cleared::Closed);
+        assert!(m2.unknown());
+        assert!(MobStore::new(Some(&d)).unknown());
+        // chiuso a parte: il file si sposta (il contenuto resta)
+        assert!(m2.clear_unknown().unwrap());
+        assert!(!m2.unknown() && !d.join("mob.json").exists());
+        assert!(!MobStore::new(Some(&d)).unknown());
+    }
+
+    #[test]
+    fn unknown_cleared_keeps_active_mob() {
+        let d = tmpdir("bad2");
+        std::fs::write(d.join("mob.json"), "x").unwrap();
+        let m = MobStore::new(Some(&d));
+        press(&m, &pt(Some(P), 1), "MOB", "keepme-01");
+        assert!(m.clear_unknown().unwrap());
+        // il MOB è ora in mob.json, non più in mob-2.json
+        assert!(d.join("mob.json").exists() && !d.join("mob-2.json").exists());
+        let again = MobStore::new(Some(&d));
+        assert!(!again.unknown());
+        assert_eq!(again.get().unwrap().ids, ids(&["keepme-01"]));
     }
 
     #[test]
     fn clear_failure_keeps_mob_active() {
         let d = tmpdir("clear");
         let s = MobStore::new(Some(&d));
-        press(
-            &s,
-            &MobPoint {
-                pos: Some(P),
-                fix_age_ms: Some(0),
-                t: 1,
-                delay_ms: None,
-                uncertain: false,
-                src: None,
-            },
-            "MOB",
-            None,
-        );
+        press(&s, &pt(Some(P), 1), "MOB", "clearf-01");
         // al posto del file una cartella non vuota: la cancellazione non riesce
         std::fs::remove_file(d.join("mob.json")).unwrap();
         std::fs::create_dir_all(d.join("mob.json").join("x")).unwrap();
-        assert!(s.clear().is_err());
+        assert!(s.clear(&ids(&["clearf-01"])).is_err());
         assert!(s.get().is_some());
+        // ripetere la pressione: ancora attiva, non "già chiusa"
+        assert_eq!(
+            s.press(pt(Some(P), 1), "MOB", "clearf-01").1,
+            Press::Repeated
+        );
+    }
+
+    #[test]
+    fn interrupted_clear_keeps_mob_after_restart() {
+        // id già scritti come chiusi ma mob.json ancora lì (interruzione): al riavvio resta attivo
+        let d = tmpdir("intr");
+        let s = MobStore::new(Some(&d));
+        press(&s, &pt(Some(P), 1), "MOB", "intrpt-01");
+        std::fs::write(d.join("mob-closed.json"), "[\"intrpt-01\"]").unwrap();
+        let s2 = MobStore::new(Some(&d));
+        assert!(s2.get().is_some());
+        assert_eq!(
+            s2.press(pt(Some(P), 1), "MOB", "intrpt-01").1,
+            Press::Repeated
+        );
     }
 
     fn alarm(v: &[(&str, Value)]) -> Option<Value> {

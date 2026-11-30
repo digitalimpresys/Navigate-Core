@@ -252,7 +252,7 @@ if (location.hash === '#mob') {
   openApp('nav');
   const wait = setInterval(() => {
     const m = safety?.values['alarm.mob'];
-    if (m && realOn) { showMob(m); clearInterval(wait); }
+    if (Number.isFinite(m?.lat) && realOn) { showMob(m); clearInterval(wait); }
   }, 500);
   setTimeout(() => clearInterval(wait), 15000);
 }

@@ -131,6 +131,7 @@ async fn main() {
         anchor: onboard::AnchorStore::new(data_dir.as_ref()),
         mob: onboard::MobStore::new(data_dir.as_ref()),
         pos: Default::default(),
+        simulated: cfg.simulator.enabled,
     };
     onboard::spawn(onboard_app.clone());
 
