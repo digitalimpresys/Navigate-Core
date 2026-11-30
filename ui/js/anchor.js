@@ -3,7 +3,7 @@
 
 import * as store from './store.js';
 import { createMap } from './map.js';
-import { confirmBox } from './routes.js';
+import { confirmBox } from './dialogs.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const STEP = 5;
@@ -89,11 +89,13 @@ export function createAnchorView(root, { mapEl, coreBase }) {
     const alarm = store.get('alarm.anchor');
     const el = $('.an-info', panel);
     if (!el) return;
-    el.className = `an-info rt-card${alarm ? ' an-alarm' : down ? ' dest' : ''}`;
+    const noGps = down && store.get('anchor.gps') !== 'ok';
+    el.className = `an-info rt-card${alarm || noGps ? ' an-alarm' : down ? ' dest' : ''}`;
     el.innerHTML = store.get('anchor.state') === undefined
       ? '<div class="rt-title">Stato non disponibile</div><div class="rt-sub">Il core non risponde.</div>'
       : down
-        ? `<div class="rt-title">${alarm ? (alarm.reason === 'gps' ? 'Posizione GPS persa' : 'Fuori dal cerchio!') : 'Ancora giù · tutto ok'}</div>
+        ? `<div class="rt-title">${alarm ? (alarm.reason === 'gps' ? 'Posizione GPS persa da più di 30 s' : 'Fuori dal cerchio!')
+            : store.get('anchor.gps') !== 'ok' ? 'Controllo non disponibile: manca la posizione GPS' : 'Ancora giù · dentro il cerchio'}</div>
            <div class="an-big"><span>${Number.isFinite(d) ? Math.round(d) : '—'}</span><small> m dall'ancora</small></div>
            <div class="t-bar${alarm ? ' bad' : ''}"><i style="width:${Number.isFinite(d) && r ? Math.min(100, d / r * 100) : 0}%"></i></div>
            <div class="rt-sub">Raggio di guardia ${Math.round(r)} m</div>`
@@ -108,14 +110,14 @@ export function createAnchorView(root, { mapEl, coreBase }) {
       <div class="rt-card"><div class="rt-title">Raggio di guardia</div>
         <div class="an-radius"><button class="set-btn" data-an="minus">−</button><b>${r} m</b><button class="set-btn" data-an="plus">+</button></div>
         <div class="rt-chips">${[20, 30, 40, 60, 80, 120].map((v) => `<button class="set-btn${v === r ? ' primary' : ''}" data-an="set" data-v="${v}">${v} m</button>`).join('')}</div>
-        <div class="rt-sub">Conta la lunghezza della catena più la barca, più un margine per l'errore del GPS.</div>
+        <div class="rt-sub">Conta la catena filata più la lunghezza della barca (l'antenna GPS non è a prua), più un margine di 10-20 m per l'errore del GPS.</div>
       </div>
       <div class="rt-actions">${down
         ? '<button class="set-btn danger an-main" data-an="raise">Salpa</button>'
         : `<button class="set-btn primary an-main" data-an="drop" ${hasPos ? '' : 'disabled'}>Cala l'ancora qui</button>`}</div>
       ${!down && !hasPos ? '<div class="rt-hint">Serve la posizione GPS per calare l\'ancora.</div>' : ''}
       ${error ? `<div class="rt-error">${error}</div>` : ''}
-      <div class="rt-hint">L'allarme suona se la barca esce dal cerchio o se manca la posizione per più di 30 secondi. Lo controlla il core, anche a schermo spento.</div>`;
+      <div class="rt-hint">Il core controlla l'ancora anche a schermo spento: allarme se la barca esce dal cerchio o se manca la posizione per più di 30 secondi (anche dopo un riavvio del Raspberry senza GPS). <b>Il suono però esce dallo schermo</b>: tienilo acceso e con il volume alto.</div>`;
     renderInfo();
   }
 

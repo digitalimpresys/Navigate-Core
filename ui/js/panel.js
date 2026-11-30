@@ -2,6 +2,7 @@
 
 import * as store from './store.js';
 import { initKioskExit } from './kiosk.js';
+import { initSafety } from './safety.js';
 import { initTheme } from './theme.js';
 import { BOARDS, ICONS, displayName } from './circuits.js';
 import { startElectricalMock } from './electrical-source.js';
@@ -11,6 +12,7 @@ const g = store.get;
 
 initTheme();
 initKioskExit();
+initSafety();
 const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); };
 tick(); setInterval(tick, 10000);
 

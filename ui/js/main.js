@@ -6,10 +6,10 @@ import { createBoat } from './boat.js';
 import { createChart } from './chart.js';
 import { startDataSource, fetchInfo } from './source.js';
 import { initKioskExit } from './kiosk.js';
-import { createMap } from './map.js';
+import { createMap, setSimulated } from './map.js';
 import { createRoutesView } from './routes.js';
 import { initOnScreenKeyboard } from './osk.js';
-import { initAlarms } from './alarms.js';
+import { initSafety } from './safety.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
 import * as userdata from './userdata.js';
@@ -220,6 +220,7 @@ startDataSource(store.apply, (st) => {
   }
   coreBase = st.url.replace(/^ws/, 'http').replace(/\/api\/v1\/stream.*$/, '');
   chart.setDemo(st.simulator);
+  setSimulated(st.simulator);
   if (st.live) useRealMap(!st.simulator);
   if (st.live && !routesView) {
     userdata.start();
@@ -236,11 +237,22 @@ startDataSource(store.apply, (st) => {
   $('#set-source').textContent = st.simulator ? 'Core di bordo (simulatore NMEA attivo)' : 'Core di bordo';
 });
 
-initAlarms({
-  coreBase: () => coreBase,
-  openApp,
-  showMob: () => { openApp('nav'); if (realOn) realMap.recenter(); else chart.recenter(); },
-});
+// MOB e allarmi (anche nelle altre pagine). "Mostra" porta la carta sul punto MOB.
+function showMob(mob) {
+  openApp('nav');
+  if (!mob || !Number.isFinite(mob.lat)) return;
+  if (realOn) realMap.center(mob.lat, mob.lon);
+}
+const safety = initSafety({ showMob, openApp });
+// Arrivati da un'altra pagina con "Mostra" o dopo un MOB: si centra appena arriva il punto.
+if (location.hash === '#mob') {
+  openApp('nav');
+  const wait = setInterval(() => {
+    const m = safety?.values['alarm.mob'];
+    if (m && realOn) { showMob(m); clearInterval(wait); }
+  }, 500);
+  setTimeout(() => clearInterval(wait), 15000);
+}
 
 // Stato dei sensori in Impostazioni.
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);

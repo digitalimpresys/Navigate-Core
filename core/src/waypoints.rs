@@ -23,6 +23,8 @@ pub struct UserStore {
     mem: Mutex<String>,
     /// Una modifica alla volta (API, MOB, passaggio al waypoint successivo).
     edit: Mutex<()>,
+    /// copia del file illeggibile già fatta (una sola volta)
+    bad_saved: std::sync::atomic::AtomicBool,
 }
 
 impl UserStore {
@@ -31,6 +33,7 @@ impl UserStore {
             path: data_dir.map(|d| d.join("userdata.json")),
             mem: Mutex::new(String::new()),
             edit: Mutex::new(()),
+            bad_saved: Default::default(),
         })
     }
 
@@ -49,10 +52,31 @@ impl UserStore {
         f: impl FnOnce(&mut Value) -> Option<R>,
     ) -> std::io::Result<Option<(Value, R)>> {
         let _g = self.edit.lock().unwrap();
-        let mut ud = serde_json::from_str::<Value>(&self.load())
-            .ok()
-            .filter(Value::is_object)
-            .unwrap_or_else(|| json!({}));
+        let text = self.load();
+        let mut ud = match serde_json::from_str::<Value>(&text) {
+            Ok(v) if v.is_object() => v,
+            // File illeggibile: non si sovrascrive. Se ne tiene una copia e si segnala l'errore.
+            _ => {
+                if let Some(p) = &self.path
+                    && !self
+                        .bad_saved
+                        .swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    let bad =
+                        p.with_extension(format!("json.illeggibile-{}", crate::bus::now_ms()));
+                    let _ = std::fs::copy(p, &bad);
+                    tracing::error!(
+                        "{}: dati illeggibili, copia in {}: non li sovrascrivo",
+                        p.display(),
+                        bad.display()
+                    );
+                }
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "waypoint e rotte illeggibili sul core: copia salvata, niente sovrascritto",
+                ));
+            }
+        };
         let rev = ud["rev"].as_u64().unwrap_or(0);
         let Some(r) = f(&mut ud) else {
             return Ok(None);
@@ -65,9 +89,11 @@ impl UserStore {
     fn write(&self, text: &str) -> std::io::Result<()> {
         match &self.path {
             Some(p) => {
-                let tmp = p.with_extension("json.tmp");
-                std::fs::write(&tmp, text)?;
-                std::fs::rename(&tmp, p)
+                // Copia della versione precedente, poi scrittura che non resta mai a metà.
+                if p.exists() {
+                    let _ = std::fs::copy(p, p.with_extension("json.bak"));
+                }
+                crate::onboard::write_atomic(p, text)
             }
             None => {
                 *self.mem.lock().unwrap() = text.to_string();
@@ -203,16 +229,6 @@ pub fn compute(ud: &Value, pos: LatLon) -> (Vec<(&'static str, Value)>, Option<V
     (out, None)
 }
 
-/// Il punto MOB più recente (`{id, name, lat, lon, t}`), se ce n'è uno.
-pub fn latest_mob(ud: &Value) -> Option<Value> {
-    ud["wps"]
-        .as_array()?
-        .iter()
-        .filter(|w| w["mob"].as_bool() == Some(true))
-        .max_by_key(|w| w["t"].as_u64().unwrap_or(0))
-        .map(|w| json!({ "id": w["id"], "name": w["name"], "lat": w["lat"], "lon": w["lon"], "t": w["t"] }))
-}
-
 /// Ogni secondo: posizione fresca dal bus → valori di navigazione sul bus.
 pub fn spawn(bus: Arc<Bus>, store: Arc<UserStore>) {
     tokio::spawn(async move {
@@ -224,10 +240,6 @@ pub fn spawn(bus: Arc<Bus>, store: Arc<UserStore>) {
             let Ok(ud) = serde_json::from_str::<Value>(&store.load()) else {
                 continue;
             };
-            // Uomo a mare: l'allarme resta sul bus finché c'è un punto MOB.
-            if let Some(m) = latest_mob(&ud) {
-                bus.publish(&src, [("alarm.mob", m)]);
-            }
             let Some(pos) = bus.get("nav.position") else {
                 continue;
             };
@@ -323,6 +335,41 @@ mod tests {
         );
         assert_eq!(changed.unwrap()["dest"], json!(3));
         assert_eq!(get(&o, "route.nextWp")["name"], json!("C"));
+    }
+
+    #[test]
+    fn unreadable_file_is_kept() {
+        let d = std::env::temp_dir().join(format!("nc-ud-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("userdata.json");
+        std::fs::write(&f, "{\"wps\":[{\"id\":1,").unwrap();
+        let s = UserStore::new(Some(&d));
+        assert!(
+            s.update(|u| {
+                u["dest"] = json!(1);
+                Some(())
+            })
+            .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "{\"wps\":[{\"id\":1,");
+        assert!(std::fs::read_dir(&d).unwrap().any(|e| {
+            e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains("illeggibile")
+        }));
+        // un file buono si salva, con la copia del precedente
+        std::fs::write(&f, "{\"wps\":[]}").unwrap();
+        let (v, ()) = s
+            .update(|u| {
+                u["dest"] = json!(null);
+                Some(())
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(v["rev"], json!(1));
+        assert!(d.join("userdata.json.bak").exists());
     }
 
     #[test]

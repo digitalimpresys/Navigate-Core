@@ -548,6 +548,10 @@ body.osk-open .setup-list { padding-bottom: 340px; }
   background: var(--bad); box-shadow: 0 10px 30px color-mix(in srgb, var(--bad) 45%, transparent);
 }
 .alarm-mob { background: #d10f0f; animation: alarm-pulse 1s ease-in-out infinite; font-size: 19px; padding-top: 8px; padding-bottom: 8px; }
+.alarm-offline { background: #6b4a00; box-shadow: 0 10px 30px rgba(107,74,0,0.5); }
+.alarm-info { background: var(--panel-2); color: var(--text); box-shadow: var(--shadow); }
+.alarm-info .set-btn { color: var(--text); border-color: var(--line); }
+.alarm-stale { opacity: 0.75; animation: none; }
 .alarm-text { flex: 1; min-width: 240px; }
 .alarm-title { font-weight: 800; letter-spacing: 0.04em; margin-right: 6px; }
 .alarm-muted { opacity: 0.8; font-size: 14px; }

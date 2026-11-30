@@ -125,13 +125,14 @@ async fn main() {
     lora::spawn_node_task(bus.clone(), node.clone());
     let userdata = waypoints::UserStore::new(data_dir.as_ref());
     waypoints::spawn(bus.clone(), userdata.clone());
-    let anchor = onboard::AnchorStore::new(data_dir.as_ref());
-    onboard::spawn(bus.clone(), anchor.clone());
     let onboard_app = onboard::Onboard {
         bus: bus.clone(),
         userdata: userdata.clone(),
-        anchor,
+        anchor: onboard::AnchorStore::new(data_dir.as_ref()),
+        mob: onboard::MobStore::new(data_dir.as_ref()),
+        pos: Default::default(),
     };
+    onboard::spawn(onboard_app.clone());
 
     let mut inputs = Vec::new();
     for s in &cfg.sources {

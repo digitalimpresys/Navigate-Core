@@ -38,6 +38,13 @@ export function setTileSource(s) {
   for (const m of instances) m.sourceChanged();
 }
 export const tileSource = () => src;
+/** Dati del simulatore: ogni carta lo scrive ben visibile. */
+let simulated = false;
+export function setSimulated(on) {
+  if (on === simulated) return;
+  simulated = on;
+  for (const m of instances) m.redraw();
+}
 /** Un tassello che non arriva si richiede di nuovo dopo questo tempo. */
 const RETRY_MS = 20000;
 /** Dove manca la mappa: grigio neutro, mai l'azzurro del mare. */
@@ -125,7 +132,7 @@ export function createMap(container, opts = {}) {
     if (!container.isConnected || !container.offsetParent) return;
     const [w, h] = fit();
     const accent = css('--accent', '#3aa0ff');
-    c.fillStyle = src === 'none' ? css('--sea', '#0e2a3d') : NO_MAP;
+    c.fillStyle = NO_MAP;
     c.fillRect(0, 0, w, h);
     missing = 0;
 
@@ -250,13 +257,19 @@ export function createMap(container, opts = {}) {
     label(m >= 926 ? `${(m / 1852).toFixed(m >= 1852 ? 0 : 1)} NM` : `${m} m`, w - 20 - px, h - 30, '#fff');
     if (src === 'online') label('© OpenStreetMap', 10, h - 10, '#fff');
     // Dove i tasselli non arrivano lo sfondo è grigio: va detto, non deve sembrare mare.
-    if (missing) {
-      const msg = src === 'online' ? 'Mappa non disponibile (manca internet?): le zone grigie non sono mare'
+    if (missing || src === 'none') {
+      const msg = src === 'none' ? 'Nessuna mappa di sfondo: il grigio non indica né terra né mare'
+        : src === 'online' ? 'Mappa non disponibile (manca internet?): le zone grigie non sono mare'
         : 'Mappa offline mancante qui: le zone grigie non sono mare';
       c.font = '600 14px system-ui, sans-serif';
       const tw = c.measureText(msg).width, y0 = 84;
       c.fillStyle = 'rgba(120,60,0,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
       c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
+    }
+    if (simulated) {
+      c.font = '800 16px system-ui, sans-serif';
+      c.fillStyle = 'rgba(217,130,0,0.92)'; c.fillRect(w / 2 - 110, 44, 220, 30);
+      c.fillStyle = '#000'; c.textAlign = 'center'; c.fillText('DATI SIMULATI', w / 2, 65); c.textAlign = 'start';
     }
   }
 

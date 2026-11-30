@@ -22,36 +22,8 @@ const pad3 = (b) => String(Math.round(b) % 360).padStart(3, '0');
 const fmtLat = (v) => `${Math.abs(v).toFixed(5)}° ${v >= 0 ? 'N' : 'S'}`;
 const fmtLon = (v) => `${Math.abs(v).toFixed(5)}° ${v >= 0 ? 'E' : 'W'}`;
 
-// ---------- Finestre di dialogo (funzionano con la tastiera a schermo) ----------
-function dialog(html, onReady) {
-  return new Promise((resolve) => {
-    const d = document.createElement('div');
-    d.className = 'dlg-back';
-    d.innerHTML = `<div class="dlg glass">${html}</div>`;
-    document.body.appendChild(d);
-    const close = (v) => { d.remove(); resolve(v); };
-    onReady?.(d, close);
-  });
-}
-export function ask(title, value = '') {
-  return dialog(`<div class="dlg-title">${esc(title)}</div>
-    <input class="dlg-input" type="text" maxlength="20" value="${esc(value)}">
-    <div class="dlg-btns"><button class="set-btn" data-v="0">Annulla</button><button class="set-btn primary" data-v="1">OK</button></div>`,
-  (d, close) => {
-    const inp = $('input', d);
-    setTimeout(() => { inp.focus(); inp.select(); }, 50);
-    d.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-v]');
-      if (b) close(b.dataset.v === '1' ? inp.value.trim() : null);
-    });
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') close(inp.value.trim()); });
-  });
-}
-export function confirmBox(title, ok = 'Elimina') {
-  return dialog(`<div class="dlg-title">${esc(title)}</div>
-    <div class="dlg-btns"><button class="set-btn" data-v="0">Annulla</button><button class="set-btn danger" data-v="1">${esc(ok)}</button></div>`,
-  (d, close) => d.addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) close(b.dataset.v === '1'); }));
-}
+import { ask, confirmBox } from './dialogs.js';
+export { ask, confirmBox };
 
 export function createRoutesView(root, { mapEl }) {
   // Copia di sola lettura per disegnare; le modifiche passano da userdata.edit().
@@ -123,6 +95,8 @@ export function createRoutesView(root, { mapEl }) {
   const pathNm = (pts) => pts.slice(1).reduce((n, p, i) => n + distBrg(pts[i], p).nm, 0);
 
   const byId = (arr, id) => arr.find((x) => x.id === id);
+  // Tappa seguita: quella salvata se combacia con la destinazione, altrimenti la prima occorrenza.
+  const currentLeg = (u, r) => (Number.isInteger(u.leg) && r.wps[u.leg] === u.dest ? u.leg : (r.wps.indexOf(u.dest) >= 0 ? r.wps.indexOf(u.dest) : null));
   const actions = {
     'wp-go': (id) => edit((u) => {
       u.dest = u.dest === id ? null : id;
@@ -173,15 +147,24 @@ export function createRoutesView(root, { mapEl }) {
     'rt-done': () => { editRoute = null; render(); },
     // Cambiando una rotta seguita si riparte dalla tappa che si stava facendo, se c'è ancora.
     'rt-add': (id) => edit((u) => { const r = byId(u.routes, editRoute); if (!r) return false; r.wps.push(id); }),
+    // Si tiene la tappa che si sta facendo (conta la posizione, non solo il waypoint: A→B→A).
     'rt-remove': (i) => edit((u) => {
       const r = byId(u.routes, editRoute); if (!r) return false;
+      const following = u.route === r.id;
+      const leg = following ? currentLeg(u, r) : null;
       r.wps.splice(i, 1);
-      if (u.route === r.id) { u.leg = null; if (!r.wps.includes(u.dest)) { u.route = null; u.dest = null; } }
+      if (!following || leg === null) return;
+      if (leg > i) u.leg = leg - 1;
+      else if (leg === i) {
+        // Tolta la tappa in corso: si va alla successiva, se c'è.
+        if (i < r.wps.length) { u.leg = i; u.dest = r.wps[i]; } else { u.route = null; u.dest = null; u.leg = null; }
+      } else u.leg = leg;
     }),
     'rt-up': (i) => edit((u) => {
       const r = byId(u.routes, editRoute); if (!r || i <= 0) return false;
+      const leg = u.route === r.id ? currentLeg(u, r) : null;
       [r.wps[i - 1], r.wps[i]] = [r.wps[i], r.wps[i - 1]];
-      if (u.route === r.id) u.leg = null;
+      if (leg === i) u.leg = i - 1; else if (leg === i - 1) u.leg = i; else if (leg !== null) u.leg = leg;
     }),
     'rt-rename': async (id) => {
       const r = byId(ud.routes, id);
