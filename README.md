@@ -72,6 +72,7 @@ energia e due bersagli AIS.
 docs/ARCHITECTURE.md   architettura e piano di sviluppo
 ui/index.html          pagina di avvio (barca 3D e luci di navigazione)
 ui/nav.html            plancia: barca, carta, strumenti, energia
+ui/panel.html          pannello elettrico (interruttori, amperometro, voltmetro, selettore)
 ui/css/app.css         temi e layout
 ui/js/main.js          avvio e collegamento dei dati
 ui/js/store.js         stato dei dati (snapshot/delta, scadenza dei valori)
@@ -80,7 +81,8 @@ ui/js/ws-source.js     collegamento WebSocket al core
 ui/js/boat.js          scena della barca a vela vista dall'alto (SVG)
 ui/js/boat3d.js        barca a vela 3D e luci COLREG (three.js)
 ui/js/home.js          logica della pagina di avvio
-ui/js/lights-source.js stato simulato delle luci (lights.nav.*)
+ui/js/circuits.js      circuiti del quadro: nomi, simboli, assorbimenti (modificabili)
+ui/js/electrical-source.js  quadro elettrico simulato (elec.*, lights.nav.*)
 ui/vendor/three/       three.js r170 (MIT), incluso per l'uso offline
 deploy/raspberry-pi/   installazione e avvio automatico in modalità kiosk
 ui/js/chart.js         carta semplificata (sarà MapLibre in fase 3)

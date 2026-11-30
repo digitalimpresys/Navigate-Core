@@ -3,7 +3,7 @@
 import * as store from './store.js';
 import { initTheme, onTheme } from './theme.js';
 import { createBoat3D, LIGHTS, MODES } from './boat3d.js';
-import { startLightsMock } from './lights-source.js';
+import { startElectricalMock } from './electrical-source.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -45,17 +45,21 @@ boat.setTheme(document.documentElement.dataset.theme);
 
 // ---------- Pannello luci ----------
 $('#lp-list').innerHTML = LIGHTS.map((l) => `
-  <button class="light-row" data-id="${l.id}" style="--lamp:${l.css}">
+  <div class="light-row" data-id="${l.id}" style="--lamp:${l.css}">
     <span class="lamp"></span>
     <span><div class="l-name">${l.name}</div><div class="l-sub">${l.where} · ${l.arc}</div></span>
     <span class="l-state">Spenta</span>
-  </button>`).join('');
+  </div>`).join('');
 
-const lightsSrc = startLightsMockOnce();
-function startLightsMockOnce() {
-  // Con ?ws=… lo stato arriverà dal core; per ora la simulazione resta attiva.
-  return startLightsMock(store.apply);
-}
+// Lo stato delle luci arriva dal quadro elettrico (simulato; in seguito dal core).
+const panel = startElectricalMock(store.apply);
+// Combinazioni rapide: agiscono sui circuiti del quadro, come gli interruttori.
+const MODE_CIRCUITS = {
+  sail: { nav: true, steaming: false, anchor: false },
+  motor: { nav: true, steaming: true, anchor: false },
+  anchor: { nav: false, steaming: false, anchor: true },
+  off: { nav: false, steaming: false, anchor: false },
+};
 
 const state = () => Object.fromEntries(LIGHTS.map((l) => [l.id, store.get(`lights.nav.${l.id}`) === true]));
 
@@ -84,18 +88,8 @@ boat.setLights(state());
 boat.setSailsUp(!state().steaming && !state().anchor);
 renderStates();
 
-document.querySelectorAll('.light-row').forEach((row) => row.addEventListener('click', () => {
-  const id = row.dataset.id;
-  lightsSrc.set({ [id]: !state()[id] });
-}));
-document.querySelectorAll('#mode-seg button').forEach((b) => b.addEventListener('click', () => {
-  const ids = MODES[b.dataset.mode];
-  lightsSrc.set(Object.fromEntries(LIGHTS.map((l) => [l.id, ids.includes(l.id)])));
-}));
-if (params.get('mode') && MODES[params.get('mode')]) {
-  const ids = MODES[params.get('mode')];
-  lightsSrc.set(Object.fromEntries(LIGHTS.map((l) => [l.id, ids.includes(l.id)])));
-}
+document.querySelectorAll('#mode-seg button').forEach((b) => b.addEventListener('click', () => panel.setCircuits(MODE_CIRCUITS[b.dataset.mode])));
+if (MODE_CIRCUITS[params.get('mode')]) panel.setCircuits(MODE_CIRCUITS[params.get('mode')]);
 
 // ---------- Viste rapide ----------
 document.querySelectorAll('.view-btns button[data-view]').forEach((b) => b.addEventListener('click', () => boat.viewFrom(+b.dataset.view)));

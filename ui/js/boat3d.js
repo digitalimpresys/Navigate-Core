@@ -3,7 +3,7 @@
 // Assi: -Z = prua, +X = dritta, +Y = alto. Unità: metri (barca di ~12 m).
 //
 // Le luci di navigazione seguono i settori COLREG. Ogni luce è accesa o spenta in base
-// allo stato ricevuto (in futuro dal pannello di controllo, via core); se è accesa si
+// allo stato ricevuto (dal pannello elettrico, in futuro via core); se è accesa si
 // vede brillare solo quando l'osservatore è dentro il suo settore.
 
 import * as THREE from 'three';

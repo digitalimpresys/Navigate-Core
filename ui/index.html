@@ -45,7 +45,7 @@
           <button data-mode="off">Spente</button>
         </div>
         <div class="lp-list" id="lp-list"></div>
-        <p class="lp-note">Stato simulato: tocca una luce per accenderla o spegnerla. In seguito lo stato arriverà dal pannello di controllo.</p>
+        <p class="lp-note">Lo stato delle luci segue gli interruttori del <a href="panel.html">pannello elettrico</a> (per ora simulato). Le combinazioni qui sopra agiscono sugli stessi interruttori.</p>
       </aside>
 
       <div class="view-bar">
@@ -59,10 +59,16 @@
         </div>
       </div>
 
-      <a class="enter" href="nav.html">
-        <span>Plancia</span>
-        <svg viewBox="0 0 24 24" class="ic"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-      </a>
+      <div class="enter-row">
+        <a class="enter enter-2" href="panel.html">
+          <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="11" r="1.5"/></svg>
+          <span>Pannello</span>
+        </a>
+        <a class="enter" href="nav.html">
+          <span>Plancia</span>
+          <svg viewBox="0 0 24 24" class="ic"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </a>
+      </div>
 
       <div class="hint" id="hint">Trascina per ruotare · pizzica per lo zoom</div>
     </main>

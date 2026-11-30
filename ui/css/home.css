@@ -81,9 +81,13 @@
 .view-btns button:active { background: var(--panel-2); }
 .view-btns button.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 
-.enter {
+.enter-row {
   position: absolute; right: 20px; bottom: 20px;
-  width: 380px; height: 64px;
+  width: 380px;
+  display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px;
+}
+.enter {
+  height: 64px;
   display: flex; align-items: center; justify-content: center; gap: 10px;
   border-radius: 20px;
   background: var(--accent);
@@ -93,6 +97,8 @@
   box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 [data-theme="red"] .enter { color: #000; }
+.enter.enter-2 { background: var(--panel); color: var(--text); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.lp-note a { color: var(--accent); }
 .enter:active { transform: scale(0.98); }
 
 .hint {
@@ -107,7 +113,7 @@
 
 @media (max-width: 1100px) {
   .lights-panel { width: 330px; }
-  .enter { width: 330px; }
+  .enter-row { width: 330px; }
   .view-chip { min-width: 0; }
 }
 
@@ -120,7 +126,7 @@
   .greeting { left: 16px; top: 8px; }
   .g-hello { font-size: 28px; }
   .hint { top: auto; bottom: 8px; }
-  .lights-panel, .view-bar, .enter { position: static; width: auto; }
+  .lights-panel, .view-bar, .enter-row { position: static; width: auto; }
   .view-bar { flex-direction: column; align-items: stretch; }
   .view-btns { overflow-x: auto; }
   .view-btns button { min-width: 64px; flex: 1; }

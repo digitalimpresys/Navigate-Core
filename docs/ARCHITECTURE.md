@@ -138,6 +138,7 @@ Percorsi iniziali (estendibili):
 | Rotta | `route.active`, `route.nextWp`, `route.dtw`, `route.btw`, `route.xte`, `route.eta` |
 | Energia | `elec.battery.house.voltage`, `.current`, `.soc`, `elec.solar.power` |
 | Serbatoi | `tank.fuel.level`, `tank.water.level` |
+| Quadro elettrico | `elec.selector` (`off`/`1`/`2`/`both`), `elec.circuit.<id>.on`, `.powered`, `.current`, `elec.load.current` |
 | Luci di navigazione | `lights.nav.starboard`, `lights.nav.port`, `lights.nav.stern`, `lights.nav.steaming`, `lights.nav.anchor` (booleani: accesa/spenta) |
 | Sistema | `sys.gnss.fix`, `sys.gnss.sats`, `sys.cpu.temp` |
 
@@ -155,6 +156,9 @@ Endpoint: `ws://<host>:8080/api/v1/stream`
 // core → client: istantanea iniziale, poi solo le variazioni
 { "type": "snapshot", "ts": 1764498000000, "values": { "nav.sog": 3.2, "...": "..." } }
 { "type": "delta",    "ts": 1764498000250, "values": { "nav.sog": 3.25, "nav.cog": 0.92 } }
+
+// client → core: comando (es. interruttore del pannello elettrico)
+{ "type": "command", "path": "elec.circuit.nav.on", "value": true }
 
 // core → client: allarmi
 { "type": "alarm", "id": "depth.shallow", "level": "warn", "message": "Fondale 2.4 m" }
@@ -220,9 +224,11 @@ Sulla barca sono montate le luci di navigazione, con i settori previsti dal COLR
 
 Ogni luce si mostra **spenta o accesa secondo lo stato reale** (percorsi `lights.nav.*`); se è
 accesa brilla solo quando chi guarda è dentro il suo settore, e i settori possono essere
-disegnati sull'acqua. Lo stato arriverà dal **pannello di controllo** (commutazione digitale,
-da progettare); per ora lo genera una simulazione con le combinazioni tipiche: a vela, a motore,
-alla fonda, spente. Dalla pagina di avvio si entra in plancia.
+disegnati sull'acqua. Lo stato segue gli interruttori del **pannello elettrico** (`ui/panel.html`, raggiungibile da Home
+e Plancia): il circuito *Luci di navigazione* accende fanali laterali e coronamento, *Fanale di via*
+e *Luce di fonda* i rispettivi fanali; con il selettore batterie su OFF tutto è spento. Per ora il
+quadro è simulato; le combinazioni rapide (a vela, a motore, alla fonda, spente) agiscono sugli
+stessi interruttori. Dalla pagina di avvio si entra in plancia.
 
 ### 4.4 Applicazioni (dock)
 
@@ -234,7 +240,7 @@ alla fonda, spente. Dalla pagina di avvio si entra in plancia.
 | Energia | Batterie, solare, consumi, serbatoi | 0 (mock) → 2 |
 | Ancora | Allarme ancora con raggio di brandeggio | 5 |
 | Impostazioni | Temi, unità, sorgenti dati, rete | 1 |
-| Pannello di controllo | Luci di navigazione e utenze (commutazione digitale) | da definire |
+| Pannello elettrico | Amperometro, voltmetro, selettore batterie e i 12 circuiti del quadro di bordo; comanda le luci di navigazione | 0 (mock) → hardware da definire |
 
 ---
 
