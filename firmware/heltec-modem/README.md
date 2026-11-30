@@ -1,0 +1,70 @@
+# Modem Heltec per Navigate Core
+
+Firmware per **Heltec WiFi LoRa 32 V4** (ESP32-S3 + SX1262, GPS L76K) e **V2** (ESP32 + SX1276), collegata
+via USB al Raspberry Pi. La scheda fa da radio per Navigate Core: riceve ogni pacchetto LoRa sul canale delle
+barche (869,525 MHz, SF9, BW 125 kHz, sync 0x4E, compatibile con i nodi NavPlotter) e trasmette i byte che le
+manda il core. Mesh, chat, allarme di collisione e interfaccia girano nel core (`core/src/lora`).
+
+Origine: il modem di NavPlotter Linux (versione 0.3.2), ora mantenuto qui. Navigate Core non dipende da
+NavPlotter.
+
+## Seriale verso il Raspberry
+
+USB a 115200 baud, righe di testo terminate da `\n`, pacchetti in esadecimale.
+
+| Direzione | Riga | Significato |
+|---|---|---|
+| modem → core | `READY <versione> <id> <MHz> <SF> <dBm>` | all'avvio e in risposta a `INFO` |
+| modem → core | `RX <esadecimale> <rssi> <snr>` | pacchetto LoRa ricevuto con CRC buono |
+| modem → core | `TXOK` / `TXERR <motivo>` / `BUSY` / `DUTY` | esito di una trasmissione |
+| modem → core | `GPS <frase NMEA>` | solo V4: frasi RMC e GGA del modulo GPS |
+| modem → core | `IMU <frase NMEA>` | frasi del giroscopio Esp-Now ricevute in ESP-NOW (HDM, XDR, ROT, PNVIMU) |
+| modem → core | `# <testo>` | diagnostica, da ignorare |
+| core → modem | `TX <esadecimale>` | trasmetti questi byte (1–255) |
+| core → modem | `INFO` | ripeti `READY` |
+| core → modem | `DUTY?` | tempo di trasmissione usato nell'ultima ora |
+| core → modem | `IMU?` | `# imu on <MAC giroscopio\|none> <frasi> <perse> <scartate> <altri trasmettitori>` |
+| core → modem | `IMU PAIR` / `IMU MAC aa:bb:cc:dd:ee:ff` | dimentica il giroscopio agganciato / aggancia quello |
+
+- Limite di legge: oltre il 10% di tempo in aria nell'ultima ora il modem risponde `DUTY` e non trasmette.
+- L'id del nodo è calcolato dal MAC, come sugli altri nodi ESP32.
+
+## Giroscopio Esp-Now
+
+Il modem ascolta il giroscopio **Esp-Now** (repository Esp-Now, `giroscopio-bno08x`: ESP32 + BNO08x in ESP-NOW
+broadcast sul canale WiFi 1) e passa al core ogni frase con checksum buono come riga `IMU <frase>`. Il core le
+usa per prua magnetica, beccheggio, rollio e accostata.
+
+Il modem accetta **un solo giroscopio**: al primo avvio si aggancia al primo trasmettitore che manda `$PNVIMU`
+e ne salva il MAC (`# imu paired with gyro <MAC>`). Da allora ignora gli altri dispositivi ESP-NOW. Per
+cambiare giroscopio: `IMU PAIR` oppure `IMU MAC <MAC>`.
+
+## Caricare il firmware
+
+Le immagini già compilate (`heltec-v4-modem.bin`, `heltec-v2-modem.bin`, da scrivere all'indirizzo 0) sono
+nella pre-release `modem-<ramo>` di questo repository, prodotta dal workflow *Firmware*.
+
+Dal Raspberry, con il servizio navigate-core fermo (la porta si apre in esclusiva):
+
+```
+python3 -m venv ~/heltec-flash/venv && ~/heltec-flash/venv/bin/pip install esptool
+P=$(ls /dev/serial/by-id/*Espressif* | head -1)
+sudo systemctl stop navigate-core
+~/heltec-flash/venv/bin/esptool.py --chip esp32s3 -p "$P" write_flash 0x0 heltec-v4-modem.bin
+sudo systemctl start navigate-core
+```
+
+Oppure da un computer con PlatformIO: `pio run -d firmware/heltec-modem -e heltec_wifi_lora_32_V4 -t upload`.
+Se la V4 non si fa programmare, tieni premuto **BOOT** (PRG) mentre la colleghi.
+
+## Note sulla V4
+
+- Amplificatore riconosciuto da solo (GC1109 sulla V4.2, KCT8103L sulla V4.3), 22 dBm all'antenna. Mai
+  trasmettere senza antenna.
+- Sul Raspberry compare come `/dev/ttyACM0` (`/dev/serial/by-id/usb-Espressif...`); il core la trova da solo
+  con `device = "auto"`.
+- Aprire la porta può riavviare la V4: il core manda `INFO` e aspetta `READY`.
+- Il core Arduino 2.0.14 ha un difetto nella USB dell'ESP32-S3: un comando arrivato durante un riavvio poteva
+  bloccare per sempre la ricezione (la scheda mandava dati ma non accettava più `INFO` né `TX`). Dalla 0.3.2 il
+  modem se ne accorge e legge da sé i byte rimasti (`# usb rx rescued ...`); il core in più ha un tempo massimo
+  di 2 s per ogni scrittura e in caso di blocco riapre la porta.
