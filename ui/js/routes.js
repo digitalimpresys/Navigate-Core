@@ -4,6 +4,7 @@
 
 import * as store from './store.js';
 import { createMap, TILE_SOURCES } from './map.js';
+import * as userdata from './userdata.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -53,7 +54,10 @@ export function confirmBox(title, ok = 'Elimina') {
 }
 
 export function createRoutesView(root, { mapEl }) {
-  let ud = { wps: [], routes: [], dest: null, route: null, nextId: 1, nextRouteId: 1 };
+  // Copia di sola lettura per disegnare; le modifiche passano da userdata.edit().
+  const EMPTY = { wps: [], routes: [], dest: null, route: null, leg: null, nextId: 1, nextRouteId: 1 };
+  let ud = userdata.get() || EMPTY;
+  userdata.onChange((d) => { ud = d; if (root.classList.contains('active') && !panel.contains(document.activeElement)) render(); });
   let tab = 'wp', editRoute = null, adding = false;
   const trk = { id: null, first: 0, pts: [], busy: false, show: true };
   try { trk.show = localStorage.getItem('nc.trackShow') !== '0'; } catch { /* ignorato */ }
@@ -69,23 +73,15 @@ export function createRoutesView(root, { mapEl }) {
   $('#rt-follow', root).onclick = () => map.recenter();
 
   // ---------- Dati del core ----------
-  async function load() {
-    try {
-      const j = await (await fetch('/api/userdata', { cache: 'no-store' })).json();
-      if (Array.isArray(j.wps)) {
-        ud = { ...j, wps: j.wps, routes: Array.isArray(j.routes) ? j.routes : [], dest: j.dest ?? null, route: j.route ?? null, nextId: j.nextId || 1, nextRouteId: j.nextRouteId || 1 };
-      }
-    } catch { /* core non raggiungibile: si riprova */ }
-    render();
+  const edit = (fn) => { if (!userdata.ready()) { notReady(); return; } userdata.edit(fn); };
+  const notReady = () => showError('Waypoint e rotte non ancora caricati dal core: riprova tra poco.');
+  let errTimer = null;
+  function showError(msg) {
+    const el = $('.rt-error', root);
+    el.textContent = msg; el.hidden = false;
+    clearTimeout(errTimer); errTimer = setTimeout(() => { el.hidden = true; }, 8000);
   }
-  async function save() {
-    render();
-    try {
-      await fetch('/api/userdata', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(ud) });
-    } catch { /* si riprova al prossimo cambio */ }
-  }
-  // Il core può cambiare la destinazione da solo (arrivo a un waypoint): si rilegge ogni tanto.
-  setInterval(() => { if (root.classList.contains('active') && !document.querySelector('.dlg-back')) load(); }, 5000);
+  userdata.onError(showError);
 
   // La traccia la registra il core: qui si scaricano solo i punti nuovi (id cambia = traccia nuova).
   const toPts = (j) => j.points.map((p) => ({ lat: p[0] / 1e6, lon: p[1] / 1e6, t: p[2] }));
@@ -112,37 +108,41 @@ export function createRoutesView(root, { mapEl }) {
     return p && Number.isFinite(p.lat) ? p : null;
   };
   async function addWaypoint(ll) {
+    if (!userdata.ready()) { notReady(); return; }
     const name = await ask('Nome del waypoint', `WP${ud.nextId}`);
     if (name === null) return;
-    ud.wps.push({ id: ud.nextId, name: (name || `WP${ud.nextId}`).slice(0, 20), lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6) });
-    ud.nextId++;
     tab = 'wp';
-    save();
+    edit((u) => {
+      const id = Math.max(u.nextId, ...u.wps.map((p) => p.id + 1));
+      u.wps.push({ id, name: (name || `WP${id}`).slice(0, 20), lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6) });
+      u.nextId = id + 1;
+    });
   }
   const activeRoute = () => ud.routes.find((r) => r.id === ud.route) || null;
   const routeWps = (r) => r.wps.map((id) => ud.wps.find((p) => p.id === id)).filter(Boolean);
   const pathNm = (pts) => pts.slice(1).reduce((n, p, i) => n + distBrg(pts[i], p).nm, 0);
 
+  const byId = (arr, id) => arr.find((x) => x.id === id);
   const actions = {
-    'wp-go': (id) => {
-      ud.dest = ud.dest === id ? null : id;
-      const r = activeRoute();
-      if (r && (ud.dest === null || !r.wps.includes(ud.dest))) ud.route = null;
-      save();
-    },
-    'wp-show': (id) => { const p = ud.wps.find((x) => x.id === id); map.center(p.lat, p.lon); },
+    'wp-go': (id) => edit((u) => {
+      u.dest = u.dest === id ? null : id;
+      u.route = null; u.leg = null;   // "Vai" a un waypoint: navigazione diretta, fuori rotta
+    }),
+    'wp-show': (id) => { const p = byId(ud.wps, id); if (p) map.center(p.lat, p.lon); },
     'wp-rename': async (id) => {
-      const p = ud.wps.find((x) => x.id === id);
-      const n = await ask('Nuovo nome', p.name);
-      if (n) { p.name = n.slice(0, 20); save(); }
+      const p = byId(ud.wps, id);
+      const n = p && await ask('Nuovo nome', p.name);
+      if (n) edit((u) => { const q = byId(u.wps, id); if (!q) return false; q.name = n.slice(0, 20); });
     },
     'wp-del': async (id) => {
-      const p = ud.wps.find((x) => x.id === id);
-      if (!(await confirmBox(`Eliminare ${p.name}?`))) return;
-      ud.wps = ud.wps.filter((x) => x.id !== id);
-      if (ud.dest === id) ud.dest = null;
-      ud.routes.forEach((r) => { r.wps = r.wps.filter((w) => w !== id); });
-      save();
+      const p = byId(ud.wps, id);
+      if (!p || !(await confirmBox(`Eliminare ${p.name}?`))) return;
+      edit((u) => {
+        u.wps = u.wps.filter((x) => x.id !== id);
+        if (u.dest === id) { u.dest = null; u.leg = null; }
+        u.routes.forEach((r) => { r.wps = r.wps.filter((w) => w !== id); });
+        if (u.route !== null && !byId(u.routes, u.route)?.wps.includes(u.dest)) { u.route = null; u.leg = null; }
+      });
     },
     'wp-here': () => { const p = own(); if (p) addWaypoint(p); },
     'wp-center': () => {
@@ -151,32 +151,50 @@ export function createRoutesView(root, { mapEl }) {
     },
     'wp-cancel': () => { adding = false; map.setCrosshair(false); render(); },
     'rt-new': async () => {
+      if (!userdata.ready()) { notReady(); return; }
       const n = await ask('Nome della rotta', `Rotta ${ud.nextRouteId}`);
       if (n === null) return;
-      ud.routes.push({ id: ud.nextRouteId, name: (n || `Rotta ${ud.nextRouteId}`).slice(0, 20), wps: [] });
-      editRoute = ud.nextRouteId++;
-      save();
+      let made = null;
+      await edit((u) => {
+        made = Math.max(u.nextRouteId, ...u.routes.map((r) => r.id + 1));
+        u.routes.push({ id: made, name: (n || `Rotta ${made}`).slice(0, 20), wps: [] });
+        u.nextRouteId = made + 1;
+      });
+      editRoute = made; render();
     },
-    'rt-follow': (id) => {
-      if (ud.route === id) { ud.route = null; ud.dest = null; } else {
-        const pts = routeWps(ud.routes.find((r) => r.id === id));
-        if (!pts.length) return;
-        ud.route = id; ud.dest = pts[0].id;
-      }
-      save();
-    },
+    'rt-follow': (id) => edit((u) => {
+      if (u.route === id) { u.route = null; u.dest = null; u.leg = null; return; }
+      const r = byId(u.routes, id);
+      const i = r ? r.wps.findIndex((w) => byId(u.wps, w)) : -1;
+      if (i < 0) return false;
+      u.route = id; u.dest = r.wps[i]; u.leg = i;
+    }),
     'rt-edit': (id) => { editRoute = id; render(); },
     'rt-done': () => { editRoute = null; render(); },
-    'rt-add': (id) => { ud.routes.find((r) => r.id === editRoute).wps.push(id); save(); },
-    'rt-remove': (i) => { ud.routes.find((r) => r.id === editRoute).wps.splice(i, 1); save(); },
-    'rt-up': (i) => { const w = ud.routes.find((r) => r.id === editRoute).wps; if (i > 0) { [w[i - 1], w[i]] = [w[i], w[i - 1]]; save(); } },
-    'rt-rename': async (id) => { const r = ud.routes.find((x) => x.id === id); const n = await ask('Nuovo nome', r.name); if (n) { r.name = n.slice(0, 20); save(); } },
+    // Cambiando una rotta seguita si riparte dalla tappa che si stava facendo, se c'è ancora.
+    'rt-add': (id) => edit((u) => { const r = byId(u.routes, editRoute); if (!r) return false; r.wps.push(id); }),
+    'rt-remove': (i) => edit((u) => {
+      const r = byId(u.routes, editRoute); if (!r) return false;
+      r.wps.splice(i, 1);
+      if (u.route === r.id) { u.leg = null; if (!r.wps.includes(u.dest)) { u.route = null; u.dest = null; } }
+    }),
+    'rt-up': (i) => edit((u) => {
+      const r = byId(u.routes, editRoute); if (!r || i <= 0) return false;
+      [r.wps[i - 1], r.wps[i]] = [r.wps[i], r.wps[i - 1]];
+      if (u.route === r.id) u.leg = null;
+    }),
+    'rt-rename': async (id) => {
+      const r = byId(ud.routes, id);
+      const n = r && await ask('Nuovo nome', r.name);
+      if (n) edit((u) => { const q = byId(u.routes, id); if (!q) return false; q.name = n.slice(0, 20); });
+    },
     'rt-del': async (id) => {
-      const r = ud.routes.find((x) => x.id === id);
-      if (!(await confirmBox(`Eliminare la rotta ${r.name}?`))) return;
-      ud.routes = ud.routes.filter((x) => x.id !== id);
-      if (ud.route === id) { ud.route = null; ud.dest = null; }
-      save();
+      const r = byId(ud.routes, id);
+      if (!r || !(await confirmBox(`Eliminare la rotta ${r.name}?`))) return;
+      edit((u) => {
+        u.routes = u.routes.filter((x) => x.id !== id);
+        if (u.route === id) { u.route = null; u.dest = null; u.leg = null; }
+      });
     },
     'trk-show': () => { trk.show = !trk.show; try { localStorage.setItem('nc.trackShow', trk.show ? '1' : '0'); } catch { /* ignorato */ } render(); },
     'trk-new': async () => {
@@ -236,7 +254,7 @@ export function createRoutesView(root, { mapEl }) {
         const pts = routeWps(x), on = ud.route === x.id;
         return `<div class="rt-card${on ? ' dest' : ''}"><div class="rt-title">${esc(x.name)}${on ? ' <span class="rt-tag">attiva</span>' : ''}</div>
           <div class="rt-sub">${pts.length} waypoint · ${fmtNm(pathNm(pts))} NM${on && Number.isFinite(rem) ? ` · mancano ${fmtNm(rem / 1852)} NM` : ''}</div>
-          <div class="rt-sub">${pts.map((p) => (p.id === ud.dest && on ? `<b>${esc(p.name)}</b>` : esc(p.name))).join(' → ')}</div>
+          <div class="rt-sub">${pts.map((p, i) => (on && p.id === ud.dest && (ud.leg === null || ud.leg === i) ? `<b>${esc(p.name)}</b>` : esc(p.name))).join(' → ')}</div>
           <div class="rt-btns">
             <button class="set-btn ${on ? '' : 'primary'}" data-act="rt-follow" data-id="${x.id}" ${pts.length ? '' : 'disabled'}>${on ? 'Ferma' : 'Segui'}</button>
             <button class="set-btn" data-act="rt-edit" data-id="${x.id}">Modifica</button>
@@ -267,8 +285,9 @@ export function createRoutesView(root, { mapEl }) {
 
   const panel = $('#rt-panel', root);
   function render() {
+    root.classList.toggle('rt-loading', !userdata.ready());
     root.querySelectorAll('[data-act="tab"]').forEach((b) => b.classList.toggle('on', b.dataset.id === tab));
-    panel.innerHTML = tab === 'wp' ? renderWp() : tab === 'rt' ? renderRoutes() : tab === 'trk' ? renderTrack() : renderMaps();
+    panel.innerHTML = (userdata.ready() ? '' : '<div class="rt-hint">Caricamento di waypoint e rotte dal core…</div>') + (tab === 'wp' ? renderWp() : tab === 'rt' ? renderRoutes() : tab === 'trk' ? renderTrack() : renderMaps());
     panel.querySelectorAll('input[name="tiles"]').forEach((i) => i.addEventListener('change', () => map.setSource(i.value)));
     updateMap();
   }
@@ -293,7 +312,7 @@ export function createRoutesView(root, { mapEl }) {
     if (Date.now() - lastPanel > 2000 && !panel.contains(document.activeElement)) { lastPanel = Date.now(); if (tab !== 'maps') render(); }
   });
 
-  load();
+  userdata.start();
   syncTrack().then(render);
-  return { show: () => { map.redraw(); load(); syncTrack().then(updateMap); }, map };
+  return { show: () => { map.redraw(); userdata.load(); syncTrack().then(updateMap); render(); }, map };
 }

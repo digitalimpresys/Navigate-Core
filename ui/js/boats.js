@@ -1,0 +1,136 @@
+// Vista "Barche": le barche Navigate vicine (via LoRa) e la chat con loro. I messaggi li tiene il
+// core (/api/messages, lo stesso formato dei nodi ESP32): qui si leggono e si scrivono.
+
+import * as store from './store.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const D2R = Math.PI / 180;
+const ALL = 'ALL';
+const STATUS = { 1: 'in invio…', 2: 'inviato', 3: 'consegnato', 4: 'letto', 5: 'nessuna conferma' };
+const hex = (id) => (id >>> 0).toString(16).toUpperCase().padStart(8, '0');
+
+function distBrg(a, b) {
+  const p1 = a.lat * D2R, p2 = b.lat * D2R, dl = (b.lon - a.lon) * D2R;
+  const h = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  const nm = 2 * 6371000 * Math.asin(Math.sqrt(h)) / 1852;
+  const brg = (Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) / D2R + 360) % 360;
+  return { nm, brg };
+}
+const ago = (s) => (s < 60 ? 'ora' : s < 3600 ? `${Math.floor(s / 60)} min fa` : `${Math.floor(s / 3600)} h fa`);
+
+export function createBoatsView(root, { coreBase, onUnread }) {
+  const list = $('#bt-list', root), chat = $('#bt-chat', root);
+  let msgs = [], stamp = null, sel = ALL, error = '';
+
+  async function load() {
+    const base = coreBase();
+    if (base === null) return;
+    try {
+      const j = await (await fetch(`${base}/api/messages`, { cache: 'no-store' })).json();
+      msgs = Array.isArray(j.messages) ? j.messages : [];
+      const changed = j.stamp !== stamp;
+      stamp = j.stamp;
+      onUnread?.(msgs.filter((m) => m.unread).length);
+      if (root.classList.contains('active')) {
+        if (changed) { markRead(); renderChat(); }
+        renderList();
+      }
+    } catch { /* core non raggiungibile */ }
+  }
+  setInterval(load, 2000);
+
+  const convOf = (m) => (m.all ? ALL : m.peer);
+  function conversations() {
+    const c = new Map([[ALL, { id: ALL, name: 'Tutte le barche', unread: 0, last: null }]]);
+    for (const t of store.get('ais.targets') || []) {
+      const id = hex(t.mmsi);
+      c.set(id, { id, name: t.name || id, unread: 0, last: null, target: t });
+    }
+    for (const m of msgs) {
+      const id = convOf(m);
+      if (!c.has(id)) c.set(id, { id, name: m.name || id, unread: 0, last: null });
+      const e = c.get(id);
+      if (m.unread) e.unread++;
+      if (!e.last || m.age < e.last.age) e.last = m;
+      if (!m.all && m.name && !e.target) e.name = m.name;
+    }
+    return [...c.values()];
+  }
+
+  async function markRead() {
+    if (!root.classList.contains('active') || !msgs.some((m) => m.unread && convOf(m) === sel)) return;
+    const body = new URLSearchParams(sel === ALL ? { all: '1' } : { peer: sel });
+    await fetch(`${coreBase()}/api/messages/read`, { method: 'POST', body }).catch(() => {});
+  }
+
+  function renderList() {
+    const own = store.get('nav.position');
+    list.innerHTML = conversations().map((c) => {
+      const t = c.target;
+      const d = t && own && Number.isFinite(t.lat) ? distBrg(own, t) : null;
+      const sub = c.id === ALL ? 'messaggio a tutte le barche in portata'
+        : t ? `${d ? `${d.nm.toFixed(2).replace('.', ',')} NM · ${String(Math.round(d.brg) % 360).padStart(3, '0')}°` : 'posizione sconosciuta'}${t.alarm ? ' · <b class="bad">rischio collisione</b>' : ''}`
+          : 'non in vista';
+      return `<button class="bt-row${c.id === sel ? ' on' : ''}${t?.alarm ? ' alarm' : ''}" data-conv="${c.id}">
+        <span class="bt-name">${esc(c.name)}${c.unread ? ` <span class="bt-badge">${c.unread}</span>` : ''}</span>
+        <span class="bt-sub">${sub}</span></button>`;
+    }).join('');
+  }
+
+  function renderChat() {
+    const old = $('.bt-send input', chat);
+    const draft = old?.value || '', focused = old && document.activeElement === old;
+    const c = conversations().find((x) => x.id === sel) || { id: sel, name: sel };
+    const rows = msgs.filter((m) => convOf(m) === sel).sort((a, b) => b.age - a.age);
+    chat.innerHTML = `<div class="bt-head">${esc(c.name)}</div>
+      <div class="bt-msgs">${rows.length ? rows.map((m) => `<div class="bt-msg ${m.mine ? 'mine' : ''}">
+          ${!m.mine && m.all ? `<div class="bt-from">${esc(m.name || m.peer)}</div>` : ''}
+          <div class="bt-text">${esc(m.text)}</div>
+          <div class="bt-meta">${ago(m.age)}${m.mine ? ` · ${STATUS[m.status] || ''}` : ''}</div></div>`).join('')
+        : '<div class="rt-empty">Nessun messaggio</div>'}</div>
+      ${error ? `<div class="rt-error">${esc(error)}</div>` : ''}
+      <form class="bt-send"><input class="set-input" name="text" maxlength="63" placeholder="Scrivi un messaggio…" autocomplete="off">
+        <button class="set-btn primary">Invia</button></form>`;
+    const box = $('.bt-msgs', chat);
+    box.scrollTop = box.scrollHeight;
+    $('.bt-send', chat).addEventListener('submit', send);
+    const inp = $('.bt-send input', chat);
+    inp.value = draft;
+    if (focused) inp.focus();
+  }
+
+  async function send(e) {
+    e.preventDefault();
+    const inp = e.target.elements.text;
+    const text = inp.value.trim();
+    if (!text) return;
+    const c = conversations().find((x) => x.id === sel);
+    const body = new URLSearchParams({ to: sel === ALL ? '0' : sel, name: sel === ALL ? '' : (c?.name || ''), text });
+    try {
+      const r = await fetch(`${coreBase()}/api/messages`, { method: 'POST', body });
+      if (!r.ok) throw new Error();
+      inp.value = ''; error = '';
+    } catch { error = 'Messaggio non inviato: il core non risponde.'; }
+    stamp = null;
+    await load();
+    renderChat();
+  }
+
+  list.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-conv]');
+    if (!b) return;
+    sel = b.dataset.conv; error = '';
+    renderList(); renderChat(); markRead();
+  });
+
+  // Distanze e barche vicine cambiano: si aggiorna l'elenco ogni 2 s, non la chat (si sta scrivendo).
+  let last = 0;
+  store.onUpdate(() => {
+    if (!root.classList.contains('active') || Date.now() - last < 2000) return;
+    last = Date.now(); renderList();
+  });
+
+  load();
+  return { show: () => { renderList(); renderChat(); markRead(); load(); } };
+}

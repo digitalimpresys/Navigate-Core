@@ -21,6 +21,8 @@ const EARTH_R: f64 = 6_371_000.0;
 pub struct UserStore {
     path: Option<PathBuf>,
     mem: Mutex<String>,
+    /// Una modifica alla volta (API, MOB, passaggio al waypoint successivo).
+    edit: Mutex<()>,
 }
 
 impl UserStore {
@@ -28,6 +30,7 @@ impl UserStore {
         Arc::new(Self {
             path: data_dir.map(|d| d.join("userdata.json")),
             mem: Mutex::new(String::new()),
+            edit: Mutex::new(()),
         })
     }
 
@@ -39,7 +42,27 @@ impl UserStore {
         if s.trim().is_empty() { "{}".into() } else { s }
     }
 
-    pub fn save(&self, text: &str) -> std::io::Result<()> {
+    /// Legge, modifica e salva senza che altri scrivano in mezzo. Se `f` restituisce `None` non
+    /// salva niente; altrimenti aumenta la revisione (`rev`) e restituisce i dati salvati.
+    pub fn update<R>(
+        &self,
+        f: impl FnOnce(&mut Value) -> Option<R>,
+    ) -> std::io::Result<Option<(Value, R)>> {
+        let _g = self.edit.lock().unwrap();
+        let mut ud = serde_json::from_str::<Value>(&self.load())
+            .ok()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        let rev = ud["rev"].as_u64().unwrap_or(0);
+        let Some(r) = f(&mut ud) else {
+            return Ok(None);
+        };
+        ud["rev"] = json!(rev + 1);
+        self.write(&ud.to_string())?;
+        Ok(Some((ud, r)))
+    }
+
+    fn write(&self, text: &str) -> std::io::Result<()> {
         match &self.path {
             Some(p) => {
                 let tmp = p.with_extension("json.tmp");
@@ -98,10 +121,21 @@ fn wp_of(ud: &Value, id: &Value) -> Option<(String, LatLon)> {
 /// Cosa pubblicare per la posizione `pos`; se si arriva a un waypoint della rotta seguita,
 /// anche i dati aggiornati (destinazione = waypoint successivo) da salvare.
 pub fn compute(ud: &Value, pos: LatLon) -> (Vec<(&'static str, Value)>, Option<Value>) {
+    // Ciò che non c'è si pubblica come null, così gli schermi lo tolgono subito.
+    let none = |keys: &[&'static str]| keys.iter().map(|k| (*k, Value::Null)).collect::<Vec<_>>();
+    const ROUTE: [&str; 3] = ["route.xte", "route.remaining", "route.active"];
+    const ALL: [&str; 6] = [
+        "route.nextWp",
+        "route.dtw",
+        "route.btw",
+        "route.xte",
+        "route.remaining",
+        "route.active",
+    ];
     let mut out = Vec::new();
     let dest = &ud["dest"];
     if dest.is_null() {
-        return (out, None);
+        return (none(&ALL), None);
     }
     let route = ud["routes"].as_array().and_then(|rs| {
         rs.iter()
@@ -115,7 +149,12 @@ pub fn compute(ud: &Value, pos: LatLon) -> (Vec<(&'static str, Value)>, Option<V
                 .collect()
         })
         .unwrap_or_default();
-    let idx = legs.iter().position(|(id, _, _)| id == dest);
+    // `leg` dice quale tappa si sta seguendo: serve quando un waypoint compare più volte (A→B→A).
+    let idx = ud["leg"]
+        .as_u64()
+        .map(|l| l as usize)
+        .filter(|&l| legs.get(l).is_some_and(|(id, _, _)| id == dest))
+        .or_else(|| legs.iter().position(|(id, _, _)| id == dest));
 
     // Arrivati a un waypoint della rotta: si passa al successivo (l'ultimo resta destinazione).
     if let Some(i) = idx
@@ -124,20 +163,24 @@ pub fn compute(ud: &Value, pos: LatLon) -> (Vec<(&'static str, Value)>, Option<V
     {
         let mut next = ud.clone();
         next["dest"] = legs[i + 1].0.clone();
+        next["leg"] = json!(i + 1);
         let (o, _) = compute(&next, pos);
         return (o, Some(next));
     }
 
     let Some((name, to)) = wp_of(ud, dest) else {
-        return (out, None);
+        return (none(&ALL), None);
     };
     let (dtw, btw) = dist_brg(pos, to);
     let mut wp = json!({ "name": name, "lat": to.lat, "lon": to.lon });
     if let Some(i) = idx {
         wp["index"] = json!(i);
-        if i > 0 {
-            out.push(("route.xte", json!(xte(legs[i - 1].2, to, pos))));
-        }
+        let x = if i > 0 {
+            json!(xte(legs[i - 1].2, to, pos))
+        } else {
+            Value::Null
+        };
+        out.push(("route.xte", x));
         let rest: f64 = legs[i..]
             .windows(2)
             .map(|w| dist_brg(w[0].2, w[1].2).0)
@@ -151,10 +194,23 @@ pub fn compute(ud: &Value, pos: LatLon) -> (Vec<(&'static str, Value)>, Option<V
             }),
         ));
     }
+    if idx.is_none() {
+        out.extend(none(&ROUTE));
+    }
     out.push(("route.nextWp", wp));
     out.push(("route.dtw", json!(dtw)));
     out.push(("route.btw", json!(btw)));
     (out, None)
+}
+
+/// Il punto MOB più recente (`{id, name, lat, lon, t}`), se ce n'è uno.
+pub fn latest_mob(ud: &Value) -> Option<Value> {
+    ud["wps"]
+        .as_array()?
+        .iter()
+        .filter(|w| w["mob"].as_bool() == Some(true))
+        .max_by_key(|w| w["t"].as_u64().unwrap_or(0))
+        .map(|w| json!({ "id": w["id"], "name": w["name"], "lat": w["lat"], "lon": w["lon"], "t": w["t"] }))
 }
 
 /// Ogni secondo: posizione fresca dal bus → valori di navigazione sul bus.
@@ -165,6 +221,13 @@ pub fn spawn(bus: Arc<Bus>, store: Arc<UserStore>) {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
             tick.tick().await;
+            let Ok(ud) = serde_json::from_str::<Value>(&store.load()) else {
+                continue;
+            };
+            // Uomo a mare: l'allarme resta sul bus finché c'è un punto MOB.
+            if let Some(m) = latest_mob(&ud) {
+                bus.publish(&src, [("alarm.mob", m)]);
+            }
             let Some(pos) = bus.get("nav.position") else {
                 continue;
             };
@@ -175,14 +238,19 @@ pub fn spawn(bus: Arc<Bus>, store: Arc<UserStore>) {
             else {
                 continue;
             };
-            let Ok(ud) = serde_json::from_str::<Value>(&store.load()) else {
-                continue;
-            };
             let (out, changed) = compute(&ud, LatLon { lat, lon });
-            if let Some(next) = changed
-                && let Err(e) = store.save(&next.to_string())
-            {
-                tracing::warn!("waypoint: salvataggio non riuscito: {e}");
+            if let Some(next) = changed {
+                // Solo se nel frattempo nessuno ha cambiato destinazione.
+                let r = store.update(|u| {
+                    (u["dest"] == ud["dest"] && u["route"] == ud["route"] && u["leg"] == ud["leg"])
+                        .then(|| {
+                            u["dest"] = next["dest"].clone();
+                            u["leg"] = next["leg"].clone();
+                        })
+                });
+                if let Err(e) = r {
+                    tracing::warn!("waypoint: salvataggio non riuscito: {e}");
+                }
             }
             if !out.is_empty() {
                 bus.publish(&src, out);
@@ -258,6 +326,33 @@ mod tests {
     }
 
     #[test]
+    fn there_and_back() {
+        // Rotta A→B→A: arrivati alla fine, la destinazione resta A e non torna a B.
+        let mut u = ud();
+        u["routes"][0]["wps"] = json!([1, 2, 1]);
+        u["dest"] = json!(2);
+        u["leg"] = json!(1);
+        let at_b = LatLon {
+            lat: 43.75,
+            lon: 10.30,
+        };
+        let (_, next) = compute(&u, at_b);
+        let next = next.unwrap();
+        assert_eq!(
+            (next["dest"].clone(), next["leg"].clone()),
+            (json!(1), json!(2))
+        );
+        let at_a = LatLon {
+            lat: 43.70,
+            lon: 10.30,
+        };
+        let (o, changed) = compute(&next, at_a);
+        assert!(changed.is_none());
+        assert_eq!(get(&o, "route.nextWp")["index"], json!(2));
+        assert!(get(&o, "route.xte").is_number());
+    }
+
+    #[test]
     fn single_waypoint_and_nothing() {
         let mut u = ud();
         u["route"] = Value::Null;
@@ -269,21 +364,15 @@ mod tests {
             },
         );
         assert_eq!(get(&o, "route.nextWp")["name"], json!("B"));
-        assert!(
-            o.iter()
-                .all(|(p, _)| *p != "route.active" && *p != "route.xte")
-        );
+        assert!(get(&o, "route.active").is_null() && get(&o, "route.xte").is_null());
         u["dest"] = Value::Null;
-        assert!(
-            compute(
-                &u,
-                LatLon {
-                    lat: 43.70,
-                    lon: 10.30
-                }
-            )
-            .0
-            .is_empty()
+        let (o, _) = compute(
+            &u,
+            LatLon {
+                lat: 43.70,
+                lon: 10.30,
+            },
         );
+        assert!(o.iter().all(|(_, v)| v.is_null()));
     }
 }

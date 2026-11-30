@@ -10,6 +10,7 @@ mod derived;
 mod lora;
 mod navplotter_api;
 mod nmea0183;
+mod onboard;
 mod sim;
 mod sources;
 mod waypoints;
@@ -124,6 +125,13 @@ async fn main() {
     lora::spawn_node_task(bus.clone(), node.clone());
     let userdata = waypoints::UserStore::new(data_dir.as_ref());
     waypoints::spawn(bus.clone(), userdata.clone());
+    let anchor = onboard::AnchorStore::new(data_dir.as_ref());
+    onboard::spawn(bus.clone(), anchor.clone());
+    let onboard_app = onboard::Onboard {
+        bus: bus.clone(),
+        userdata: userdata.clone(),
+        anchor,
+    };
 
     let mut inputs = Vec::new();
     for s in &cfg.sources {
@@ -177,8 +185,9 @@ async fn main() {
         userdata,
         host,
     };
-    let router =
-        api::router(app, cfg.server.ui_dir.clone()).merge(navplotter_api::router(nav, tiles_dir));
+    let router = api::router(app, cfg.server.ui_dir.clone())
+        .merge(navplotter_api::router(nav, tiles_dir))
+        .merge(onboard::router(onboard_app));
 
     let listener = match tokio::net::TcpListener::bind(&cfg.server.listen).await {
         Ok(l) => l,

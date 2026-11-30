@@ -112,17 +112,39 @@ async fn userdata_post(State(app): State<NavApp>, body: Bytes) -> Response {
     if body.is_empty() || body.len() > USERDATA_MAX || body[0] != b'{' {
         return bad();
     }
-    let Ok(text) = std::str::from_utf8(&body) else {
+    let Ok(new) = serde_json::from_slice::<Value>(&body) else {
         return bad();
     };
-    if app.userdata.save(text).is_err() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false })),
-        )
-            .into_response();
+    if !new.is_object() {
+        return bad();
     }
-    no_store(json!({ "ok": true }))
+    // Chi manda `rev` (la plancia) salva solo se nel frattempo nessuno ha cambiato i dati;
+    // chi non lo manda (web app NavPlotter, app Android) sovrascrive come sui nodi ESP32.
+    let r = app.userdata.update(|cur| {
+        if let Some(rev) = new.get("rev")
+            && rev.as_u64() != Some(cur["rev"].as_u64().unwrap_or(0))
+        {
+            return None;
+        }
+        *cur = new;
+        Some(())
+    });
+    match r {
+        Ok(Some((ud, ()))) => no_store(json!({ "ok": true, "rev": ud["rev"] })),
+        Ok(None) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "conflict": true })),
+        )
+            .into_response(),
+        Err(e) => {
+            tracing::warn!("userdata: salvataggio non riuscito: {e}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false })),
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn messages_get(State(app): State<NavApp>) -> Response {

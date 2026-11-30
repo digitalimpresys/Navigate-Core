@@ -28,6 +28,21 @@ const latToY = (lat, z) => {
 const xToLon = (x, z) => x / world(z) * 360 - 180;
 const yToLat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / world(z)))) / D2R;
 
+// Tutte le carte aperte usano la stessa mappa di sfondo: cambiarla in una vista cambia anche le altre.
+const instances = new Set();
+let src = 'online';
+try { src = localStorage.getItem('nc.tiles') || 'online'; } catch { /* ignorato */ }
+export function setTileSource(s) {
+  src = s;
+  try { localStorage.setItem('nc.tiles', s); } catch { /* ignorato */ }
+  for (const m of instances) m.sourceChanged();
+}
+export const tileSource = () => src;
+/** Un tassello che non arriva si richiede di nuovo dopo questo tempo. */
+const RETRY_MS = 20000;
+/** Dove manca la mappa: grigio neutro, mai l'azzurro del mare. */
+const NO_MAP = '#7d8288';
+
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
 /**
@@ -39,16 +54,18 @@ export function createMap(container, opts = {}) {
   container.appendChild(cv);
   const c = cv.getContext('2d');
 
-  let src = 'online';
-  try { src = localStorage.getItem('nc.tiles') || 'online'; } catch { /* ignorato */ }
   const view = { lat: 43.7, lon: 10.3, z: 13, follow: true, crosshair: false };
   const data = {
     own: null,          // { lat, lon, heading rad, cog rad, sog m/s, stale }
     targets: [],        // barche LoRa (ais.targets): { name, lat, lon, cog rad, sog m/s, alarm }
     wps: [], dest: null, route: [], track: [], showTrack: true,
+    anchor: null,       // { lat, lon, radius m, alarm }
   };
   const tiles = new Map();
   let dirty = true;
+  let missing = 0;      // tasselli visibili che non sono arrivati
+  // Si ridisegna ogni tanto anche da fermi, per riprovare i tasselli mancanti.
+  setInterval(() => { if (missing) dirty = true; }, RETRY_MS / 2);
 
   function getTile(z, x, y) {
     const n = 2 ** z;
@@ -56,14 +73,16 @@ export function createMap(container, opts = {}) {
     const url = tileUrl(src, z, ((x % n) + n) % n, y);
     if (!url) return null;
     let e = tiles.get(url);
+    if (e && e.bad && Date.now() - e.t > RETRY_MS) { tiles.delete(url); e = null; }
     if (!e) {
-      e = { img: new Image(), ok: false };
+      e = { img: new Image(), ok: false, bad: false, t: Date.now() };
       e.img.onload = () => { e.ok = true; dirty = true; };
-      e.img.onerror = () => { e.bad = true; };
+      e.img.onerror = () => { e.bad = true; e.t = Date.now(); dirty = true; };
       e.img.src = url;
       tiles.set(url, e);
       if (tiles.size > 200) tiles.delete(tiles.keys().next().value);
     }
+    if (e.bad) missing++;
     return e.ok ? e.img : null;
   }
 
@@ -106,8 +125,9 @@ export function createMap(container, opts = {}) {
     if (!container.isConnected || !container.offsetParent) return;
     const [w, h] = fit();
     const accent = css('--accent', '#3aa0ff');
-    c.fillStyle = src === 'none' ? css('--sea', '#0e2a3d') : '#aad3df';
+    c.fillStyle = src === 'none' ? css('--sea', '#0e2a3d') : NO_MAP;
     c.fillRect(0, 0, w, h);
+    missing = 0;
 
     // Tasselli
     if (src !== 'none') {
@@ -136,10 +156,30 @@ export function createMap(container, opts = {}) {
     const dest = data.wps.find((p) => p.id === data.dest);
     if (dest && data.own) line([data.own, dest], '#ff8a00', 2.5, [6, 6]);
 
-    // Waypoint
+    // Ancora: cerchio di guardia
+    const a = data.anchor;
+    if (a && Number.isFinite(a.lat)) {
+      const [x, y] = proj(a.lat, a.lon);
+      const r = a.radius / (156543.03 * Math.cos(a.lat * D2R) / 2 ** view.z);
+      const col = a.alarm ? '#ff4d4d' : '#3fd07f';
+      c.beginPath(); c.arc(x, y, Math.max(r, 4), 0, Math.PI * 2);
+      c.fillStyle = a.alarm ? 'rgba(255,77,77,0.18)' : 'rgba(63,208,127,0.14)'; c.fill();
+      c.lineWidth = 2.5; c.strokeStyle = col; c.setLineDash([8, 5]); c.stroke(); c.setLineDash([]);
+      c.font = '700 20px system-ui, sans-serif'; c.textAlign = 'center';
+      c.fillStyle = col; c.fillText('⚓', x, y + 7); c.textAlign = 'start';
+    }
+
+    // Waypoint (MOB in rosso, ben visibile)
     for (const p of data.wps) {
       const [x, y] = proj(p.lat, p.lon);
       if (x < -50 || y < -50 || x > w + 50 || y > h + 50) continue;
+      if (p.mob) {
+        c.beginPath(); c.arc(x, y, 16, 0, Math.PI * 2); c.lineWidth = 3; c.strokeStyle = '#ff2d2d'; c.stroke();
+        c.beginPath(); c.arc(x, y, 9, 0, Math.PI * 2); c.fillStyle = '#ff2d2d'; c.fill();
+        c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
+        label(p.name, x + 20, y + 5, '#ffb3b3');
+        continue;
+      }
       c.beginPath(); c.arc(x, y, p.id === data.dest ? 9 : 7, 0, Math.PI * 2);
       c.fillStyle = p.id === data.dest ? '#ff8a00' : '#ffd23f'; c.fill();
       c.lineWidth = 2; c.strokeStyle = '#1a1a1a'; c.stroke();
@@ -208,10 +248,20 @@ export function createMap(container, opts = {}) {
     c.strokeStyle = '#fff'; c.lineWidth = 2;
     c.beginPath(); c.moveTo(w - 20 - px, h - 26); c.lineTo(w - 20 - px, h - 20); c.lineTo(w - 20, h - 20); c.lineTo(w - 20, h - 26); c.stroke();
     label(m >= 926 ? `${(m / 1852).toFixed(m >= 1852 ? 0 : 1)} NM` : `${m} m`, w - 20 - px, h - 30, '#fff');
-    if (src === 'online') label('© OpenStreetMap', 10, h - 10, '#333');
+    if (src === 'online') label('© OpenStreetMap', 10, h - 10, '#fff');
+    // Dove i tasselli non arrivano lo sfondo è grigio: va detto, non deve sembrare mare.
+    if (missing) {
+      const msg = src === 'online' ? 'Mappa non disponibile (manca internet?): le zone grigie non sono mare'
+        : 'Mappa offline mancante qui: le zone grigie non sono mare';
+      c.font = '600 14px system-ui, sans-serif';
+      const tw = c.measureText(msg).width, y0 = 84;
+      c.fillStyle = 'rgba(120,60,0,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
+      c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
+    }
   }
 
-  function loop() { if (dirty) { dirty = false; draw(); } requestAnimationFrame(loop); }
+  let alive = true;
+  function loop() { if (!alive) return; if (dirty) { dirty = false; draw(); } requestAnimationFrame(loop); }
   requestAnimationFrame(loop);
   new ResizeObserver(() => { dirty = true; }).observe(container);
 
@@ -285,17 +335,21 @@ export function createMap(container, opts = {}) {
   }
   try { const z = Number(localStorage.getItem('nc.mapZoom')); if (z >= 3 && z <= 18) view.z = z; } catch { /* ignorato */ }
 
-  return {
+  const api = {
+    sourceChanged: () => { tiles.clear(); dirty = true; },
+    destroy: () => { instances.delete(api); cv.remove(); alive = false; },
     zoom: (d) => setZoom(view.z + d),
     recenter: () => setFollow(true),
     setFollow,
     center: (lat, lon) => { setFollow(false); view.lat = lat; view.lon = lon; dirty = true; },
+    /** Zoom che fa stare un cerchio di raggio `m` metri (l'ancora) in metà carta. */
+    fitRadius: (lat, m) => {
+      const px = Math.min(cv.clientWidth || 600, cv.clientHeight || 400) / 4;
+      setZoom(Math.floor(Math.log2(156543.03 * Math.cos(lat * D2R) * px / Math.max(m, 5))));
+    },
     centerPoint: () => ({ lat: view.lat, lon: view.lon }),
     setCrosshair: (on) => { view.crosshair = on; dirty = true; },
-    setSource: (s) => {
-      src = s; tiles.clear(); dirty = true;
-      try { localStorage.setItem('nc.tiles', s); } catch { /* ignorato */ }
-    },
+    setSource: setTileSource,
     source: () => src,
     redraw: () => { dirty = true; },
     /** Dati da disegnare: passa solo le chiavi che cambiano. */
@@ -305,4 +359,6 @@ export function createMap(container, opts = {}) {
       dirty = true;
     },
   };
+  instances.add(api);
+  return api;
 }

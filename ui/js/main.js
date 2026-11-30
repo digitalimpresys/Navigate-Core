@@ -9,6 +9,10 @@ import { initKioskExit } from './kiosk.js';
 import { createMap } from './map.js';
 import { createRoutesView } from './routes.js';
 import { initOnScreenKeyboard } from './osk.js';
+import { initAlarms } from './alarms.js';
+import { createAnchorView } from './anchor.js';
+import { createBoatsView } from './boats.js';
+import * as userdata from './userdata.js';
 
 const $ = (s) => document.querySelector(s);
 const g = store.get;
@@ -35,11 +39,13 @@ initKioskExit();
 initOnScreenKeyboard();
 
 // ---------- Dock / app ----------
-let routesView = null;
+let routesView = null, anchorView = null, boatsView = null;
 function openApp(name) {
   document.querySelectorAll('.dock-btn').forEach((b) => b.classList.toggle('active', b.dataset.app === name));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === name));
   if (name === 'routes') routesView?.show();
+  if (name === 'anchor') anchorView?.show();
+  if (name === 'boats') boatsView?.show();
   if (name === 'nav') realMap?.redraw();
   if (name === 'settings') loadNodeSettings();
 }
@@ -56,18 +62,21 @@ const chart = createChart($('#chart'), {
   onFollowChange: (on) => $('#recenter').classList.toggle('on', on),
 });
 $('#recenter').classList.add('on');
-// Con dati veri (niente simulatore) la carta della plancia è la carta vera a tasselli; la carta
-// disegnata con l'isola inventata resta solo per il simulatore.
-let realMap = null;
+// Con dati veri (niente simulatore) la plancia mostra la carta vera a tasselli; con il simulatore
+// (o senza core) torna la carta disegnata con l'isola inventata, segnata come simulazione.
+let realMap = null, realOn = false;
 function useRealMap(on) {
-  if (on && !realMap) {
-    $('#chart').innerHTML = '';
-    realMap = createMap($('#chart'), { onFollowChange: (f) => $('#recenter').classList.toggle('on', f) });
-  }
+  if (on && !realMap) realMap = createMap($('#real-map'), { onFollowChange: (f) => $('#recenter').classList.toggle('on', f) });
+  if (on === realOn) return;
+  realOn = on;
+  $('#real-map').hidden = !on;
+  $('#chart').hidden = on;
+  $('#recenter').classList.add('on');
+  if (on) realMap.recenter(); else chart.recenter();
 }
-$('#zoom-in').addEventListener('click', () => (realMap ? realMap.zoom(1) : chart.zoom(1.4)));
-$('#zoom-out').addEventListener('click', () => (realMap ? realMap.zoom(-1) : chart.zoom(1 / 1.4)));
-$('#recenter').addEventListener('click', () => (realMap ? realMap.recenter() : chart.recenter()));
+$('#zoom-in').addEventListener('click', () => (realOn ? realMap.zoom(1) : chart.zoom(1.4)));
+$('#zoom-out').addEventListener('click', () => (realOn ? realMap.zoom(-1) : chart.zoom(1 / 1.4)));
+$('#recenter').addEventListener('click', () => (realOn ? realMap.recenter() : chart.recenter()));
 
 // ---------- Collegamento dati ----------
 const bindings = {
@@ -141,9 +150,6 @@ function render(msg) {
 
   const soc = g('elec.battery.house.soc');
   $('#soc-bar').style.width = Number.isFinite(soc) ? `${soc * 100}%` : '0';
-  const collision = g('lora.alarm');
-  $('#collision').hidden = !collision;
-  if (collision) $('#collision').textContent = `Rischio collisione: ${collision}`;
 
   const fix = g('sys.gnss.fix');
   $('#sb-gps').classList.toggle('ok', fix === '3D' || fix === '2D' || (fix === undefined && g('sys.gnss.quality') > 0));
@@ -162,13 +168,21 @@ function render(msg) {
   if (msg.values['sim.trackHistory']) chart.seedTrack(msg.values['sim.trackHistory']);
   const routeWps = g('route.active')?.waypoints;
   const next = g('route.nextWp');
-  if (realMap) {
+  if (realOn) {
     const p = g('nav.position');
+    const mob = g('alarm.mob');
     const wps = (routeWps || (next ? [next] : [])).map((w, i) => ({ id: i, name: w.name, lat: w.lat, lon: w.lon }));
+    // Il punto MOB si vede sempre, anche se la destinazione è un'altra.
+    if (mob && Number.isFinite(mob.lat)) {
+      const i = wps.findIndex((w) => w.lat === mob.lat && w.lon === mob.lon);
+      if (i >= 0) wps[i].mob = true; else wps.push({ id: 'mob', name: mob.name, lat: mob.lat, lon: mob.lon, mob: true });
+    }
+    const an = g('anchor.position');
     realMap.update({
       own: p ? { lat: p.lat, lon: p.lon, heading: g('nav.heading'), cog: g('nav.cog'), sog: g('nav.sog') } : null,
       targets: g('ais.targets') || [],
       wps, dest: next ? (routeWps ? next.index : 0) : null, route: routeWps || [],
+      anchor: an ? { lat: an.lat, lon: an.lon, radius: g('anchor.radius') ?? 40, alarm: !!g('alarm.anchor') } : null,
     });
   } else {
     chart.update({
@@ -207,11 +221,25 @@ startDataSource(store.apply, (st) => {
   coreBase = st.url.replace(/^ws/, 'http').replace(/\/api\/v1\/stream.*$/, '');
   chart.setDemo(st.simulator);
   if (st.live) useRealMap(!st.simulator);
-  if (st.live && !routesView) routesView = createRoutesView($('.view-routes'), { mapEl: $('#rt-map') });
+  if (st.live && !routesView) {
+    userdata.start();
+    routesView = createRoutesView($('.view-routes:not(.view-anchor)'), { mapEl: $('#rt-map') });
+    anchorView = createAnchorView($('.view-anchor'), { mapEl: $('#an-map'), coreBase: () => coreBase });
+    boatsView = createBoatsView($('.view-boats'), {
+      coreBase: () => coreBase,
+      onUnread: (n) => { const b = $('#boats-badge'); b.hidden = !n; b.textContent = n; },
+    });
+  }
   chip.classList.toggle('live', st.live && !st.simulator);
   chip.classList.toggle('sim', st.live && st.simulator);
   chip.textContent = !st.live ? 'CORE OFFLINE' : st.simulator ? 'CORE · SIM' : 'CORE';
   $('#set-source').textContent = st.simulator ? 'Core di bordo (simulatore NMEA attivo)' : 'Core di bordo';
+});
+
+initAlarms({
+  coreBase: () => coreBase,
+  openApp,
+  showMob: () => { openApp('nav'); if (realOn) realMap.recenter(); else chart.recenter(); },
 });
 
 // Stato dei sensori in Impostazioni.

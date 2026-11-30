@@ -134,7 +134,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   height: 100vh;
   height: 100dvh;
   display: grid;
-  grid-template-rows: 52px 1fr 84px;
+  grid-template-rows: 52px auto 1fr 84px;
   background: radial-gradient(1200px 700px at 25% 35%, var(--bg-2), var(--bg) 70%);
   transition: background 0.4s, color 0.4s;
 }
@@ -388,7 +388,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .dock-btn {
   display: grid; justify-items: center; gap: 4px;
-  min-width: 108px; height: 66px;
+  min-width: 96px; height: 66px; position: relative;
   padding: 10px 12px 6px;
   border-radius: 18px;
   border: 1px solid transparent;
@@ -462,7 +462,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* ---------- Schermi piccoli (telefono/tablet verticale) ---------- */
 @media (max-width: 900px) {
   html, body { overflow: auto; }
-  .app { height: auto; min-height: 100dvh; grid-template-rows: 52px auto 84px; }
+  .app { height: auto; min-height: 100dvh; grid-template-rows: 52px auto auto 84px; }
   .stage { padding: 0 12px; }
   .view-nav { grid-template-columns: 1fr; }
   .boat-stage { height: 56vw; min-height: 300px; }
@@ -538,15 +538,73 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .src-item.err .dot { background: var(--warn); }
 .chip-mock.sim { color: var(--warn); }
 
-/* Allarme di collisione dalle barche Navigate vicine (LoRa) */
-.collision {
-  position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 40;
-  padding: 12px 22px; border-radius: 16px;
-  background: var(--bad); color: #fff; font-weight: 700; font-size: 16px;
-  box-shadow: 0 10px 30px color-mix(in srgb, var(--bad) 45%, transparent);
-  animation: collision-pulse 1.2s ease-in-out infinite;
+/* ---------- Allarmi (MOB, ancora, collisione) e pulsante MOB ---------- */
+/* Nel flusso della pagina, sotto la barra di stato: sposta in basso la vista, non la copre. */
+.alarm-bar { display: grid; gap: 6px; padding: 0 16px 8px; z-index: 5; }
+.alarm-bar[hidden] { display: none; }
+.alarm {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 6px 8px 6px 18px; border-radius: 16px; color: #fff; font-size: 16px;
+  background: var(--bad); box-shadow: 0 10px 30px color-mix(in srgb, var(--bad) 45%, transparent);
 }
-@keyframes collision-pulse { 50% { opacity: 0.75; } }
+.alarm-mob { background: #d10f0f; animation: alarm-pulse 1s ease-in-out infinite; font-size: 19px; padding-top: 8px; padding-bottom: 8px; }
+.alarm-text { flex: 1; min-width: 240px; }
+.alarm-title { font-weight: 800; letter-spacing: 0.04em; margin-right: 6px; }
+.alarm-muted { opacity: 0.8; font-size: 14px; }
+.alarm-btns { display: flex; gap: 8px; }
+.alarm .set-btn { min-height: 44px; padding: 0 16px; background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.5); color: #fff; font-weight: 600; }
+@keyframes alarm-pulse { 50% { box-shadow: 0 0 0 6px rgba(255,255,255,0.5), 0 10px 30px rgba(209,15,15,0.6); } }
+.mob-btn {
+  min-height: 40px; min-width: 76px; padding: 0 16px; border-radius: 20px; border: 2px solid #fff;
+  background: #d10f0f; color: #fff; font-weight: 800; font-size: 16px; letter-spacing: 0.06em;
+  box-shadow: 0 2px 10px rgba(209,15,15,0.5);
+}
+.mob-btn:active { transform: scale(0.95); }
+.mob-btn:disabled { opacity: 0.6; }
+[data-theme="red"] .mob-btn { background: #ff2a1a; color: #000; border-color: #000; }
+.dlg-alarm { border: 3px solid var(--bad); }
+.dlg-body { font-size: 16px; line-height: 1.45; }
+.dock-badge { position: absolute; top: 6px; right: 22px; min-width: 20px; height: 20px; border-radius: 10px; background: var(--bad); color: #fff; font: 700 12px/20px system-ui, sans-serif; font-style: normal; text-align: center; padding: 0 5px; }
+.rt-error { background: color-mix(in srgb, var(--bad) 20%, var(--panel)); border: 1px solid var(--bad); color: var(--text); border-radius: 14px; padding: 10px 14px; font-size: 14px; }
+.rt-error[hidden] { display: none; }
+.view-routes.rt-loading .rt-btns .set-btn, .view-routes.rt-loading .rt-actions .set-btn { opacity: 0.4; pointer-events: none; }
+.real-map[hidden] { display: none; }
+.side-title { font-size: 20px; margin: 4px 4px 0; }
+
+/* Ancora */
+.an-big { font-size: 46px; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.an-big small { font-size: 16px; font-weight: 500; color: var(--text-2); }
+.an-info .t-bar { margin-top: 8px; }
+.t-bar.bad i { background: var(--bad); }
+.an-info.an-alarm { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 18%, var(--panel)); }
+.an-radius { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.an-radius b { font-size: 28px; }
+.an-radius .set-btn { min-width: 64px; min-height: 52px; font-size: 24px; }
+.an-main { flex: 1; min-height: 60px; font-size: 18px; }
+
+/* Barche vicine e chat */
+.view-boats { grid-template-columns: 340px 1fr; gap: 16px; padding-bottom: 8px; }
+@media (max-width: 900px) { .view-boats { grid-template-columns: 1fr; grid-template-rows: 40% 60%; } }
+.bt-side { border-radius: 24px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.bt-list { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.bt-row { display: grid; gap: 4px; text-align: left; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); background: var(--panel); color: var(--text); min-height: 60px; }
+.bt-row.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.bt-row.alarm { border-color: var(--bad); }
+.bt-name { font-weight: 600; font-size: 16px; }
+.bt-sub { font-size: 13px; color: var(--text-2); }
+.bt-sub .bad { color: var(--bad); }
+.bt-badge { background: var(--bad); color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 12px; margin-left: 6px; }
+.bt-chat { border-radius: 24px; padding: 14px; display: grid; grid-template-rows: auto 1fr auto auto; gap: 10px; min-height: 0; }
+.bt-head { font-size: 20px; font-weight: 600; padding: 2px 4px; }
+.bt-msgs { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 4px; min-height: 0; }
+.bt-msg { max-width: 75%; align-self: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 16px 16px 16px 4px; padding: 8px 12px; }
+.bt-msg.mine { align-self: flex-end; background: color-mix(in srgb, var(--accent) 25%, var(--panel)); border-radius: 16px 16px 4px 16px; }
+.bt-from { font-size: 12px; color: var(--accent); font-weight: 600; }
+.bt-text { font-size: 16px; white-space: pre-wrap; word-break: break-word; }
+.bt-meta { font-size: 12px; color: var(--text-3); margin-top: 2px; text-align: right; }
+.bt-send { display: flex; gap: 10px; }
+.bt-send .set-input { flex: 1; width: auto; }
+.bt-send .set-btn { min-height: 52px; padding: 0 22px; }
 
 /* ---------- Carta vera e vista Rotte ---------- */
 .map-canvas { position: absolute; inset: 0; touch-action: none; display: block; }
