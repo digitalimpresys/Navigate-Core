@@ -1,0 +1,478 @@
+// Barca a vela 3D per la pagina di avvio. Stesso modello e stile della vista
+// dall'alto (scafo bianco, coperta in teak, tuga bianca), costruita in codice con three.js.
+// Assi: -Z = prua, +X = dritta, +Y = alto. Unità: metri (barca di ~12 m).
+//
+// Le luci di navigazione seguono i settori COLREG. Ogni luce è accesa o spenta in base
+// allo stato ricevuto (in futuro dal pannello di controllo, via core); se è accesa si
+// vede brillare solo quando l'osservatore è dentro il suo settore.
+
+import * as THREE from 'three';
+import { OrbitControls } from './../vendor/three/OrbitControls.js';
+
+const L = 12;            // lunghezza fuori tutto
+const B = 1.95;          // mezza larghezza massima
+const Z_STERN = 5.75;
+const Z_BOW = -6.25;
+const MAST_Z = -1.92;
+const MAST_H = 16.2;     // altezza testa d'albero sul mare
+
+const zAt = (s) => Z_STERN - s * L;              // s: 0 = poppa, 1 = prua
+const halfBeam = (s) => {
+  if (s < 0.45) return B * (0.76 + 0.24 * Math.sin((s / 0.45) * Math.PI / 2));
+  const t = (s - 0.45) / 0.55;
+  return B * Math.pow(Math.max(0, 1 - t * t), 0.6);
+};
+const deckY = (s) => 1.0 + 0.28 * s * s;
+const bottomY = (s) => 0.15 - 0.75 * Math.pow(Math.sin(Math.PI * (s * 0.9 + 0.06)), 0.6);
+
+// ---------- Definizione delle luci (COLREG, regole 21 e 25) ----------
+// Settori espressi come rilevamento dell'osservatore rispetto alla prua,
+// in gradi, positivo verso dritta.
+export const LIGHTS = [
+  { id: 'starboard', name: 'Fanale di dritta', color: 0x22ff77, css: '#2bd977', arc: '112,5°', where: 'Prua, lato dritta', from: 0, to: 112.5, pos: [0.42, 1.62, -5.55], sector: 8.5 },
+  { id: 'port', name: 'Fanale di sinistra', color: 0xff2a2a, css: '#ff4040', arc: '112,5°', where: 'Prua, lato sinistra', from: -112.5, to: 0, pos: [-0.42, 1.62, -5.55], sector: 8.5 },
+  { id: 'stern', name: 'Fanale di coronamento', color: 0xfff6e0, css: '#f4efe2', arc: '135°', where: 'Poppa, al centro', from: 112.5, to: 247.5, pos: [0, 1.45, 5.78], sector: 8.5 },
+  { id: 'steaming', name: 'Fanale di via (motore)', color: 0xfff6e0, css: '#f4efe2', arc: '225°', where: 'Albero, mezza altezza, verso prua', from: -112.5, to: 112.5, pos: [0, 8.6, MAST_Z - 0.14], sector: 11.5 },
+  { id: 'anchor', name: 'Luce di fonda', color: 0xfff6e0, css: '#f4efe2', arc: '360°', where: 'Testa d’albero', from: -180, to: 180, pos: [0, MAST_H + 0.25, MAST_Z], sector: 14 },
+];
+
+// Combinazioni previste per una barca a vela < 20 m.
+export const MODES = {
+  sail: ['starboard', 'port', 'stern'],
+  motor: ['starboard', 'port', 'stern', 'steaming'],
+  anchor: ['anchor'],
+  off: [],
+};
+
+const inSector = (bearing, l) => {
+  if (l.to - l.from >= 360) return true;
+  let b = bearing;
+  while (b < l.from) b += 360;
+  while (b > l.from + 360) b -= 360;
+  return b <= l.to;
+};
+
+// ---------- Geometrie ----------
+function hullGeometry() {
+  const N = 64, M = 14;
+  const pos = [], col = [], idx = [];
+  const white = new THREE.Color(0xf4f7fa), stripe = new THREE.Color(0x163a5c), anti = new THREE.Color(0x1c2733);
+  for (let i = 0; i <= N; i++) {
+    const s = i / N;
+    const b = halfBeam(s), yd = deckY(s), yb = Math.min(bottomY(s), yd - 0.05);
+    for (let j = -M; j <= M; j++) {
+      const a = Math.abs(j) / M;
+      const x = Math.sign(j) * b * Math.pow(Math.sin((a * Math.PI) / 2), 0.55);
+      const y = yd - (yd - yb) * Math.pow(Math.cos((a * Math.PI) / 2), 1.5);
+      pos.push(x, y, zAt(s));
+      const c = y < 0.06 ? anti : y < 0.2 ? stripe : white;
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  const W = 2 * M + 1;
+  for (let i = 0; i < N; i++) for (let j = 0; j < W - 1; j++) {
+    const a = i * W + j, b = a + 1, c = a + W, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  // Specchio di poppa: ventaglio dalla sezione s = 0.
+  const center = pos.length / 3;
+  pos.push(0, (deckY(0) + bottomY(0)) / 2, Z_STERN);
+  col.push(white.r, white.g, white.b);
+  for (let j = 0; j < W - 1; j++) idx.push(center, j + 1, j);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+function deckGeometry(inset = 0.93, lift = 0.012) {
+  const N = 64, pos = [], uv = [], idx = [];
+  for (let i = 0; i <= N; i++) {
+    const s = i / N, b = halfBeam(s) * inset, y = deckY(s) + lift, z = zAt(s);
+    pos.push(-b, y, z, b, y, z);
+    uv.push(0, s * 6, 1, s * 6);
+  }
+  for (let i = 0; i < N; i++) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+function teakTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = '#b9875a'; x.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 16; i++) {
+    x.fillStyle = `hsl(28, 42%, ${44 + Math.random() * 8}%)`;
+    x.fillRect(i * 16 + 1, 0, 14, 256);
+    x.fillStyle = '#3b2a1c'; x.fillRect(i * 16, 0, 1.5, 256);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function roundedRect(w, l, r) {
+  const s = new THREE.Shape();
+  const x = -w / 2, y = -l / 2;
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + l - r); s.quadraticCurveTo(x + w, y + l, x + w - r, y + l);
+  s.lineTo(x + r, y + l); s.quadraticCurveTo(x, y + l, x, y + l - r);
+  s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+
+function slab(w, l, r, h, mat, y, z) {
+  const g = new THREE.ExtrudeGeometry(roundedRect(w, l, r), { depth: h, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 2, curveSegments: 10 });
+  g.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(g, mat);
+  m.position.set(0, y, z);
+  return m;
+}
+
+// Vela come superficie a griglia: lato di inferitura (luff) e balumina (leech).
+function sailGeometry(tack, head, clew, belly) {
+  const U = 14, V = 8, pos = [], idx = [];
+  const p = new THREE.Vector3();
+  for (let i = 0; i <= U; i++) {
+    const u = i / U;
+    const luff = new THREE.Vector3().lerpVectors(tack, head, u);
+    const leech = new THREE.Vector3().lerpVectors(clew, head, u);
+    for (let j = 0; j <= V; j++) {
+      const v = j / V;
+      p.lerpVectors(luff, leech, v);
+      p.x += belly * Math.sin(Math.PI * v) * (1 - u * 0.7);
+      pos.push(p.x, p.y, p.z);
+    }
+  }
+  for (let i = 0; i < U; i++) for (let j = 0; j < V; j++) {
+    const a = i * (V + 1) + j, b = a + 1, c = a + V + 1, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+function glowTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.15, 'rgba(255,255,255,0.85)');
+  g.addColorStop(0.4, 'rgba(255,255,255,0.25)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+
+// ---------- Scena ----------
+export function createBoat3D(container, { onView, viewShift = 0.16 } = {}) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  container.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
+  camera.position.set(31, 14, -30);
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.set(0, 6.4, 0);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.enablePan = false;
+  controls.minDistance = 16;
+  controls.maxDistance = 70;
+  controls.minPolarAngle = 0.15;
+  controls.maxPolarAngle = Math.PI / 2 - 0.04;
+  controls.autoRotate = true;
+  controls.autoRotateSpeed = 0.55;
+
+  let idleTimer;
+  controls.addEventListener('start', () => { controls.autoRotate = false; clearTimeout(idleTimer); });
+  controls.addEventListener('end', () => { idleTimer = setTimeout(() => { controls.autoRotate = true; }, 8000); });
+
+  // Illuminazione d'ambiente: cambia con il tema (giorno/notte).
+  const hemi = new THREE.HemisphereLight(0xdfefff, 0x1a2633, 1.1);
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(-12, 30, 14);
+  scene.add(hemi, sun);
+
+  const boat = new THREE.Group();
+  scene.add(boat);
+
+  const hullMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.05, side: THREE.DoubleSide });
+  boat.add(new THREE.Mesh(hullGeometry(), hullMat));
+
+  const teak = teakTexture();
+  teak.repeat.set(1, 1);
+  const deckMat = new THREE.MeshStandardMaterial({ map: teak, roughness: 0.8 });
+  boat.add(new THREE.Mesh(deckGeometry(), deckMat));
+
+  // Falchetta (bordo bianco attorno alla coperta).
+  const rail = [];
+  for (let i = 0; i <= 64; i++) { const s = i / 64; rail.push(new THREE.Vector3(halfBeam(s) * 0.985, deckY(s) + 0.05, zAt(s))); }
+  for (let i = 64; i >= 0; i--) { const s = i / 64; rail.push(new THREE.Vector3(-halfBeam(s) * 0.985, deckY(s) + 0.05, zAt(s))); }
+  const railMat = new THREE.MeshStandardMaterial({ color: 0xe9eef3, roughness: 0.4 });
+  boat.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rail, true), 200, 0.045, 6, true), railMat));
+
+  // Tuga: base bianca, fascia di oblò scuri, tetto bianco.
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.35 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x0c1621, roughness: 0.1, metalness: 0.6 });
+  const yc = deckY(0.5);
+  boat.add(slab(2.42, 4.95, 0.8, 0.22, white, yc, -0.15));
+  boat.add(slab(2.32, 4.8, 0.76, 0.14, glass, yc + 0.22, -0.15));
+  boat.add(slab(2.46, 5.0, 0.82, 0.1, white, yc + 0.36, -0.15));
+  const hatchMat = new THREE.MeshStandardMaterial({ color: 0xa9b6c3, roughness: 0.2, metalness: 0.3 });
+  boat.add(slab(1.1, 0.9, 0.12, 0.05, hatchMat, yc + 0.5, -1.4));
+  boat.add(slab(0.8, 0.6, 0.1, 0.05, hatchMat, yc + 0.5, 0.75));
+
+  // Pozzetto, panche e timone a ruota.
+  const cockMat = new THREE.MeshStandardMaterial({ color: 0x8a6240, roughness: 0.85 });
+  boat.add(slab(2.6, 2.5, 0.4, 0.01, cockMat, deckY(0.12) + 0.02, 4.08));
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.8, 12), railMat);
+  ped.position.set(0, deckY(0.1) + 0.42, 4.55);
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.035, 8, 40), new THREE.MeshStandardMaterial({ color: 0x404b57, metalness: 0.7, roughness: 0.3 }));
+  wheel.position.set(0, deckY(0.1) + 0.85, 4.62);
+  boat.add(ped, wheel);
+
+  // Pulpito di prua e pulpito di poppa (tubolare inox).
+  const steel = new THREE.MeshStandardMaterial({ color: 0xc9d2db, metalness: 0.8, roughness: 0.25 });
+  const pulpit = (pts) => new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), 40, 0.025, 6), steel);
+  boat.add(pulpit([[0.5, 1.4, -4.9], [0.42, 1.9, -5.4], [0, 1.95, -5.95], [-0.42, 1.9, -5.4], [-0.5, 1.4, -4.9]]));
+  boat.add(pulpit([[1.35, 1.1, 5.0], [1.25, 1.75, 5.55], [0, 1.8, 5.75], [-1.25, 1.75, 5.55], [-1.35, 1.1, 5.0]]));
+
+  // Albero, crocette, boma.
+  const mastMat = new THREE.MeshStandardMaterial({ color: 0xc3ccd6, metalness: 0.7, roughness: 0.3 });
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, MAST_H - yc, 14), mastMat);
+  mast.position.set(0, (MAST_H + yc) / 2, MAST_Z);
+  boat.add(mast);
+  for (const h of [6.2, 11]) {
+    const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, h < 8 ? 2.1 : 1.5, 6), mastMat);
+    sp.rotation.z = Math.PI / 2;
+    sp.position.set(0, h, MAST_Z + 0.05);
+    boat.add(sp);
+  }
+  const boomY = yc + 1.85;
+  const boomLen = 5.7;
+  const boomPivot = new THREE.Group();
+  boomPivot.position.set(0, boomY, MAST_Z);
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, boomLen, 10), mastMat);
+  boom.rotation.x = Math.PI / 2;
+  boom.position.z = boomLen / 2;
+  boomPivot.add(boom);
+  boat.add(boomPivot);
+
+  // Sartiame.
+  const rigMat = new THREE.LineBasicMaterial({ color: 0x8796a6, transparent: true, opacity: 0.7 });
+  const line = (a, b) => boat.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]), rigMat));
+  const top = [0, MAST_H, MAST_Z];
+  line(top, [0, deckY(0.985) + 0.05, -6.05]);       // strallo
+  line(top, [0, deckY(0) + 0.1, Z_STERN - 0.05]);   // paterazzo
+  for (const sx of [1, -1]) {
+    line(top, [sx * 1.05, 11, MAST_Z + 0.05]);
+    line([sx * 1.05, 11, MAST_Z + 0.05], [sx * 1.05, 6.2, MAST_Z + 0.05]);
+    line([sx * 1.05, 6.2, MAST_Z + 0.05], [sx * 1.7, deckY(0.6) + 0.05, MAST_Z + 0.4]);
+    line([0, 6.2, MAST_Z], [sx * 1.7, deckY(0.6) + 0.05, MAST_Z - 0.3]);
+  }
+
+  // Vele (randa e fiocco) e versioni ammainate (copriranda, fiocco avvolto).
+  const sailMat = new THREE.MeshStandardMaterial({ color: 0xf7f5ef, roughness: 0.7, side: THREE.DoubleSide, transparent: true, opacity: 0.94 });
+  const sails = new THREE.Group();
+  const main = new THREE.Mesh(sailGeometry(new THREE.Vector3(0, 0.05, 0.1), new THREE.Vector3(0, MAST_H - 0.6 - boomY, 0.1), new THREE.Vector3(0, 0.1, boomLen - 0.15), 0.45), sailMat);
+  boomPivot.add(main);
+  const jibPivot = new THREE.Group();
+  jibPivot.position.set(0, deckY(0.98) + 0.25, -5.95);
+  const jib = new THREE.Mesh(sailGeometry(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 12.4, 3.65), new THREE.Vector3(0, 0.65, 4.95), 0.4), sailMat);
+  jibPivot.add(jib);
+  sails.add(jibPivot);
+  boat.add(sails);
+  const coverMat = new THREE.MeshStandardMaterial({ color: 0x1f4f7a, roughness: 0.8 });
+  const cover = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, boomLen - 0.8, 4, 12), coverMat);
+  cover.rotation.x = Math.PI / 2;
+  cover.position.set(0, 0.25, boomLen / 2 - 0.2);
+  boomPivot.add(cover);
+  const furled = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.16, 12.5, 10), coverMat);
+  const fs = new THREE.Vector3(0, deckY(0.98) + 0.2, -5.95), fe = new THREE.Vector3(0, 12.8, -2.4);
+  furled.position.copy(fs).lerp(fe, 0.5);
+  furled.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), fe.clone().sub(fs).normalize());
+  boat.add(furled);
+
+  // Mure a sinistra, andatura al lasco: vele a dritta.
+  boomPivot.rotation.y = 0.55;
+  jibPivot.rotation.y = 0.32;
+
+  // Deriva e timone.
+  const keelMat = new THREE.MeshStandardMaterial({ color: 0x1c2733, roughness: 0.6 });
+  const keel = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.8, 1.3), keelMat);
+  keel.position.set(0, -1.25, -0.6);
+  const bulb = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 1.5, 4, 12), keelMat);
+  bulb.rotation.x = Math.PI / 2;
+  bulb.position.set(0, -2.15, -0.45);
+  const rudder = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.4, 0.55), keelMat);
+  rudder.position.set(0, -0.75, 4.3);
+  boat.add(keel, bulb, rudder);
+
+  // ---------- Acqua e settori luci ----------
+  const water = new THREE.Mesh(
+    new THREE.CircleGeometry(60, 96).rotateX(-Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: 0x0d3a5c, roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.72 }),
+  );
+  water.position.y = 0.02;
+  water.material.depthWrite = false;
+  water.renderOrder = -2;            // l'acqua si disegna per prima, settori e anelli sopra
+  scene.add(water);
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0x3fb8ff, transparent: true, opacity: 0.12 });
+  for (const r of [16, 24, 34]) {
+    const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.04, r + 0.04, 128).rotateX(-Math.PI / 2), ringMat);
+    ring.position.y = 0.04;
+    ring.renderOrder = -1;
+    scene.add(ring);
+  }
+
+  const glowTex = glowTexture();
+  const lights = new Map();
+  for (const l of LIGHTS) {
+    const [x, y, z] = l.pos;
+    // Corpo del fanale: lente colorata, scura quando spento.
+    const lens = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), new THREE.MeshStandardMaterial({ color: l.color, emissive: l.color, emissiveIntensity: 0, roughness: 0.3 }));
+    lens.position.set(x, y, z);
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.18, 0.2), new THREE.MeshStandardMaterial({ color: 0x20262d, roughness: 0.5 }));
+    housing.position.set(x, y - 0.14, z);
+    // Bagliore visibile solo dentro il settore.
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: l.color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
+    glow.position.set(x, y, z);
+    glow.scale.setScalar(2.4);
+    const point = new THREE.PointLight(l.color, 0, 5, 2);
+    point.position.set(x, y, z);
+    // Settore sul mare, centrato sotto la luce.
+    const span = l.to - l.from;
+    const thetaStart = THREE.MathUtils.degToRad(90 - l.to);
+    const sectorMat = new THREE.MeshBasicMaterial({ color: l.color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const sector = new THREE.Mesh(new THREE.RingGeometry(l.sector - 1.1, l.sector, 96, 1, thetaStart, THREE.MathUtils.degToRad(span)).rotateX(-Math.PI / 2), sectorMat);
+    sector.position.set(x, 0.06, z);
+    sector.renderOrder = 1;
+    boat.add(lens, housing, glow, point, sector);
+    lights.set(l.id, { def: l, lens, glow, point, sector, on: false, level: 0, visible: false });
+  }
+
+  let showSectors = true;
+  let sailsUp = true;
+
+  function setSize() {
+    const w = container.clientWidth, h = container.clientHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    // Su schermi stretti si allontana la camera per non tagliare l'albero.
+    camera.fov = w / h < 1 ? 44 : 32;
+    // Su schermo largo il pannello luci occupa la destra: si centra la barca nello spazio libero.
+    if (w > 900) camera.setViewOffset(w, h, Math.round(viewShift * w), 0, w, h);
+    else camera.clearViewOffset();
+    camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(setSize).observe(container);
+  setSize();
+
+  function viewerBearing() {
+    const p = camera.position;
+    return THREE.MathUtils.radToDeg(Math.atan2(p.x, -p.z));
+  }
+
+  // Animazione d'ingresso: la camera arriva da lontano.
+  const intro = { t: 0, from: new THREE.Vector3(60, 30, -70), to: camera.position.clone() };
+  camera.position.copy(intro.from);
+
+  const clock = new THREE.Clock();
+  let lastBearing = null;
+  function frame() {
+    const dt = Math.min(0.05, clock.getDelta());
+    const time = clock.elapsedTime;
+    if (intro.t < 1) {
+      intro.t = Math.min(1, intro.t + dt / 2.2);
+      const k = 1 - Math.pow(1 - intro.t, 3);
+      camera.position.lerpVectors(intro.from, intro.to, k);
+    }
+    controls.update(dt);
+
+    // Leggero rollio e beccheggio.
+    boat.rotation.z = Math.sin(time * 0.7) * 0.025;
+    boat.rotation.x = Math.sin(time * 0.5 + 1) * 0.012;
+    boat.position.y = Math.sin(time * 0.9) * 0.05;
+
+    const bearing = viewerBearing();
+    for (const s of lights.values()) {
+      const target = s.on ? 1 : 0;
+      s.level += (target - s.level) * Math.min(1, dt * 8);
+      s.visible = s.on && inSector(bearing, s.def);
+      // Transizione morbida ai bordi del settore (~2°).
+      let edge = 1;
+      if (s.def.to - s.def.from < 360) {
+        let b = bearing; while (b < s.def.from) b += 360; while (b > s.def.from + 360) b -= 360;
+        const d = Math.min(b - s.def.from, s.def.to - b);
+        edge = THREE.MathUtils.clamp(d / 2 + 0.5, 0, 1);
+      }
+      const flicker = 1 + Math.sin(time * 13 + s.def.pos[2]) * 0.02;
+      s.lens.material.emissiveIntensity = s.level * (0.6 + 2.4 * edge);
+      s.glow.material.opacity = s.level * edge * flicker;
+      s.glow.scale.setScalar((s.def.id === 'anchor' || s.def.id === 'steaming' ? 3.2 : 2.4) * (0.8 + 0.2 * edge));
+      s.point.intensity = s.level * 2.5;
+      s.sector.material.opacity = showSectors ? s.level * 0.38 : 0;
+    }
+    if (onView) {
+      const rounded = Math.round(bearing);
+      if (rounded !== lastBearing) { lastBearing = rounded; onView(bearing, [...lights.values()].filter((s) => s.visible).map((s) => s.def.id)); }
+    }
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  function setTheme(theme) {
+    const day = theme === 'day', red = theme === 'red';
+    hemi.intensity = day ? 1.5 : red ? 0.25 : 0.75;
+    sun.intensity = day ? 2.2 : red ? 0.15 : 0.9;
+    hemi.color.set(red ? 0xff6a50 : 0xdfefff);
+    water.material.color.set(day ? 0x7fb6d9 : red ? 0x1a0403 : 0x0d3a5c);
+    ringMat.color.set(red ? 0xff3b2f : day ? 0x0a84ff : 0x3fb8ff);
+    renderer.toneMappingExposure = day ? 1.0 : 1.1;
+  }
+
+  return {
+    // Stato acceso/spento: arriva dal bus dati (percorsi lights.nav.*).
+    setLights(state) {
+      for (const [id, on] of Object.entries(state)) { const s = lights.get(id); if (s) s.on = !!on; }
+    },
+    setSailsUp(up) {
+      sailsUp = up;
+      main.visible = jib.visible = up;
+      cover.visible = furled.visible = !up;
+    },
+    setSectors(on) { showSectors = on; },
+    setTheme,
+    // Viste rapide: rilevamento dell'osservatore rispetto alla prua, in gradi.
+    viewFrom(bearingDeg, elevation = 0.2) {
+      controls.autoRotate = false;
+      clearTimeout(idleTimer);
+      const r = camera.position.distanceTo(controls.target);
+      const b = THREE.MathUtils.degToRad(bearingDeg);
+      intro.from = camera.position.clone();
+      intro.to = new THREE.Vector3(Math.sin(b) * r * Math.cos(elevation), controls.target.y + Math.sin(elevation) * r, -Math.cos(b) * r * Math.cos(elevation));
+      intro.t = 0;
+      idleTimer = setTimeout(() => { controls.autoRotate = true; }, 12000);
+    },
+    get sailsUp() { return sailsUp; },
+  };
+}

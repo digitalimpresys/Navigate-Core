@@ -6,20 +6,18 @@
   <meta name="theme-color" content="#0b1118">
   <title>Navigate Core</title>
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/home.css">
+  <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js" } }</script>
 </head>
 <body>
-  <div class="app">
-    <!-- Barra di stato -->
+  <div class="home">
     <header class="statusbar">
       <div class="sb-left">
         <span class="brand"><span class="brand-mark"></span>Navigate</span>
-        <span class="chip" id="sb-gps"><span class="dot"></span><span data-bind="gnss">GPS —</span></span>
         <span class="chip chip-mock" id="sb-source" title="Sorgente dati">SIMULAZIONE</span>
       </div>
       <div class="sb-center" id="sb-clock">--:--</div>
       <div class="sb-right">
-        <span class="chip" id="sb-batt"><svg viewBox="0 0 24 24" class="ic"><rect x="2" y="7" width="18" height="10" rx="2"/><rect x="20" y="10" width="2" height="4" rx="1"/></svg><span data-bind="battV">—</span></span>
-        <span class="chip" id="sb-temp"><svg viewBox="0 0 24 24" class="ic"><path d="M10 14V5a2 2 0 1 1 4 0v9a4 4 0 1 1-4 0z"/></svg><span data-bind="airT">—</span></span>
         <button class="chip chip-btn" id="theme-btn" aria-label="Cambia tema">
           <svg viewBox="0 0 24 24" class="ic"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
           <span id="theme-label">Notte</span>
@@ -27,161 +25,49 @@
       </div>
     </header>
 
-    <main class="stage">
-      <!-- ===== App: Navigazione ===== -->
-      <section class="view view-nav active" data-view="nav">
-        <div class="boat-panel">
-          <div class="hero">
-            <div class="hero-main">
-              <div class="hero-value"><span data-bind="sog">—</span></div>
-              <div class="hero-unit">nodi · SOG</div>
-            </div>
-            <div class="hero-side">
-              <div class="kv"><span class="k">PRUA</span><span class="v" data-bind="hdg">—</span></div>
-              <div class="kv"><span class="k">COG</span><span class="v" data-bind="cog">—</span></div>
-            </div>
-          </div>
+    <main class="home-stage">
+      <div class="boat3d" id="boat3d"></div>
 
-          <div class="boat-stage" id="boat-stage">
-            <!-- La scena barca è generata da js/boat.js -->
-          </div>
+      <div class="greeting">
+        <div class="g-hello" id="g-hello">Benvenuto a bordo</div>
+        <div class="g-date" id="g-date"></div>
+      </div>
 
-          <div class="tiles">
-            <div class="tile" id="tile-depth">
-              <div class="t-label">Profondità</div>
-              <div class="t-value"><span data-bind="depth">—</span><small>m</small></div>
-              <div class="t-spark"><svg viewBox="0 0 100 24" preserveAspectRatio="none"><path id="depth-spark"/></svg></div>
-            </div>
-            <div class="tile">
-              <div class="t-label">Vento reale</div>
-              <div class="t-value"><span data-bind="tws">—</span><small>kn</small></div>
-              <div class="t-sub">da <span data-bind="twd">—</span></div>
-            </div>
-            <div class="tile">
-              <div class="t-label">Vento app.</div>
-              <div class="t-value"><span data-bind="aws">—</span><small>kn</small></div>
-              <div class="t-sub"><span data-bind="awa">—</span></div>
-            </div>
-            <div class="tile">
-              <div class="t-label">Batteria</div>
-              <div class="t-value"><span data-bind="soc">—</span><small>%</small></div>
-              <div class="t-bar"><i id="soc-bar"></i></div>
-            </div>
-          </div>
+      <aside class="glass lights-panel">
+        <div class="lp-head">
+          <h2>Luci di navigazione</h2>
+          <span class="lp-badge" id="lp-count">0 accese</span>
         </div>
-
-        <div class="map-panel">
-          <div class="chart" id="chart"><!-- generata da js/chart.js --></div>
-
-          <div class="map-top">
-            <div class="glass pos">
-              <div class="pos-line" data-bind="lat">—</div>
-              <div class="pos-line" data-bind="lon">—</div>
-            </div>
-          </div>
-
-          <div class="map-controls">
-            <button class="glass round" id="zoom-in" aria-label="Ingrandisci">+</button>
-            <button class="glass round" id="zoom-out" aria-label="Riduci">−</button>
-            <button class="glass round" id="recenter" aria-label="Centra sulla barca">
-              <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
-            </button>
-          </div>
-
-          <div class="glass wp-card">
-            <div class="wp-head">
-              <span class="wp-icon"><svg viewBox="0 0 24 24" class="ic"><path d="M5 21V4h11l-2 4 2 4H5"/></svg></span>
-              <div>
-                <div class="wp-name" data-bind="wpName">—</div>
-                <div class="wp-route" data-bind="routeName">—</div>
-              </div>
-            </div>
-            <div class="wp-grid">
-              <div><span class="k">DTW</span><span class="v" data-bind="dtw">—</span></div>
-              <div><span class="k">BTW</span><span class="v" data-bind="btw">—</span></div>
-              <div><span class="k">ETA</span><span class="v" data-bind="eta">—</span></div>
-              <div><span class="k">XTE</span><span class="v" data-bind="xte">—</span></div>
-            </div>
-          </div>
+        <div class="seg seg-wide" id="mode-seg">
+          <button data-mode="sail">A vela</button>
+          <button data-mode="motor">A motore</button>
+          <button data-mode="anchor">Alla fonda</button>
+          <button data-mode="off">Spente</button>
         </div>
-      </section>
+        <div class="lp-list" id="lp-list"></div>
+        <p class="lp-note">Stato simulato: tocca una luce per accenderla o spegnerla. In seguito lo stato arriverà dal pannello di controllo.</p>
+      </aside>
 
-      <!-- ===== App: Strumenti ===== -->
-      <section class="view view-instruments" data-view="instruments">
-        <div class="inst-grid" id="inst-grid"></div>
-      </section>
-
-      <!-- ===== App: Telecamere ===== -->
-      <section class="view view-cameras" data-view="cameras">
-        <div class="cam-grid">
-          <div class="cam"><div class="cam-noise"></div><span class="cam-name">Prua</span><span class="cam-tag">RTSP · fase 4</span></div>
-          <div class="cam"><div class="cam-noise"></div><span class="cam-name">Pozzetto</span><span class="cam-tag">RTSP · fase 4</span></div>
-          <div class="cam"><div class="cam-noise"></div><span class="cam-name">Albero</span><span class="cam-tag">RTSP · fase 4</span></div>
-          <div class="cam"><div class="cam-noise"></div><span class="cam-name">Sala macchine</span><span class="cam-tag">RTSP · fase 4</span></div>
+      <div class="view-bar">
+        <div class="glass view-chip" id="view-chip">Vista da —</div>
+        <div class="glass view-btns">
+          <button data-view="0">Prua</button>
+          <button data-view="90">Dritta</button>
+          <button data-view="180">Poppa</button>
+          <button data-view="-90">Sinistra</button>
+          <button id="sectors-btn" class="on">Settori</button>
         </div>
-      </section>
+      </div>
 
-      <!-- ===== App: Energia ===== -->
-      <section class="view view-energy" data-view="energy">
-        <div class="energy-grid" id="energy-grid"></div>
-      </section>
+      <a class="enter" href="nav.html">
+        <span>Plancia</span>
+        <svg viewBox="0 0 24 24" class="ic"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </a>
 
-      <!-- ===== App: Ancora ===== -->
-      <section class="view view-placeholder" data-view="anchor">
-        <div class="placeholder">
-          <svg viewBox="0 0 24 24" class="ic big"><circle cx="12" cy="5" r="2"/><path d="M12 7v14M5 12H3a9 9 0 0 0 18 0h-2M8 10h8"/></svg>
-          <h2>Allarme ancora</h2>
-          <p>Raggio di brandeggio, traccia sulla carta e allarme di garaggio. In arrivo nella fase 5.</p>
-        </div>
-      </section>
-
-      <!-- ===== App: Impostazioni ===== -->
-      <section class="view view-settings" data-view="settings">
-        <div class="settings">
-          <h2>Impostazioni</h2>
-          <div class="set-row">
-            <span>Tema</span>
-            <div class="seg" id="theme-seg">
-              <button data-theme="day">Giorno</button>
-              <button data-theme="night">Notte</button>
-              <button data-theme="red">Notte rossa</button>
-            </div>
-          </div>
-          <div class="set-row">
-            <span>Sorgente dati</span>
-            <span class="muted" id="set-source">Simulazione locale</span>
-          </div>
-          <div class="set-row">
-            <span>Collegarsi al core</span>
-            <span class="muted">aggiungere <code>?ws=ws://host:8080/api/v1/stream</code> all'indirizzo</span>
-          </div>
-        </div>
-      </section>
+      <div class="hint" id="hint">Trascina per ruotare · pizzica per lo zoom</div>
     </main>
-
-    <!-- Dock applicazioni -->
-    <nav class="dock" id="dock">
-      <button class="dock-btn active" data-app="nav">
-        <svg viewBox="0 0 24 24" class="ic"><path d="M12 2l7 19-7-4-7 4z"/></svg><span>Navigazione</span>
-      </button>
-      <button class="dock-btn" data-app="instruments">
-        <svg viewBox="0 0 24 24" class="ic"><path d="M12 14l4-5"/><path d="M3.5 18a9 9 0 1 1 17 0"/></svg><span>Strumenti</span>
-      </button>
-      <button class="dock-btn" data-app="cameras">
-        <svg viewBox="0 0 24 24" class="ic"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg><span>Telecamere</span>
-      </button>
-      <button class="dock-btn" data-app="energy">
-        <svg viewBox="0 0 24 24" class="ic"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><span>Energia</span>
-      </button>
-      <button class="dock-btn" data-app="anchor">
-        <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="5" r="2"/><path d="M12 7v14M5 12H3a9 9 0 0 0 18 0h-2M8 10h8"/></svg><span>Ancora</span>
-      </button>
-      <button class="dock-btn" data-app="settings">
-        <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Impostazioni</span>
-      </button>
-    </nav>
   </div>
 
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/home.js"></script>
 </body>
 </html>

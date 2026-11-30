@@ -396,6 +396,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   color: var(--text-2);
   font-size: 12px;
   transition: background 0.2s, color 0.2s;
+  text-decoration: none;
 }
 .dock-btn .ic { width: 26px; height: 26px; }
 .dock-btn.active { background: var(--panel); border-color: var(--line); color: var(--accent); box-shadow: var(--shadow); }

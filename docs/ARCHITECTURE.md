@@ -138,6 +138,7 @@ Percorsi iniziali (estendibili):
 | Rotta | `route.active`, `route.nextWp`, `route.dtw`, `route.btw`, `route.xte`, `route.eta` |
 | Energia | `elec.battery.house.voltage`, `.current`, `.soc`, `elec.solar.power` |
 | Serbatoi | `tank.fuel.level`, `tank.water.level` |
+| Luci di navigazione | `lights.nav.starboard`, `lights.nav.port`, `lights.nav.stern`, `lights.nav.steaming`, `lights.nav.anchor` (booleani: accesa/spenta) |
 | Sistema | `sys.gnss.fix`, `sys.gnss.sats`, `sys.cpu.temp` |
 
 I **valori derivati** (vento reale da apparente + velocità, VMG, ETA, XTE) li calcola il core,
@@ -201,7 +202,29 @@ vento apparente, le frecce mostrano vento reale e apparente, la scia indica la v
 È l'equivalente nautico della vettura disegnata al centro dei cruscotti moderni, con grafica
 originale del progetto.
 
-### 4.3 Applicazioni (dock)
+### 4.3 Pagina di avvio
+
+All'accensione il kiosk apre la pagina di avvio (`ui/index.html`): la stessa barca a vela,
+in **3D** (three.js, incluso nel repository per funzionare offline), che si ruota con un dito e
+si ingrandisce a due dita. Quando nessuno la tocca ruota lentamente da sola.
+
+Sulla barca sono montate le luci di navigazione, con i settori previsti dal COLREG:
+
+| Luce | Posizione | Colore | Settore |
+|---|---|---|---|
+| Fanale di dritta | Prua, lato dritta | Verde | 112,5° (da prua al traverso + 22,5°) |
+| Fanale di sinistra | Prua, lato sinistra | Rosso | 112,5° |
+| Fanale di coronamento | Poppa | Bianco | 135° verso poppa |
+| Fanale di via (motore) | Albero, a mezza altezza, verso prua | Bianco | 225° verso prua |
+| Luce di fonda | Testa d'albero | Bianco | 360° |
+
+Ogni luce si mostra **spenta o accesa secondo lo stato reale** (percorsi `lights.nav.*`); se è
+accesa brilla solo quando chi guarda è dentro il suo settore, e i settori possono essere
+disegnati sull'acqua. Lo stato arriverà dal **pannello di controllo** (commutazione digitale,
+da progettare); per ora lo genera una simulazione con le combinazioni tipiche: a vela, a motore,
+alla fonda, spente. Dalla pagina di avvio si entra in plancia.
+
+### 4.4 Applicazioni (dock)
 
 | App | Contenuto | Fase |
 |---|---|---|
@@ -211,6 +234,7 @@ originale del progetto.
 | Energia | Batterie, solare, consumi, serbatoi | 0 (mock) → 2 |
 | Ancora | Allarme ancora con raggio di brandeggio | 5 |
 | Impostazioni | Temi, unità, sorgenti dati, rete | 1 |
+| Pannello di controllo | Luci di navigazione e utenze (commutazione digitale) | da definire |
 
 ---
 

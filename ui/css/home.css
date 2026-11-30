@@ -1,0 +1,129 @@
+/* Pagina di avvio: barca 3D ruotabile e luci di navigazione */
+
+.home {
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: 52px 1fr;
+  background:
+    radial-gradient(900px 520px at 60% 70%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%),
+    radial-gradient(1400px 800px at 50% 0%, var(--bg-2), var(--bg) 75%);
+  transition: background 0.4s;
+}
+
+.home-stage { position: relative; min-height: 0; }
+.boat3d { position: absolute; inset: 0; touch-action: none; }
+.boat3d canvas { width: 100% !important; height: 100% !important; display: block; cursor: grab; }
+.boat3d canvas:active { cursor: grabbing; }
+
+.greeting { position: absolute; left: 28px; top: 18px; pointer-events: none; }
+.g-hello { font-size: 40px; font-weight: 300; letter-spacing: -0.01em; }
+.g-date { color: var(--text-2); font-size: 16px; margin-top: 4px; }
+
+/* Pannello luci */
+.lights-panel {
+  position: absolute; right: 20px; top: 16px; bottom: 104px;
+  width: 380px;
+  border-radius: 24px;
+  padding: 18px;
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  gap: 14px;
+  min-height: 0;
+}
+.lp-head { display: flex; align-items: center; justify-content: space-between; }
+.lp-head h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.lp-badge { font-size: 12px; color: var(--text-2); background: var(--panel-2); border-radius: 10px; padding: 4px 10px; }
+.seg-wide { display: grid; grid-template-columns: repeat(4, 1fr); }
+.seg-wide button { padding: 0 6px; font-size: 14px; }
+
+.lp-list { display: grid; align-content: start; gap: 8px; overflow-y: auto; min-height: 0; }
+.light-row {
+  display: grid;
+  grid-template-columns: 40px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  text-align: left;
+  transition: border-color 0.2s, background 0.2s;
+}
+.light-row:active { transform: scale(0.98); }
+.lamp {
+  width: 28px; height: 28px; border-radius: 50%;
+  margin: auto;
+  background: #2a323b;
+  border: 2px solid #3a444f;
+  transition: background 0.25s, box-shadow 0.25s;
+}
+.light-row.on .lamp { background: var(--lamp); border-color: color-mix(in srgb, var(--lamp) 60%, #fff); box-shadow: 0 0 14px var(--lamp), 0 0 30px color-mix(in srgb, var(--lamp) 55%, transparent); }
+.light-row.on.hidden .lamp { box-shadow: 0 0 6px color-mix(in srgb, var(--lamp) 60%, transparent); opacity: 0.75; }
+.light-row.on { border-color: color-mix(in srgb, var(--lamp) 45%, transparent); }
+.l-name { font-weight: 600; font-size: 15px; }
+.l-sub { font-size: 12px; color: var(--text-2); margin-top: 2px; }
+.l-state { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: var(--text-3); text-transform: uppercase; text-align: right; line-height: 1.35; }
+.light-row.on .l-state { color: var(--text); }
+.light-row.on.hidden .l-state { color: var(--text-2); }
+.lp-note { margin: 0; font-size: 12px; color: var(--text-3); line-height: 1.4; }
+
+/* Viste rapide */
+.view-bar {
+  position: absolute; left: 20px; bottom: 20px;
+  display: flex; align-items: center; gap: 10px;
+}
+.view-chip { border-radius: 16px; padding: 0 16px; height: 56px; display: flex; align-items: center; font-size: 15px; color: var(--text-2); min-width: 250px; }
+.view-chip b { color: var(--text); font-weight: 600; margin: 0 6px; font-variant-numeric: tabular-nums; }
+.view-btns { display: flex; gap: 4px; padding: 4px; border-radius: 18px; }
+.view-btns button { border: 0; background: transparent; color: var(--text-2); min-height: 48px; min-width: 76px; border-radius: 14px; font-size: 14px; }
+.view-btns button:active { background: var(--panel-2); }
+.view-btns button.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+
+.enter {
+  position: absolute; right: 20px; bottom: 20px;
+  width: 380px; height: 64px;
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  border-radius: 20px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 18px; font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+[data-theme="red"] .enter { color: #000; }
+.enter:active { transform: scale(0.98); }
+
+.hint {
+  position: absolute; left: 50%; top: 22px; transform: translateX(-50%);
+  font-size: 13px; color: var(--text-2);
+  padding: 8px 14px; border-radius: 14px;
+  background: var(--glass);
+  transition: opacity 0.6s;
+  pointer-events: none;
+}
+.hint.gone { opacity: 0; }
+
+@media (max-width: 1100px) {
+  .lights-panel { width: 330px; }
+  .enter { width: 330px; }
+  .view-chip { min-width: 0; }
+}
+
+/* Tablet verticale e telefono: barca sopra, pannello sotto */
+@media (max-width: 900px) {
+  html, body { overflow: auto; }
+  .home { height: auto; min-height: 100dvh; grid-template-rows: 52px auto; }
+  .home-stage { display: grid; gap: 12px; padding: 0 12px 16px; }
+  .boat3d { position: relative; inset: auto; height: 62vh; min-height: 340px; }
+  .greeting { left: 16px; top: 8px; }
+  .g-hello { font-size: 28px; }
+  .hint { top: auto; bottom: 8px; }
+  .lights-panel, .view-bar, .enter { position: static; width: auto; }
+  .view-bar { flex-direction: column; align-items: stretch; }
+  .view-btns { overflow-x: auto; }
+  .view-btns button { min-width: 64px; flex: 1; }
+  .sb-center { display: none; }
+  .statusbar { grid-template-columns: 1fr auto; }
+}
