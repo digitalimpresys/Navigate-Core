@@ -318,7 +318,7 @@ async fn run_modem(
                                     }
                                 }
                                 let sent = link.tx_waiting_ms.load(Ordering::Relaxed);
-                                if sent != 0 && now_ms().saturating_sub(sent) > MODEM_TX_REPLY_MS {
+                                if sent != 0 && mono_ms().saturating_sub(sent) > MODEM_TX_REPLY_MS {
                                     return "la Heltec non risponde ai comandi (TX senza risposta)".to_string();
                                 }
                             }
@@ -326,7 +326,7 @@ async fn run_modem(
                                 let Some(pkt) = pkt else { return "coda chiusa".to_string() };
                                 let line = format!("TX {}\n", pkt.iter().map(|b| format!("{b:02X}")).collect::<String>());
                                 // Conta dal primo TX ancora senza risposta: i successivi non azzerano l'attesa.
-                                let _ = link.tx_waiting_ms.compare_exchange(0, now_ms().max(1), Ordering::Relaxed, Ordering::Relaxed);
+                                let _ = link.tx_waiting_ms.compare_exchange(0, mono_ms().max(1), Ordering::Relaxed, Ordering::Relaxed);
                                 if let Err(e) = write_modem(&mut writer, line.as_bytes()).await {
                                     return e;
                                 }
@@ -353,6 +353,11 @@ async fn run_modem(
         }
         tokio::time::sleep(RETRY).await;
     }
+}
+
+/// Millisecondi da un orologio che non salta quando si regola l'ora di sistema.
+fn mono_ms() -> u64 {
+    (crate::lora::mono() * 1000.0) as u64
 }
 
 /// Una riga verso la Heltec, con un tempo massimo: una scheda che non accetta più comandi
