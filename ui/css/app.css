@@ -478,3 +478,32 @@ button { font: inherit; color: inherit; cursor: pointer; }
   #sb-temp, .chip-mock { display: none; }
   .wp-card { min-width: 0; right: 14px; }
 }
+
+/* ---------- Tastiera a schermo ---------- */
+.osk {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 100;
+  padding: 10px 12px 14px;
+  background: var(--bg-2);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -12px 30px rgba(0, 0, 0, 0.35);
+  display: grid; gap: 8px;
+  transform: translateY(110%);
+  transition: transform 0.22s ease;
+}
+.osk.open { transform: none; }
+.osk-row { display: flex; gap: 8px; justify-content: center; }
+.osk-key {
+  flex: 1; max-width: 96px; min-height: 56px;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel); color: var(--text);
+  font-size: 22px;
+}
+.osk-key:active { background: var(--accent); color: #fff; }
+.osk-mod { background: var(--panel-2); color: var(--text-2); }
+.osk-mod.on { background: var(--accent); color: #fff; }
+.osk-space { flex: 5; max-width: none; font-size: 15px; color: var(--text-2); }
+.osk-done { flex: 2; max-width: 220px; background: var(--accent); border-color: var(--accent); color: #fff; font-size: 18px; font-weight: 600; }
+.osk.osk-num { left: auto; width: 360px; border-left: 1px solid var(--line); border-top-left-radius: 20px; }
+.osk.osk-num .osk-key { max-width: none; }
+/* Spazio in fondo alla pagina perché il campo attivo resti visibile sopra la tastiera */
+body.osk-open .setup-list { padding-bottom: 340px; }

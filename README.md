@@ -74,6 +74,7 @@ ui/index.html          pagina di avvio (barca 3D e luci di navigazione)
 ui/nav.html            plancia: barca, carta, strumenti, energia
 ui/panel.html          pannello elettrico: 32 interruttori (2 schede KC868-A16), strumenti, selettore
 ui/panel-setup.html    setup del pannello: nomi e simboli dei 32 canali
+ui/js/osk.js           tastiera a schermo italiana per il kiosk (disattivabile con ?osk=0)
 ui/css/app.css         temi e layout
 ui/js/main.js          avvio e collegamento dei dati
 ui/js/store.js         stato dei dati (snapshot/delta, scadenza dei valori)

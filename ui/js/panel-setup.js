@@ -2,10 +2,12 @@
 // di ciascuno dei 32 canali (schede KC868-A16 A e B).
 
 import { initTheme } from './theme.js';
+import { initOnScreenKeyboard } from './osk.js';
 import { loadCircuits, saveCircuits, resetCircuits, ICONS, ICON_NAMES, ROLES } from './circuits.js';
 
 const $ = (s) => document.querySelector(s);
 initTheme();
+initOnScreenKeyboard();
 const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); };
 tick(); setInterval(tick, 10000);
 
