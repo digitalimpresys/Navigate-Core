@@ -72,29 +72,40 @@ LAUNCH="$PREFIX/navigate-kiosk.sh"
 # l'input in pipe può andare perso e i file risultano vuoti).
 as_user() { if [ "$(id -un)" = "$KIOSK_USER" ]; then "$@"; else sudo -u "$KIOSK_USER" "$@"; fi; }
 
-# Desktop labwc (Raspberry Pi OS da fine 2024)
-as_user mkdir -p "$KIOSK_HOME/.config/labwc"
-AUTOSTART="$KIOSK_HOME/.config/labwc/autostart"
-as_user touch "$AUTOSTART"
-if ! grep -q navigate-kiosk "$AUTOSTART"; then
-  echo "$LAUNCH &  # navigate-kiosk" | as_user tee -a "$AUTOSTART" >/dev/null
-fi
-
-# Desktop wayfire (Raspberry Pi OS Bookworm prima di fine 2024)
+# Un solo avvio automatico: prima si tolgono tutte le voci messe da versioni
+# precedenti (labwc, wayfire, LXDE, XDG), poi se ne aggiunge una per il desktop in uso.
+LABWC="$KIOSK_HOME/.config/labwc/autostart"
 WAYFIRE="$KIOSK_HOME/.config/wayfire.ini"
-if [ -f "$WAYFIRE" ] && ! grep -q navigate-kiosk "$WAYFIRE"; then
+LXDE="$KIOSK_HOME/.config/lxsession/LXDE-pi/autostart"
+for f in "$LABWC" "$WAYFIRE" "$LXDE"; do
+  [ -f "$f" ] && as_user sed -i '/navigate-kiosk\|navigate_kiosk/d' "$f"
+done
+rm -f "$KIOSK_HOME"/.config/autostart/*navigate* 2>/dev/null || true
+
+if command -v labwc >/dev/null; then
+  # Desktop labwc (Raspberry Pi OS da fine 2024)
+  as_user mkdir -p "$(dirname "$LABWC")"
+  echo "$LAUNCH &  # navigate-kiosk" >> "$LABWC"
+  echo "Avvio automatico: labwc ($LABWC)"
+elif [ -f "$WAYFIRE" ]; then
+  # Desktop wayfire (Raspberry Pi OS Bookworm prima di fine 2024)
   if grep -q '^\[autostart\]' "$WAYFIRE"; then
     as_user sed -i "/^\[autostart\]/a navigate_kiosk = $LAUNCH" "$WAYFIRE"
   else
-    printf '\n[autostart]\nnavigate_kiosk = %s\n' "$LAUNCH" | as_user tee -a "$WAYFIRE" >/dev/null
+    printf '\n[autostart]\nnavigate_kiosk = %s\n' "$LAUNCH" >> "$WAYFIRE"
   fi
+  echo "Avvio automatico: wayfire ($WAYFIRE)"
+else
+  # Desktop X11/LXDE (immagini più vecchie)
+  as_user mkdir -p "$(dirname "$LXDE")"
+  echo "@$LAUNCH" >> "$LXDE"
+  echo "Avvio automatico: LXDE ($LXDE)"
 fi
 
-# Desktop X11/LXDE (immagini più vecchie)
-LXDE="$KIOSK_HOME/.config/lxsession/LXDE-pi/autostart"
-if [ -d "$(dirname "$LXDE")" ] && ! grep -q navigate-kiosk "$LXDE" 2>/dev/null; then
-  echo "@$LAUNCH" | as_user tee -a "$LXDE" >/dev/null
-fi
+# Chiude eventuali kiosk di versioni precedenti ancora in esecuzione:
+# ripartirà la versione nuova al prossimo avvio (o dal menu).
+pkill -u "$KIOSK_USER" -f "^(/usr/bin/)?bash $LAUNCH" 2>/dev/null || true
+pkill -u "$KIOSK_USER" -f -- "--user-data-dir=$KIOSK_HOME/.config/navigate-kiosk" 2>/dev/null || true
 
 # Voce di menu per riaprire il kiosk dopo averlo chiuso con Alt+F4.
 APPS="$KIOSK_HOME/.local/share/applications"
