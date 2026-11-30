@@ -40,16 +40,20 @@ export async function startDataSource(onMessage, onStatus = () => {}) {
   onStatus({ kind: 'core', live, simulator, url });
   connectWebSocket(url, onMessage, async (st) => {
     live = st === 'live';
-    // Riconnessi: si rilegge lo stato; se la verifica non riesce resta quello di prima.
-    if (live) simulator = (await fetchInfo(http))?.simulator ?? simulator;
+    // Scollegati non si sa più se il core usa il simulatore (può essere ripartito in un altro modo):
+    // si torna a "non verificato" finché /info non risponde di nuovo.
+    simulator = null;
     onStatus({ kind: 'core', live, simulator, url });
+    if (!live) return;
+    const info = await fetchInfo(http);
+    if (live && info) { simulator = info.simulator ?? null; onStatus({ kind: 'core', live, simulator, url }); }
   });
   // Il simulatore si può accendere o spegnere senza che il collegamento cada: si ricontrolla.
   // Una verifica non riuscita non cambia niente (si riprova); lo stato del collegamento è quello vero.
   setInterval(async () => {
     if (!live) return;
     const info = await fetchInfo(http);
-    if (info && info.simulator !== simulator) {
+    if (info && live && info.simulator !== simulator) {
       simulator = info.simulator;
       onStatus({ kind: 'core', live, simulator, url });
     }
