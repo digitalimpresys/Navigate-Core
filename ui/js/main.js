@@ -221,9 +221,10 @@ startDataSource(store.apply, (st) => {
   coreBase = st.url.replace(/^ws/, 'http').replace(/\/api\/v1\/stream.*$/, '');
   // simulator: true, false o null (non verificato: trattato come non reale e detto).
   const real = st.simulator === false;
-  chart.setDemo(!real);
+  chart.setDemo(st.simulator === true);
   setSimulated(st.simulator === true ? 'sim' : real ? false : 'unknown');
-  if (st.live) useRealMap(real);
+  // La carta inventata solo con il simulatore certo; se non si sa, carta vera con l'avviso.
+  if (st.live) useRealMap(st.simulator !== true);
   if (st.live && !routesView) {
     userdata.start();
     routesView = createRoutesView($('.view-routes:not(.view-anchor)'), { mapEl: $('#rt-map') });
