@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const PRIORITY: u8 = 250;
+pub const SOURCE_NAME: &str = "simulatore";
 
 const ORIGIN: (f64, f64) = (42.75, 10.3); // come ui/js/world.js
 const ROUTE: [(&str, f64, f64); 5] = [
@@ -27,7 +28,7 @@ const RAD: f64 = PI / 180.0;
 pub fn spawn(bus: Arc<Bus>, time_scale: f64) -> Arc<Input> {
     let input = Input::new(
         bus,
-        Source::new("simulatore", PRIORITY),
+        Source::new(SOURCE_NAME, PRIORITY),
         "simulatore NMEA".into(),
     );
     let task = input.clone();

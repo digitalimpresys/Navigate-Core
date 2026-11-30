@@ -5,6 +5,11 @@
 [server]
 listen = "0.0.0.0:8080"
 ui_dir = "/opt/navigate-core/ui"
+# Dati che restano (impostazioni del nodo LoRa, waypoint e rotte, traccia). Sotto
+# systemd è /var/lib/navigate. Le carte offline z/x/y.jpg vanno in <data_dir>/tiles
+# oppure nella cartella indicata da tiles_dir.
+# data_dir = "/var/lib/navigate"
+# tiles_dir = "/var/lib/navigate/tiles"
 
 [boat]
 # Offset del trasduttore di profondità in metri, usato se l'ecoscandaglio non lo
@@ -22,9 +27,10 @@ time_scale = 1.0
 # sorgente con numero più alto subentra solo se quella preferita tace per 5 s.
 # Per vedere i dispositivi seriali:   ls -l /dev/serial/by-id/
 
-# Heltec V4 (o V2) con il firmware "modem" Navigate via USB: GPS della V4 e, più
-# avanti, LoRa (barche Navigate vicine) e giroscopio ESP-NOW. La porta non va
-# condivisa con altri programmi (es. il servizio navplotter).
+# Heltec V4 (o V2) con il firmware "modem" Navigate via USB: GPS della V4, rete
+# LoRa (barche Navigate vicine, mesh, chat, allarme di collisione). La porta si
+# apre in esclusiva: prima fermare il servizio navplotter se la sta usando
+# (sudo systemctl disable --now navplotter).
 # [[source]]
 # name = "heltec"
 # kind = "modem"

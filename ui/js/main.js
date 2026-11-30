@@ -124,6 +124,10 @@ function render(msg) {
 
   const soc = g('elec.battery.house.soc');
   $('#soc-bar').style.width = Number.isFinite(soc) ? `${soc * 100}%` : '0';
+  const collision = g('lora.alarm');
+  $('#collision').hidden = !collision;
+  if (collision) $('#collision').textContent = `Rischio collisione: ${collision}`;
+
   const fix = g('sys.gnss.fix');
   $('#sb-gps').classList.toggle('ok', fix === '3D' || fix === '2D' || (fix === undefined && g('sys.gnss.quality') > 0));
 

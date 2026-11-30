@@ -536,3 +536,13 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .src-item.ok .dot { background: var(--good); box-shadow: 0 0 6px var(--good); }
 .src-item.err .dot { background: var(--warn); }
 .chip-mock.sim { color: var(--warn); }
+
+/* Allarme di collisione dalle barche Navigate vicine (LoRa) */
+.collision {
+  position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 40;
+  padding: 12px 22px; border-radius: 16px;
+  background: var(--bad); color: #fff; font-weight: 700; font-size: 16px;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--bad) 45%, transparent);
+  animation: collision-pulse 1.2s ease-in-out infinite;
+}
+@keyframes collision-pulse { 50% { opacity: 0.75; } }

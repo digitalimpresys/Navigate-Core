@@ -136,6 +136,11 @@ impl Bus {
             .collect()
     }
 
+    /// Un valore con sorgente e ora, anche se scaduto.
+    pub fn get(&self, path: &str) -> Option<Entry> {
+        self.state.lock().unwrap().get(path).cloned()
+    }
+
     /// Elenco completo con età e sorgente (per diagnostica).
     pub fn dump(&self) -> Vec<(String, Entry)> {
         let mut v: Vec<_> = self

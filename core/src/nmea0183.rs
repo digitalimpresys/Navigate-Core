@@ -47,6 +47,15 @@ pub fn parse(line: &str) -> Result<Updates, Error> {
 
     let f: Vec<&str> = data.split(',').collect();
     let address = f[0];
+    // Giroscopio Esp-Now (repository Esp-Now): contatore pacchetti e taratura 0-3.
+    if address == "PNVIMU" {
+        let cal = data
+            .split(',')
+            .nth(2)
+            .and_then(|c| c.trim().parse::<i64>().ok())
+            .ok_or(Error::Framing)?;
+        return Ok(vec![("sys.imu.calibration", json!(cal))]);
+    }
     if address.len() < 5 || address.starts_with('P') {
         return Err(Error::Unsupported); // proprietarie
     }
@@ -424,6 +433,16 @@ mod tests {
         assert!((f(&u, "nav.stw") - 6.5 * KN).abs() < 1e-9);
         let u = parse(&sentence("YXMTW,17.5,C")).unwrap();
         assert_eq!(f(&u, "env.waterTemp"), 17.5);
+    }
+
+    #[test]
+    fn gyro_esp_now() {
+        let u = parse(&sentence("HCHDM,231.4,M")).unwrap();
+        assert!((f(&u, "nav.headingMagnetic") - 231.4 * RAD).abs() < 1e-9);
+        let u = parse(&sentence("TIROT,35.2,A")).unwrap();
+        assert!((f(&u, "nav.rateOfTurn") - 35.2 * RAD / 60.0).abs() < 1e-12);
+        let u = parse(&sentence("PNVIMU,1234,3")).unwrap();
+        assert_eq!(get(&u, "sys.imu.calibration"), &json!(3));
     }
 
     #[test]

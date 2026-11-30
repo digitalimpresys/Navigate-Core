@@ -22,6 +22,11 @@ pub struct Server {
     pub ui_dir: Option<PathBuf>,
     /// File scritto quando lo schermo di bordo chiede di uscire al desktop.
     pub kiosk_exit_file: Option<PathBuf>,
+    /// Dati che restano: impostazioni del nodo LoRa, waypoint e rotte, traccia.
+    /// Sotto systemd vale $STATE_DIRECTORY (/var/lib/navigate).
+    pub data_dir: Option<PathBuf>,
+    /// Carte offline a tasselli z/x/y.jpg (es. dal repository Navigate-carte).
+    pub tiles_dir: Option<PathBuf>,
 }
 
 impl Default for Server {
@@ -30,6 +35,8 @@ impl Default for Server {
             listen: "0.0.0.0:8080".into(),
             ui_dir: None,
             kiosk_exit_file: None,
+            data_dir: None,
+            tiles_dir: None,
         }
     }
 }

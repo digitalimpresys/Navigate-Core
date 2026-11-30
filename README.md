@@ -42,6 +42,15 @@ gateway UDP o TCP, la Heltec V4/V2 con il firmware modem (righe `GPS <frase>`), 
 | `navigate-core parse < log.nmea` | mostra cosa capisce il core di un log NMEA |
 | `cargo test` (in `core/`) | prove del parser, del bus e del vento reale |
 
+### Heltec, rete LoRa e web app NavPlotter
+
+Con una Heltec V4/V2 con il firmware modem collegata via USB (`kind = "modem"`), il core fa da
+nodo Navigate/NavPlotter: GPS della V4, barche vicine con allarme di collisione, ritrasmissione
+mesh, chat. Risponde alla stessa API JSON dei nodi (`/api/state`, `/api/userdata`,
+`/api/messages`, `/api/track`, `/meteo`...), quindi la web app NavPlotter è servita così com'è su
+`/navplotter/` (pulsante **Rotte** nella plancia): waypoint e rotte, traccia e GPX, MOB, ancora,
+meteo e pianificazione con le isocrone. Le stesse API servono l'app Android.
+
 Frasi NMEA 0183 gestite: RMC, GLL, GGA, GSA, VTG, HDT, HDG, HDM, VHW, DPT, DBT, MWV, VWR,
 MWD, MTW, MTA, MDA, XDR (rollio, beccheggio, pressione), RSA, ROT, RMB. Il core calcola
 vento reale, prua vera da magnetica, profondità con offset ed ETA.
@@ -108,6 +117,7 @@ energia e due bersagli AIS.
 docs/ARCHITECTURE.md   architettura e piano di sviluppo
 core/                  core di bordo in Rust: NMEA 0183, bus dati, WebSocket, simulatore
 core/core.example.toml configurazione d'esempio (sensori, simulatore)
+core/src/lora/         nodo LoRa: protocollo, mesh, chat, allarme di collisione, traccia
 ui/index.html          pagina di avvio (barca 3D e luci di navigazione)
 ui/nav.html            plancia: barca, carta, strumenti, energia
 ui/panel.html          pannello elettrico: 32 interruttori (2 schede KC868-A16), strumenti, selettore
@@ -118,6 +128,7 @@ ui/js/main.js          avvio e collegamento dei dati
 ui/js/store.js         stato dei dati (snapshot/delta, scadenza dei valori)
 ui/js/mock-source.js   simulatore, stesso formato messaggi del core
 ui/js/ws-source.js     collegamento WebSocket al core
+ui/navplotter/         web app NavPlotter (copia da Navplotter-Linux): carta, rotte, meteo, chat
 ui/js/source.js        scelta automatica della sorgente (core o simulazione nel browser)
 ui/js/boat.js          scena della barca a vela vista dall'alto (SVG)
 ui/js/boat3d.js        barca a vela 3D e luci COLREG (three.js)

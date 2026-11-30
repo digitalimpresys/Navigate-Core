@@ -2,6 +2,7 @@
 
 use crate::bus::{Bus, Source, now_ms};
 use crate::config::{SourceCfg, SourceKind};
+use crate::lora::node::{ModemLink, Node};
 use crate::nmea0183;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -9,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::net::{TcpStream, UdpSocket};
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 const RETRY: Duration = Duration::from_secs(3);
@@ -52,6 +54,8 @@ pub struct Input {
     pub label: String,
     pub stats: Arc<Stats>,
     bus: Arc<Bus>,
+    /// Solo per il modem Heltec: il nodo LoRa e il collegamento per trasmettere.
+    lora: Option<(Arc<Mutex<Node>>, Arc<ModemLink>)>,
 }
 
 impl Input {
@@ -61,17 +65,18 @@ impl Input {
             label,
             stats: Arc::default(),
             bus,
+            lora: None,
         })
     }
 
-    /// Gestisce una riga ricevuta: parsing e pubblicazione sul bus.
-    /// Riga dal modem Heltec: `GPS <frase>` e `IMU <frase>` sono NMEA; `READY`
-    /// identifica la scheda; `RX` (pacchetti LoRa) per ora sono solo contati.
+    /// Riga dal modem Heltec (Navplotter-Linux docs/PROTOCOL.md §10): `GPS <frase>` e
+    /// `IMU <frase>` sono NMEA; `READY` identifica la scheda; `RX`/`TX...` sono la radio LoRa.
     pub fn modem_line(&self, raw: &[u8]) {
         let Ok(text) = std::str::from_utf8(raw) else {
             return;
         };
         let text = text.trim();
+        let lora = self.lora.as_ref();
         if let Some(nmea) = text
             .strip_prefix("GPS ")
             .or_else(|| text.strip_prefix("IMU "))
@@ -80,11 +85,45 @@ impl Input {
         } else if text.starts_with("READY") {
             info!("{}: {text}", self.source.name);
             *self.stats.device_info.lock().unwrap() = Some(text.to_string());
-        } else if text.starts_with("RX ") {
+            if let Some((node, link)) = lora {
+                let id = text
+                    .split_whitespace()
+                    .nth(2)
+                    .and_then(|h| u32::from_str_radix(h, 16).ok());
+                *link.info.lock().unwrap() = text.to_string();
+                let mut n = node.lock().unwrap();
+                // La scheda si è riavviata da sola: la risposta a un TX non arriverà più.
+                n.on_tx_done(false);
+                n.on_modem_ready(id);
+                link.ready.store(true, Ordering::Relaxed);
+            }
+        } else if let Some(rest) = text.strip_prefix("RX ") {
             self.stats.lora_packets.fetch_add(1, Ordering::Relaxed);
+            let mut parts = rest.split_whitespace();
+            let data = parts.next().and_then(hex_bytes);
+            let rssi = parts
+                .next()
+                .and_then(|r| r.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            if let (Some(data), Some((node, _))) = (data, lora) {
+                node.lock()
+                    .unwrap()
+                    .on_packet(&data, rssi, crate::lora::mono());
+            }
+        } else if text == "TXOK" {
+            if let Some((node, _)) = lora {
+                node.lock().unwrap().on_tx_done(true);
+            }
+        } else if text.starts_with("TXERR") || text.starts_with("BUSY") || text.starts_with("DUTY")
+        {
+            info!("{}: {text}", self.source.name);
+            if let Some((node, _)) = lora {
+                node.lock().unwrap().on_tx_done(false);
+            }
         }
     }
 
+    /// Gestisce una riga NMEA ricevuta: parsing e pubblicazione sul bus.
     pub fn line(&self, raw: &[u8]) {
         let Ok(text) = std::str::from_utf8(raw) else {
             self.stats.errors.fetch_add(1, Ordering::Relaxed);
@@ -146,8 +185,23 @@ impl Input {
     }
 }
 
-pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg) -> Arc<Input> {
-    let input = Input::new(bus, Source::new(&cfg.name, cfg.priority), cfg.kind.label());
+pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Input> {
+    let source = Source::new(&cfg.name, cfg.priority);
+    if let SourceKind::Modem { device } = &cfg.kind {
+        // Un solo modem guida la radio del nodo.
+        let (link, tx_queue) = ModemLink::new();
+        node.lock().unwrap().modem = Some(link.clone());
+        let input = Arc::new(Input {
+            source,
+            label: cfg.kind.label(),
+            stats: Arc::default(),
+            bus,
+            lora: Some((node.clone(), link)),
+        });
+        tokio::spawn(run_modem(input.clone(), device.clone(), tx_queue));
+        return input;
+    }
+    let input = Input::new(bus, source, cfg.kind.label());
     let task = input.clone();
     let kind = cfg.kind.clone();
     tokio::spawn(async move {
@@ -155,10 +209,20 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg) -> Arc<Input> {
             SourceKind::Serial { device, baud } => run_serial(task, device, baud).await,
             SourceKind::Udp { listen } => run_udp(task, listen).await,
             SourceKind::Tcp { connect } => run_tcp(task, connect).await,
-            SourceKind::Modem { device } => run_modem(task, device).await,
+            SourceKind::Modem { .. } => unreachable!(),
         }
     });
     input
+}
+
+fn hex_bytes(h: &str) -> Option<Vec<u8>> {
+    if !h.len().is_multiple_of(2) || h.len() > 512 {
+        return None;
+    }
+    (0..h.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&h[i..i + 2], 16).ok())
+        .collect()
 }
 
 async fn run_serial(input: Arc<Input>, device: String, baud: u32) {
@@ -190,9 +254,18 @@ fn find_modem() -> Option<String> {
     found.into_iter().next()
 }
 
-async fn run_modem(input: Arc<Input>, device: String) {
+async fn run_modem(
+    input: Arc<Input>,
+    device: String,
+    mut tx_queue: mpsc::UnboundedReceiver<Vec<u8>>,
+) {
     use tokio::io::AsyncWriteExt;
-    use tokio_serial::SerialPortBuilderExt;
+    use tokio_serial::{SerialPort, SerialPortBuilderExt};
+    let link = input
+        .lora
+        .as_ref()
+        .map(|(_, l)| l.clone())
+        .expect("modem senza nodo");
     loop {
         let path = if device == "auto" {
             find_modem()
@@ -204,13 +277,37 @@ async fn run_modem(input: Arc<Input>, device: String) {
             tokio::time::sleep(RETRY).await;
             continue;
         };
+        // La porta si apre in esclusiva: se la usa un altro programma (es. navplotter) lo dice.
         match tokio_serial::new(&path, 115_200).open_native_async() {
-            Ok(port) => {
+            Ok(mut port) => {
+                // DTR e RTS bassi: sulla V4 riavvierebbero l'ESP32-S3 (o lo fermerebbero nel bootloader).
+                let _ = port.write_data_terminal_ready(false);
+                let _ = port.write_request_to_send(false);
                 input.set_connected(true, None);
                 let (reader, mut writer) = tokio::io::split(port);
-                // La V4 non si riavvia all'apertura della porta: le si chiede di presentarsi.
-                let _ = writer.write_all(b"INFO\n").await;
-                let err = read_lines_with(reader, None, |l| input.modem_line(l)).await;
+                let read = read_lines_with(reader, None, |l| input.modem_line(l));
+                let write = async {
+                    let mut ask = tokio::time::interval(Duration::from_secs(3));
+                    loop {
+                        tokio::select! {
+                            _ = ask.tick() => {
+                                // Finché non arriva READY si chiede alla scheda di presentarsi.
+                                if !link.ready.load(Ordering::Relaxed) && writer.write_all(b"INFO\n").await.is_err() {
+                                    return "scrittura sulla porta non riuscita".to_string();
+                                }
+                            }
+                            pkt = tx_queue.recv() => {
+                                let Some(pkt) = pkt else { return "coda chiusa".to_string() };
+                                let line = format!("TX {}\n", pkt.iter().map(|b| format!("{b:02X}")).collect::<String>());
+                                if writer.write_all(line.as_bytes()).await.is_err() {
+                                    return "scrittura sulla porta non riuscita".to_string();
+                                }
+                            }
+                        }
+                    }
+                };
+                let err = tokio::select! { e = read => e, e = write => e };
+                link.ready.store(false, Ordering::Relaxed);
                 input.set_connected(false, Some(format!("{path}: {err}")));
             }
             Err(e) => input.set_connected(false, Some(format!("{path}: {e}"))),
@@ -309,7 +406,9 @@ mod tests {
         let bus = Arc::new(Bus::new(Default::default()));
         let input = Input::new(bus.clone(), Source::new("heltec", 1), "modem".into());
         input.modem_line(b"READY 0.2.0 A7C94F1B 869.525 9 22");
-        input.modem_line(b"GPS $GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A");
+        input.modem_line(
+            b"GPS $GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A",
+        );
         input.modem_line(b"RX 4e50010204 -97 6.5");
         input.modem_line(b"# diagnostica");
         let v = input.view();
@@ -317,6 +416,9 @@ mod tests {
         assert_eq!(v.lora_packets, 1);
         assert_eq!(v.errors, 0);
         assert!(v.device_info.unwrap().contains("A7C94F1B"));
-        assert!(bus.snapshot(|p| p == "nav.position").contains_key("nav.position"));
+        assert!(
+            bus.snapshot(|p| p == "nav.position")
+                .contains_key("nav.position")
+        );
     }
 }

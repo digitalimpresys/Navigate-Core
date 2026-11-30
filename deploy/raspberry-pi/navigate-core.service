@@ -10,6 +10,8 @@ SupplementaryGroups=dialout
 RuntimeDirectory=navigate
 RuntimeDirectoryMode=0755
 ConfigurationDirectory=navigate
+# Impostazioni del nodo LoRa, waypoint e rotte, traccia; carte offline in /var/lib/navigate/tiles.
+StateDirectory=navigate
 Restart=always
 RestartSec=2
 ProtectSystem=strict

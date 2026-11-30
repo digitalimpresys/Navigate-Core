@@ -7,6 +7,8 @@ mod api;
 mod bus;
 mod config;
 mod derived;
+mod lora;
+mod navplotter_api;
 mod nmea0183;
 mod sim;
 mod sources;
@@ -95,6 +97,31 @@ async fn main() {
     let bus = Arc::new(bus::Bus::new(derived::Settings {
         depth_offset: cfg.boat.depth_offset,
     }));
+    // Cartella dei dati che restano (impostazioni del nodo, waypoint, traccia).
+    let data_dir = cfg
+        .server
+        .data_dir
+        .clone()
+        .or_else(|| std::env::var_os("STATE_DIRECTORY").map(PathBuf::from))
+        .filter(|d| match std::fs::create_dir_all(d) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(
+                    "{}: {e}: waypoint e traccia restano solo in memoria",
+                    d.display()
+                );
+                false
+            }
+        });
+    if let Some(d) = &data_dir {
+        info!("dati: {}", d.display());
+    }
+    let node = Arc::new(std::sync::Mutex::new(lora::node::Node::new(
+        data_dir.clone(),
+        lora::mono(),
+    )));
+    lora::spawn_node_task(bus.clone(), node.clone());
+
     let mut inputs = Vec::new();
     for s in &cfg.sources {
         info!(
@@ -103,7 +130,7 @@ async fn main() {
             s.kind.label(),
             s.priority
         );
-        inputs.push(sources::spawn(bus.clone(), s));
+        inputs.push(sources::spawn(bus.clone(), s, &node));
     }
     if cfg.simulator.enabled {
         info!(
@@ -134,7 +161,22 @@ async fn main() {
     if let Some(dir) = &cfg.server.ui_dir {
         info!("interfaccia: {}", dir.display());
     }
-    let router = api::router(app, cfg.server.ui_dir.clone());
+    let host = std::fs::read_to_string("/etc/hostname")
+        .map(|h| format!("{}.local", h.trim()))
+        .unwrap_or_default();
+    let tiles_dir = cfg
+        .server
+        .tiles_dir
+        .clone()
+        .or_else(|| data_dir.as_ref().map(|d| d.join("tiles")));
+    let nav = navplotter_api::NavApp {
+        node,
+        data_dir,
+        userdata_mem: Default::default(),
+        host,
+    };
+    let router =
+        api::router(app, cfg.server.ui_dir.clone()).merge(navplotter_api::router(nav, tiles_dir));
 
     let listener = match tokio::net::TcpListener::bind(&cfg.server.listen).await {
         Ok(l) => l,
