@@ -6,6 +6,9 @@ import { createBoat } from './boat.js';
 import { createChart } from './chart.js';
 import { startDataSource, fetchInfo } from './source.js';
 import { initKioskExit } from './kiosk.js';
+import { createMap } from './map.js';
+import { createRoutesView } from './routes.js';
+import { initOnScreenKeyboard } from './osk.js';
 
 const $ = (s) => document.querySelector(s);
 const g = store.get;
@@ -29,11 +32,16 @@ try { savedTheme = localStorage.getItem('nc.theme'); } catch { /* ignorato */ }
 setTheme(params.get('theme') || savedTheme || 'night');
 
 initKioskExit();
+initOnScreenKeyboard();
 
 // ---------- Dock / app ----------
+let routesView = null;
 function openApp(name) {
   document.querySelectorAll('.dock-btn').forEach((b) => b.classList.toggle('active', b.dataset.app === name));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === name));
+  if (name === 'routes') routesView?.show();
+  if (name === 'nav') realMap?.redraw();
+  if (name === 'settings') loadNodeSettings();
 }
 document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => openApp(b.dataset.app)));
 if (params.get('app')) openApp(params.get('app'));
@@ -48,9 +56,18 @@ const chart = createChart($('#chart'), {
   onFollowChange: (on) => $('#recenter').classList.toggle('on', on),
 });
 $('#recenter').classList.add('on');
-$('#zoom-in').addEventListener('click', () => chart.zoom(1.4));
-$('#zoom-out').addEventListener('click', () => chart.zoom(1 / 1.4));
-$('#recenter').addEventListener('click', () => chart.recenter());
+// Con dati veri (niente simulatore) la carta della plancia è la carta vera a tasselli; la carta
+// disegnata con l'isola inventata resta solo per il simulatore.
+let realMap = null;
+function useRealMap(on) {
+  if (on && !realMap) {
+    $('#chart').innerHTML = '';
+    realMap = createMap($('#chart'), { onFollowChange: (f) => $('#recenter').classList.toggle('on', f) });
+  }
+}
+$('#zoom-in').addEventListener('click', () => (realMap ? realMap.zoom(1) : chart.zoom(1.4)));
+$('#zoom-out').addEventListener('click', () => (realMap ? realMap.zoom(-1) : chart.zoom(1 / 1.4)));
+$('#recenter').addEventListener('click', () => (realMap ? realMap.recenter() : chart.recenter()));
 
 // ---------- Collegamento dati ----------
 const bindings = {
@@ -145,10 +162,20 @@ function render(msg) {
   if (msg.values['sim.trackHistory']) chart.seedTrack(msg.values['sim.trackHistory']);
   const routeWps = g('route.active')?.waypoints;
   const next = g('route.nextWp');
-  chart.update({
-    position: g('nav.position'), cog: g('nav.cog'), sog: g('nav.sog'), heading: g('nav.heading'),
-    aisTargets: g('ais.targets'), nextWpIndex: routeWps && next ? next.index : undefined, nextWpPos: next,
-  });
+  if (realMap) {
+    const p = g('nav.position');
+    const wps = (routeWps || (next ? [next] : [])).map((w, i) => ({ id: i, name: w.name, lat: w.lat, lon: w.lon }));
+    realMap.update({
+      own: p ? { lat: p.lat, lon: p.lon, heading: g('nav.heading'), cog: g('nav.cog'), sog: g('nav.sog') } : null,
+      targets: g('ais.targets') || [],
+      wps, dest: next ? (routeWps ? next.index : 0) : null, route: routeWps || [],
+    });
+  } else {
+    chart.update({
+      position: g('nav.position'), cog: g('nav.cog'), sog: g('nav.sog'), heading: g('nav.heading'),
+      aisTargets: g('ais.targets'), nextWpIndex: routeWps && next ? next.index : undefined, nextWpPos: next,
+    });
+  }
 
   instEls.forEach((el, i) => { el.textContent = INSTRUMENTS[i][2](); });
 
@@ -179,6 +206,8 @@ startDataSource(store.apply, (st) => {
   }
   coreBase = st.url.replace(/^ws/, 'http').replace(/\/api\/v1\/stream.*$/, '');
   chart.setDemo(st.simulator);
+  if (st.live) useRealMap(!st.simulator);
+  if (st.live && !routesView) routesView = createRoutesView($('.view-routes'), { mapEl: $('#rt-map') });
   chip.classList.toggle('live', st.live && !st.simulator);
   chip.classList.toggle('sim', st.live && st.simulator);
   chip.textContent = !st.live ? 'CORE OFFLINE' : st.simulator ? 'CORE · SIM' : 'CORE';
@@ -205,3 +234,20 @@ document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click'
 
 // Aggiorna anche senza messaggi, così i dati scaduti diventano "—".
 setInterval(() => render({ values: {} }), 2000);
+
+// ---------- Impostazioni del nodo LoRa (nome, condivisione della posizione) ----------
+async function loadNodeSettings() {
+  if (coreBase === null) return;
+  try {
+    const c = await (await fetch(`${coreBase}/api/config`, { cache: 'no-store' })).json();
+    if (document.activeElement !== $('#set-node-name')) $('#set-node-name').value = c.name ?? '';
+    document.querySelectorAll('#set-share button').forEach((b) => b.classList.toggle('on', (b.dataset.v === '1') === (c.share !== false)));
+  } catch { /* core non raggiungibile */ }
+}
+async function saveNodeSetting(params) {
+  if (coreBase === null) return;
+  try { await fetch(`${coreBase}/api/config`, { method: 'POST', body: new URLSearchParams(params) }); } catch { /* ignorato */ }
+  loadNodeSettings();
+}
+document.querySelectorAll('#set-share button').forEach((b) => b.addEventListener('click', () => saveNodeSetting({ share: b.dataset.v })));
+$('#set-node-name').addEventListener('change', (e) => { if (e.target.value.trim()) saveNodeSetting({ name: e.target.value.trim() }); });

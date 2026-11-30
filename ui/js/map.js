@@ -1,0 +1,308 @@
+// Carta vera: mappe a tasselli (Web Mercator) su canvas, con barca, traccia, waypoint, rotta e
+// barche LoRa vicine. Mappe: "online" (OpenStreetMap, serve internet), "offline" (tasselli
+// z/x/y.jpg serviti dal core in /tiles, dalla cartella dati) o "nessuna" (sfondo semplice).
+// Le mappe di sfondo non sono carte nautiche: servono a orientarsi, non a navigare.
+
+const D2R = Math.PI / 180;
+const TILE = 256;
+const MOVING_MS = 0.5 * 0.514444;   // sotto mezzo nodo il COG non dice dove punta la barca
+
+export const TILE_SOURCES = [
+  ['online', 'Online (OpenStreetMap, serve internet)'],
+  ['offline', 'Offline (mappe nel Raspberry)'],
+  ['none', 'Nessuna (sfondo semplice)'],
+];
+
+function tileUrl(src, z, x, y) {
+  if (src === 'online') return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+  if (src === 'offline') return `/tiles/${z}/${x}/${y}.jpg`;
+  return null;
+}
+
+const world = (z) => TILE * 2 ** z;
+const lonToX = (lon, z) => (lon + 180) / 360 * world(z);
+const latToY = (lat, z) => {
+  const r = Math.max(-85.0511, Math.min(85.0511, lat)) * D2R;
+  return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * world(z);
+};
+const xToLon = (x, z) => x / world(z) * 360 - 180;
+const yToLat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / world(z)))) / D2R;
+
+const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+
+/**
+ * opts.onFollowChange(on), opts.onTapWaypoint(id), opts.onLongPress({lat, lon})
+ */
+export function createMap(container, opts = {}) {
+  const cv = document.createElement('canvas');
+  cv.className = 'map-canvas';
+  container.appendChild(cv);
+  const c = cv.getContext('2d');
+
+  let src = 'online';
+  try { src = localStorage.getItem('nc.tiles') || 'online'; } catch { /* ignorato */ }
+  const view = { lat: 43.7, lon: 10.3, z: 13, follow: true, crosshair: false };
+  const data = {
+    own: null,          // { lat, lon, heading rad, cog rad, sog m/s, stale }
+    targets: [],        // barche LoRa (ais.targets): { name, lat, lon, cog rad, sog m/s, alarm }
+    wps: [], dest: null, route: [], track: [], showTrack: true,
+  };
+  const tiles = new Map();
+  let dirty = true;
+
+  function getTile(z, x, y) {
+    const n = 2 ** z;
+    if (y < 0 || y >= n) return null;
+    const url = tileUrl(src, z, ((x % n) + n) % n, y);
+    if (!url) return null;
+    let e = tiles.get(url);
+    if (!e) {
+      e = { img: new Image(), ok: false };
+      e.img.onload = () => { e.ok = true; dirty = true; };
+      e.img.onerror = () => { e.bad = true; };
+      e.img.src = url;
+      tiles.set(url, e);
+      if (tiles.size > 200) tiles.delete(tiles.keys().next().value);
+    }
+    return e.ok ? e.img : null;
+  }
+
+  // Coordinate schermo di un punto, rispetto al centro della vista.
+  function proj(lat, lon) {
+    const cx = lonToX(view.lon, view.z), cy = latToY(view.lat, view.z);
+    return [cv.clientWidth / 2 + lonToX(lon, view.z) - cx, cv.clientHeight / 2 + latToY(lat, view.z) - cy];
+  }
+  function unproj(px, py) {
+    const cx = lonToX(view.lon, view.z) + px - cv.clientWidth / 2;
+    const cy = latToY(view.lat, view.z) + py - cv.clientHeight / 2;
+    return { lat: yToLat(cy, view.z), lon: xToLon(cx, view.z) };
+  }
+
+  function fit() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = container.clientWidth, h = container.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+      cv.style.width = w + 'px'; cv.style.height = h + 'px';
+    }
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return [w, h];
+  }
+
+  function boatPath(s) {
+    c.beginPath();
+    c.moveTo(0, -16 * s); c.bezierCurveTo(6 * s, -10 * s, 8 * s, 0, 7 * s, 9 * s);
+    c.lineTo(5 * s, 14 * s); c.lineTo(-5 * s, 14 * s); c.lineTo(-7 * s, 9 * s);
+    c.bezierCurveTo(-8 * s, 0, -6 * s, -10 * s, 0, -16 * s); c.closePath();
+  }
+
+  function label(text, x, y, color) {
+    c.font = '600 13px system-ui, sans-serif';
+    c.lineJoin = 'round'; c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,0.55)'; c.strokeText(text, x, y);
+    c.fillStyle = color; c.fillText(text, x, y);
+  }
+
+  function draw() {
+    if (!container.isConnected || !container.offsetParent) return;
+    const [w, h] = fit();
+    const accent = css('--accent', '#3aa0ff');
+    c.fillStyle = src === 'none' ? css('--sea', '#0e2a3d') : '#aad3df';
+    c.fillRect(0, 0, w, h);
+
+    // Tasselli
+    if (src !== 'none') {
+      const z = view.z;
+      const cx = lonToX(view.lon, z) - w / 2, cy = latToY(view.lat, z) - h / 2;
+      for (let tx = Math.floor(cx / TILE); tx * TILE < cx + w; tx++) {
+        for (let ty = Math.floor(cy / TILE); ty * TILE < cy + h; ty++) {
+          const img = getTile(z, tx, ty);
+          if (img) c.drawImage(img, tx * TILE - cx, ty * TILE - cy, TILE, TILE);
+        }
+      }
+    }
+
+    const line = (pts, color, width, dash) => {
+      if (pts.length < 2) return;
+      c.beginPath();
+      pts.forEach((p, i) => { const [x, y] = proj(p.lat, p.lon); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+      c.setLineDash(dash || []); c.strokeStyle = color; c.lineWidth = width; c.stroke(); c.setLineDash([]);
+    };
+
+    // Traccia
+    if (data.showTrack) line(data.track, '#e0457b', 2.5);
+    // Rotta seguita
+    line(data.route, '#7b3fe4', 3, [10, 6]);
+    // Linea verso la destinazione
+    const dest = data.wps.find((p) => p.id === data.dest);
+    if (dest && data.own) line([data.own, dest], '#ff8a00', 2.5, [6, 6]);
+
+    // Waypoint
+    for (const p of data.wps) {
+      const [x, y] = proj(p.lat, p.lon);
+      if (x < -50 || y < -50 || x > w + 50 || y > h + 50) continue;
+      c.beginPath(); c.arc(x, y, p.id === data.dest ? 9 : 7, 0, Math.PI * 2);
+      c.fillStyle = p.id === data.dest ? '#ff8a00' : '#ffd23f'; c.fill();
+      c.lineWidth = 2; c.strokeStyle = '#1a1a1a'; c.stroke();
+      label(p.name, x + 11, y + 5, '#fff');
+    }
+
+    // Barche LoRa vicine
+    for (const t of data.targets) {
+      if (!Number.isFinite(t.lat)) continue;
+      const [x, y] = proj(t.lat, t.lon);
+      const color = t.alarm ? '#ff4d4d' : '#3fd07f';
+      c.save(); c.translate(x, y);
+      if (Number.isFinite(t.cog) && t.sog > MOVING_MS) {   // cog in radianti, sog in m/s
+        c.rotate(t.cog);
+        c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -Math.min(120, t.sog * 1.943844 * 10));
+        c.strokeStyle = color; c.lineWidth = 2; c.stroke();
+        c.beginPath(); c.moveTo(0, -11); c.lineTo(7, 8); c.lineTo(-7, 8); c.closePath();
+      } else {
+        c.beginPath(); c.arc(0, 0, 7, 0, Math.PI * 2);
+      }
+      c.fillStyle = color; c.fill(); c.lineWidth = 2; c.strokeStyle = '#111'; c.stroke();
+      c.restore();
+      label(t.name || '?', x + 12, y - 8, color);
+    }
+
+    // La nostra barca: prua se c'è, altrimenti COG in movimento, altrimenti un cerchio.
+    const o = data.own;
+    if (o && Number.isFinite(o.lat)) {
+      const [x, y] = proj(o.lat, o.lon);
+      const moving = Number.isFinite(o.cog) && Number.isFinite(o.sog) && o.sog >= MOVING_MS;
+      const dir = Number.isFinite(o.heading) ? o.heading : moving ? o.cog : null;
+      const fill = o.stale ? '#8a8f98' : accent;
+      if (moving && !o.stale) {
+        const len = Math.min(200, o.sog * 1.943844 * 10);
+        c.save(); c.translate(x, y); c.rotate(o.cog);
+        c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -len); c.strokeStyle = fill; c.lineWidth = 2; c.setLineDash([4, 4]); c.stroke();
+        c.restore(); c.setLineDash([]);
+      }
+      c.save(); c.translate(x, y);
+      c.beginPath(); c.arc(0, 0, 22, 0, Math.PI * 2); c.fillStyle = 'rgba(58,160,255,0.18)'; c.fill();
+      if (dir === null) {
+        c.beginPath(); c.arc(0, 0, 8, 0, Math.PI * 2);
+      } else {
+        c.rotate(dir); boatPath(1.1);
+      }
+      c.fillStyle = fill; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
+      c.restore();
+      if (dir !== null && !Number.isFinite(o.heading)) label('COG', x + 18, y + 4, '#fff');
+      if (o.stale) label('posizione non aggiornata', x + 18, y - 14, '#ffb3b3');
+    } else {
+      c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(w / 2 - 120, 14, 240, 30);
+      label('Nessuna posizione GPS', w / 2 - 82, 34, '#fff');
+    }
+
+    // Mirino al centro (per aggiungere un waypoint)
+    if (view.crosshair) {
+      c.strokeStyle = '#ff8a00'; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(w / 2 - 16, h / 2); c.lineTo(w / 2 + 16, h / 2); c.moveTo(w / 2, h / 2 - 16); c.lineTo(w / 2, h / 2 + 16); c.stroke();
+    }
+
+    // Scala
+    const mPerPx = 156543.03 * Math.cos(view.lat * D2R) / 2 ** view.z;
+    const steps = [10, 20, 50, 100, 200, 500, 926, 1852, 3704, 9260, 18520, 37040, 92600];
+    const m = steps.find((s) => s / mPerPx >= 70) || steps[steps.length - 1];
+    const px = m / mPerPx;
+    c.strokeStyle = '#fff'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(w - 20 - px, h - 26); c.lineTo(w - 20 - px, h - 20); c.lineTo(w - 20, h - 20); c.lineTo(w - 20, h - 26); c.stroke();
+    label(m >= 926 ? `${(m / 1852).toFixed(m >= 1852 ? 0 : 1)} NM` : `${m} m`, w - 20 - px, h - 30, '#fff');
+    if (src === 'online') label('© OpenStreetMap', 10, h - 10, '#333');
+  }
+
+  function loop() { if (dirty) { dirty = false; draw(); } requestAnimationFrame(loop); }
+  requestAnimationFrame(loop);
+  new ResizeObserver(() => { dirty = true; }).observe(container);
+
+  function setFollow(on) {
+    view.follow = on;
+    if (on && data.own) { view.lat = data.own.lat; view.lon = data.own.lon; }
+    opts.onFollowChange?.(on);
+    dirty = true;
+  }
+
+  // ---- Tocco: trascina, pizzica, rotella, tocco su waypoint, pressione lunga ----
+  const pts = new Map();
+  let pinch = null, moved = false, press = null;
+  cv.addEventListener('pointerdown', (e) => {
+    cv.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+    moved = false;
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: view.z };
+    }
+    clearTimeout(press);
+    if (pts.size === 1) {
+      press = setTimeout(() => { if (!moved && pts.size === 1) { moved = true; opts.onLongPress?.(unproj(e.offsetX, e.offsetY)); } }, 700);
+    }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    const dx = e.offsetX - p.x, dy = e.offsetY - p.y;
+    if (pts.size === 1) {
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      moved = true;
+      if (view.follow) setFollow(false);
+      const cx = lonToX(view.lon, view.z) - dx, cy = latToY(view.lat, view.z) - dy;
+      view.lon = xToLon(cx, view.z); view.lat = yToLat(cy, view.z);
+      p.x = e.offsetX; p.y = e.offsetY;
+      dirty = true;
+    } else if (pinch) {
+      moved = true;
+      p.x = e.offsetX; p.y = e.offsetY;
+      const [a, b] = [...pts.values()];
+      const z = Math.round(pinch.z + Math.log2(Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+      if (z !== view.z) setZoom(z);
+    }
+  });
+  const up = (e) => {
+    const p = pts.get(e.pointerId);
+    pts.delete(e.pointerId);
+    clearTimeout(press);
+    if (pts.size < 2) pinch = null;
+    if (p && !moved) {
+      // Tocco: waypoint più vicino entro 24 px
+      let best = null, bd = 24;
+      for (const wp of data.wps) {
+        const [x, y] = proj(wp.lat, wp.lon);
+        const d = Math.hypot(x - e.offsetX, y - e.offsetY);
+        if (d < bd) { bd = d; best = wp; }
+      }
+      if (best) opts.onTapWaypoint?.(best.id);
+    }
+  };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); setZoom(view.z + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+
+  function setZoom(z) {
+    view.z = Math.max(3, Math.min(18, z));
+    try { localStorage.setItem('nc.mapZoom', String(view.z)); } catch { /* ignorato */ }
+    dirty = true;
+  }
+  try { const z = Number(localStorage.getItem('nc.mapZoom')); if (z >= 3 && z <= 18) view.z = z; } catch { /* ignorato */ }
+
+  return {
+    zoom: (d) => setZoom(view.z + d),
+    recenter: () => setFollow(true),
+    setFollow,
+    center: (lat, lon) => { setFollow(false); view.lat = lat; view.lon = lon; dirty = true; },
+    centerPoint: () => ({ lat: view.lat, lon: view.lon }),
+    setCrosshair: (on) => { view.crosshair = on; dirty = true; },
+    setSource: (s) => {
+      src = s; tiles.clear(); dirty = true;
+      try { localStorage.setItem('nc.tiles', s); } catch { /* ignorato */ }
+    },
+    source: () => src,
+    redraw: () => { dirty = true; },
+    /** Dati da disegnare: passa solo le chiavi che cambiano. */
+    update(d) {
+      Object.assign(data, d);
+      if (view.follow && data.own && Number.isFinite(data.own.lat)) { view.lat = data.own.lat; view.lon = data.own.lon; }
+      dirty = true;
+    },
+  };
+}

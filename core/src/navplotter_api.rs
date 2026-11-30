@@ -4,6 +4,7 @@
 
 use crate::lora::mono;
 use crate::lora::node::Node;
+use crate::waypoints::UserStore;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Query, RawQuery, State};
@@ -27,9 +28,8 @@ const METEO_HOSTS: [&str; 2] = [
 #[derive(Clone)]
 pub struct NavApp {
     pub node: Arc<Mutex<Node>>,
-    pub data_dir: Option<PathBuf>,
-    /// waypoint e rotte quando non c'è una cartella dati
-    pub userdata_mem: Arc<Mutex<String>>,
+    /// waypoint e rotte (userdata.json), condivisi con la navigazione del core
+    pub userdata: Arc<UserStore>,
     pub host: String,
 }
 
@@ -91,15 +91,8 @@ async fn config_post(State(app): State<NavApp>, RawQuery(q): RawQuery, body: Byt
     no_store(reply)
 }
 
-fn userdata_path(app: &NavApp) -> Option<PathBuf> {
-    app.data_dir.as_ref().map(|d| d.join("userdata.json"))
-}
-
 async fn userdata_get(State(app): State<NavApp>) -> Response {
-    let body = match userdata_path(&app) {
-        Some(p) => std::fs::read_to_string(p).unwrap_or_else(|_| "{}".into()),
-        None => app.userdata_mem.lock().unwrap().clone(),
-    };
+    let body = app.userdata.load();
     let body = if body.is_empty() {
         "{}".to_string()
     } else {
@@ -122,21 +115,12 @@ async fn userdata_post(State(app): State<NavApp>, body: Bytes) -> Response {
     let Ok(text) = std::str::from_utf8(&body) else {
         return bad();
     };
-    match userdata_path(&app) {
-        Some(p) => {
-            let tmp = p.with_extension("json.tmp");
-            if std::fs::write(&tmp, text)
-                .and_then(|_| std::fs::rename(&tmp, &p))
-                .is_err()
-            {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "ok": false })),
-                )
-                    .into_response();
-            }
-        }
-        None => *app.userdata_mem.lock().unwrap() = text.to_string(),
+    if app.userdata.save(text).is_err() {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false })),
+        )
+            .into_response();
     }
     no_store(json!({ "ok": true }))
 }

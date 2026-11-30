@@ -547,3 +547,40 @@ body.osk-open .setup-list { padding-bottom: 340px; }
   animation: collision-pulse 1.2s ease-in-out infinite;
 }
 @keyframes collision-pulse { 50% { opacity: 0.75; } }
+
+/* ---------- Carta vera e vista Rotte ---------- */
+.map-canvas { position: absolute; inset: 0; touch-action: none; display: block; }
+.view-routes { grid-template-columns: 1fr 400px; gap: 16px; }
+@media (max-width: 900px) { .view-routes { grid-template-columns: 1fr; grid-template-rows: 55% 45%; } }
+.rt-map { position: relative; border-radius: 24px; overflow: hidden; background: var(--sea-deep); min-height: 0; }
+.rt-map .map-controls { position: absolute; right: 16px; top: 16px; z-index: 2; }
+.rt-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.rt-tabs { width: 100%; }
+.rt-tabs button { flex: 1; padding: 0 8px; }
+.rt-panel { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
+.rt-card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 14px; }
+.rt-card.dest { border-color: var(--warn); }
+.rt-card.flash { outline: 3px solid var(--accent); }
+.rt-title { font-size: 17px; font-weight: 600; }
+.rt-sub { color: var(--text-2); font-size: 14px; margin-top: 4px; }
+.rt-tag { font-size: 12px; background: var(--warn); color: #000; border-radius: 8px; padding: 2px 8px; margin-left: 6px; vertical-align: middle; }
+.rt-btns, .rt-actions, .rt-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.rt-actions { margin-top: 0; }
+.rt-btns .set-btn, .rt-chips .set-btn { min-height: 44px; padding: 0 14px; font-size: 14px; display: inline-flex; align-items: center; text-decoration: none; }
+.rt-leg { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.rt-leg span { flex: 1; }
+.rt-leg .set-btn { min-height: 40px; min-width: 44px; padding: 0 10px; }
+.rt-hint { color: var(--text-3); font-size: 13px; }
+.rt-empty { color: var(--text-3); text-align: center; padding: 30px 0; }
+.rt-radio { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; }
+.rt-radio input { width: 22px; height: 22px; }
+.set-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.set-btn.danger { color: var(--bad); }
+.set-btn:disabled { opacity: 0.4; }
+.set-input { min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 16px; padding: 0 14px; width: 220px; }
+.dlg-back { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: grid; place-items: start center; padding-top: 12vh; z-index: 50; }
+.dlg { width: min(460px, 92vw); padding: 20px; border-radius: 22px; display: grid; gap: 14px; }
+.dlg-title { font-size: 18px; font-weight: 600; }
+.dlg-input { min-height: 54px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 18px; padding: 0 14px; }
+.dlg-btns { display: flex; justify-content: flex-end; gap: 10px; }
+.map-panel .map-canvas { border-radius: inherit; }

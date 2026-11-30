@@ -12,6 +12,7 @@ mod navplotter_api;
 mod nmea0183;
 mod sim;
 mod sources;
+mod waypoints;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -121,6 +122,8 @@ async fn main() {
         lora::mono(),
     )));
     lora::spawn_node_task(bus.clone(), node.clone());
+    let userdata = waypoints::UserStore::new(data_dir.as_ref());
+    waypoints::spawn(bus.clone(), userdata.clone());
 
     let mut inputs = Vec::new();
     for s in &cfg.sources {
@@ -171,8 +174,7 @@ async fn main() {
         .or_else(|| data_dir.as_ref().map(|d| d.join("tiles")));
     let nav = navplotter_api::NavApp {
         node,
-        data_dir,
-        userdata_mem: Default::default(),
+        userdata,
         host,
     };
     let router =
