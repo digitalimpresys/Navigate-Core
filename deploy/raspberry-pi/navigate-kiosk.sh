@@ -18,7 +18,10 @@ rm -f "$STOP_FLAG"
 
 # Una sola istanza.
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/navigate-kiosk.lock"
-flock -n 9 || exit 0
+if ! flock -n 9; then
+  echo "Navigate Core è già in esecuzione." >&2
+  exit 0
+fi
 
 CHROMIUM="$(command -v chromium || command -v chromium-browser)"
 
@@ -35,6 +38,8 @@ while [ ! -f "$STOP_FLAG" ]; do
     sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$PREFS"
   fi
 
+  # 9>&- : Chromium (e il suo crashpad, che resta attivo dopo la chiusura) non deve
+  # ereditare il lock, altrimenti il kiosk non si riapre più dal menu.
   "$CHROMIUM" \
     --kiosk "$URL" \
     --user-data-dir="$PROFILE" \
@@ -48,7 +53,7 @@ while [ ! -f "$STOP_FLAG" ]; do
     --check-for-update-interval=31536000 \
     --password-store=basic \
     --ozone-platform-hint=auto \
-    >/dev/null 2>&1
+    >/dev/null 2>&1 9>&-
   code=$?
 
   # Uscita normale (Alt+F4 o chiusura): non si riapre.
