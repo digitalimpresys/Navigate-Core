@@ -43,12 +43,13 @@ sudo reboot
 
 Lo script installa il servizio `navigate-ui` (server web sulla porta 8080, parte al boot),
 attiva il login automatico al desktop, tiene lo schermo sempre acceso e apre Chromium a
-schermo intero sulla pagina di avvio a ogni accensione. Se Chromium si chiude, si riapre da solo.
+schermo intero sulla pagina di avvio a ogni accensione. Se Chromium va in crash si riapre da solo; se lo chiudi con Alt+F4 resta chiuso e torni al desktop.
 
 | Operazione | Comando |
 |---|---|
 | Aggiornare dopo `git pull` | `./deploy/raspberry-pi/install.sh` |
-| Uscire dal kiosk (fino al prossimo avvio) | `/opt/navigate-core/navigate-kiosk.sh stop` |
+| Uscire dal kiosk (fino al prossimo avvio) | `Alt+F4`, oppure `/opt/navigate-core/navigate-kiosk.sh stop` da SSH |
+| Riaprire il kiosk | menu del desktop > **Navigate Core** |
 | Stato del server | `systemctl status navigate-ui` |
 | Togliere l'avvio automatico | `./deploy/raspberry-pi/uninstall.sh` |
 

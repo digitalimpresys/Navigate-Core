@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Avvia Chromium a schermo intero sull'interfaccia Navigate Core e lo riapre
-# se si chiude o va in crash. "navigate-kiosk.sh stop" lo chiude e non lo riapre.
+# Avvia Chromium a schermo intero sull'interfaccia Navigate Core.
+# Se Chromium va in crash lo riapre; se lo chiudi tu (Alt+F4) resta chiuso e torni
+# al desktop. Per riaprirlo: menu > Navigate Core, oppure rilancia questo script.
+# "navigate-kiosk.sh stop" lo chiude da un altro terminale o via SSH.
 
 PORT="${NAVIGATE_PORT:-8080}"
 URL="${NAVIGATE_URL:-http://localhost:$PORT/}"
@@ -47,6 +49,9 @@ while [ ! -f "$STOP_FLAG" ]; do
     --password-store=basic \
     --ozone-platform-hint=auto \
     >/dev/null 2>&1
+  code=$?
 
+  # Uscita normale (Alt+F4 o chiusura): non si riapre.
+  [ "$code" -eq 0 ] && break
   sleep 2
 done

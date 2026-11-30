@@ -93,6 +93,20 @@ if [ -d "$(dirname "$LXDE")" ] && ! grep -q navigate-kiosk "$LXDE" 2>/dev/null; 
   echo "@$LAUNCH" | as_user tee -a "$LXDE" >/dev/null
 fi
 
+# Voce di menu per riaprire il kiosk dopo averlo chiuso con Alt+F4.
+APPS="$KIOSK_HOME/.local/share/applications"
+as_user mkdir -p "$APPS"
+cat <<DESKTOP | as_user tee "$APPS/navigate-core.desktop" >/dev/null
+[Desktop Entry]
+Type=Application
+Name=Navigate Core
+Comment=Apre l'infotainment di bordo a schermo intero
+Exec=$LAUNCH
+Icon=applications-internet
+Categories=Utility;
+Terminal=false
+DESKTOP
+
 # --- Controllo finale -----------------------------------------------------
 say "Controllo del server"
 for _ in $(seq 1 20); do
@@ -113,6 +127,7 @@ cat <<MSG
 Fatto. Al prossimo riavvio il Raspberry andrà direttamente sull'infotainment:
     sudo reboot
 
-Per uscire dalla modalità kiosk:   $PREFIX/navigate-kiosk.sh stop
+Per uscire dalla modalità kiosk:   Alt+F4 (si torna al desktop)
+Per riaprirla:                     menu > Navigate Core
 Per togliere l'avvio automatico:   ./deploy/raspberry-pi/uninstall.sh
 MSG
