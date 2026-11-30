@@ -1,0 +1,21 @@
+[Unit]
+Description=Navigate Core - server di bordo (sensori, bus dati, interfaccia)
+After=network.target
+
+[Service]
+ExecStart=/opt/navigate-core/bin/navigate-core --config /etc/navigate/core.toml --ui /opt/navigate-core/ui --listen 0.0.0.0:@PORT@
+DynamicUser=yes
+# Accesso ai GPS USB e agli adattatori seriali NMEA (/dev/ttyACM*, /dev/ttyUSB*).
+SupplementaryGroups=dialout
+RuntimeDirectory=navigate
+RuntimeDirectoryMode=0755
+ConfigurationDirectory=navigate
+Restart=always
+RestartSec=2
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

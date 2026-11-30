@@ -3,7 +3,9 @@
 #
 # Cosa fa:
 #   1. copia l'interfaccia in /opt/navigate-core/ui
-#   2. installa il servizio "navigate-ui" (server web sulla porta 8080, parte al boot)
+#   2. compila il core (se Rust è installato) e installa il servizio "navigate-core"
+#      (sensori NMEA + interfaccia sulla porta 8080, parte al boot). Senza Rust
+#      installa il server semplice "navigate-ui" della fase 0 (dati simulati nel browser).
 #   3. imposta l'accesso automatico al desktop e disattiva lo spegnimento dello schermo
 #   4. avvia Chromium a schermo intero (kiosk) sulla pagina di avvio a ogni accesso
 #
@@ -48,13 +50,42 @@ sudo cp -r "$REPO/ui" "$PREFIX/ui.new"
 sudo rm -rf "$PREFIX/ui"
 sudo mv "$PREFIX/ui.new" "$PREFIX/ui"
 sudo install -m 755 "$HERE/navigate-kiosk.sh" "$PREFIX/navigate-kiosk.sh"
-sudo install -m 755 "$HERE/navigate-ui-server.py" "$PREFIX/navigate-ui-server.py"
+# Se lo script gira già come l'utente del kiosk non serve sudo (con sudo e use_pty
+# l'input in pipe può andare perso e i file risultano vuoti).
+as_user() { if [ "$(id -un)" = "$KIOSK_USER" ]; then "$@"; else sudo -u "$KIOSK_USER" -H "$@"; fi; }
 
-say "Servizio navigate-ui (porta $PORT)"
-sed "s/@PORT@/$PORT/g" "$HERE/navigate-ui.service" | sudo tee /etc/systemd/system/navigate-ui.service >/dev/null
+# --- 2b. Core di bordo (Rust) ----------------------------------------------
+CARGO="$(command -v cargo || true)"
+[ -z "$CARGO" ] && [ -x "$KIOSK_HOME/.cargo/bin/cargo" ] && CARGO="$KIOSK_HOME/.cargo/bin/cargo"
+if [ -n "$CARGO" ]; then
+  say "Compilazione del core (la prima volta servono alcuni minuti)"
+  command -v cc >/dev/null || sudo apt-get install -y build-essential
+  as_user "$CARGO" build --release --locked --manifest-path "$REPO/core/Cargo.toml"
+  sudo install -D -m 755 "$REPO/core/target/release/navigate-core" "$PREFIX/bin/navigate-core"
+  sudo install -m 644 "$REPO/core/core.example.toml" "$PREFIX/core.example.toml"
+  if [ ! -f /etc/navigate/core.toml ]; then
+    # Prima installazione: configurazione d'esempio (simulatore attivo, nessun sensore).
+    sudo install -D -m 644 "$REPO/core/core.example.toml" /etc/navigate/core.toml
+    echo "Configurazione creata: /etc/navigate/core.toml"
+  else
+    echo "Configurazione esistente lasciata com'è: /etc/navigate/core.toml"
+  fi
+  SERVICE=navigate-core
+  sudo systemctl disable --now navigate-ui.service 2>/dev/null || true
+  sudo rm -f /etc/systemd/system/navigate-ui.service
+else
+  echo "Rust non è installato: resta il server della fase 0 (dati simulati nel browser)."
+  echo "Per il core con i sensori veri installa Rust e rilancia questo script:"
+  echo "    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"
+  sudo install -m 755 "$HERE/navigate-ui-server.py" "$PREFIX/navigate-ui-server.py"
+  SERVICE=navigate-ui
+fi
+
+say "Servizio $SERVICE (porta $PORT)"
+sed "s/@PORT@/$PORT/g" "$HERE/$SERVICE.service" | sudo tee "/etc/systemd/system/$SERVICE.service" >/dev/null
 sudo systemctl daemon-reload
-sudo systemctl enable navigate-ui.service
-sudo systemctl restart navigate-ui.service
+sudo systemctl enable "$SERVICE.service"
+sudo systemctl restart "$SERVICE.service"
 
 # --- 3. Accesso automatico e schermo sempre acceso ------------------------
 if command -v raspi-config >/dev/null; then
@@ -68,9 +99,6 @@ fi
 # --- 4. Chromium a schermo intero all'accesso ------------------------------
 say "Avvio automatico di Chromium in modalità kiosk"
 LAUNCH="$PREFIX/navigate-kiosk.sh"
-# Se lo script gira già come l'utente del kiosk non serve sudo (con sudo e use_pty
-# l'input in pipe può andare perso e i file risultano vuoti).
-as_user() { if [ "$(id -un)" = "$KIOSK_USER" ]; then "$@"; else sudo -u "$KIOSK_USER" "$@"; fi; }
 
 # Un solo avvio automatico: prima si tolgono tutte le voci messe da versioni
 # precedenti (labwc, wayfire, LXDE, XDG), poi se ne aggiunge una per il desktop in uso.
@@ -135,8 +163,12 @@ if curl -fs "http://localhost:$PORT/" >/dev/null; then
   IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
   echo "Interfaccia attiva:   http://localhost:$PORT"
   [ -n "$IP" ] && echo "Dal tablet (Wi-Fi):   http://$IP:$PORT"
+  if [ "$SERVICE" = navigate-core ]; then
+    echo "Sensori e simulatore:  /etc/navigate/core.toml  (poi: sudo systemctl restart navigate-core)"
+    echo "Log del core:          journalctl -u navigate-core -f"
+  fi
 else
-  echo "Il server non risponde: controlla con  sudo journalctl -u navigate-ui -n 50" >&2
+  echo "Il server non risponde: controlla con  sudo journalctl -u $SERVICE -n 50" >&2
   exit 1
 fi
 

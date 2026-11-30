@@ -1,0 +1,53 @@
+# Navigate Core — configurazione del server di bordo.
+# Sul Raspberry Pi si trova in /etc/navigate/core.toml.
+# Dopo una modifica:   sudo systemctl restart navigate-core
+
+[server]
+listen = "0.0.0.0:8080"
+ui_dir = "/opt/navigate-core/ui"
+
+[boat]
+# Offset del trasduttore di profondità in metri, usato se l'ecoscandaglio non lo
+# invia: positivo = profondità dalla superficie, negativo = sotto la chiglia.
+depth_offset = 0.0
+
+[simulator]
+# Barca simulata attorno all'isola demo. Spegnilo quando colleghi i sensori veri:
+# riempirebbe con dati finti i valori che i sensori non forniscono.
+enabled = true
+time_scale = 1.0
+
+# --- Sorgenti NMEA 0183 -----------------------------------------------------
+# Togli il "#" davanti alla sorgente che usi. priority: 1 = preferita; una
+# sorgente con numero più alto subentra solo se quella preferita tace per 5 s.
+# Per vedere i dispositivi seriali:   ls -l /dev/serial/by-id/
+
+# GPS USB (u-blox e simili): di solito 9600 baud, a volte 4800.
+# [[source]]
+# name = "gps"
+# kind = "serial"
+# device = "/dev/ttyACM0"
+# baud = 9600
+# priority = 1
+
+# Strumenti NMEA 0183 via adattatore USB-RS422 (lo standard è 4800 baud, AIS 38400).
+# [[source]]
+# name = "strumenti"
+# kind = "serial"
+# device = "/dev/ttyUSB0"
+# baud = 4800
+# priority = 2
+
+# Gateway Wi-Fi/Ethernet che trasmette in UDP (porta tipica 10110).
+# [[source]]
+# name = "gateway-udp"
+# kind = "udp"
+# listen = "0.0.0.0:10110"
+# priority = 3
+
+# Gateway che offre NMEA su TCP.
+# [[source]]
+# name = "gateway-tcp"
+# kind = "tcp"
+# connect = "192.168.4.1:10110"
+# priority = 3

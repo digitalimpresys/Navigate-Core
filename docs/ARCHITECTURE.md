@@ -168,6 +168,15 @@ Frequenza: le variazioni sono raggruppate e inviate al massimo a 10 Hz per clien
 Lo starter UI di questo repository usa **esattamente questo formato** con un generatore
 di dati simulati (`ui/js/mock-source.js`), così il passaggio al core reale è un cambio di URL.
 
+Dalla fase 1 le pagine scelgono da sole: se `GET /api/v1/info` risponde sono servite dal core
+e usano il suo WebSocket, altrimenti la simulazione nel browser. Altri endpoint:
+`GET /api/v1/state` (ogni valore con sorgente ed età, per diagnostica) e
+`POST /api/v1/kiosk/exit` (solo da localhost). La scadenza dei dati nella UI usa l'ora di
+ricezione locale, perché l'orologio del Raspberry senza rete può essere sbagliato.
+
+I comandi (`command`) non sono ancora eseguiti: il core risponde con un `alarm` di livello
+`info`. Arriveranno con le schede KinCony.
+
 ---
 
 ## 4. Interfaccia touch
@@ -340,12 +349,16 @@ navigate-core/
 │   ├── index.html
 │   ├── css/
 │   └── js/                moduli: store, sorgente dati, barca, carta, app
-├── core/                  daemon Rust (fase 1)
-│   ├── src/drivers/       seriale, CAN, UDP
-│   ├── src/protocols/     nmea0183, nmea2000, ais
-│   ├── src/bus/           pub/sub, priorità sorgenti, scadenze
-│   ├── src/derived/       vento reale, VMG, ETA, XTE
-│   └── src/api/           HTTP + WebSocket
+├── core/                  daemon Rust (dalla fase 1)
+│   ├── core.example.toml  configurazione d'esempio (/etc/navigate/core.toml)
+│   └── src/
+│       ├── sources.rs     ingressi seriale/USB, UDP, TCP con riconnessione
+│       ├── nmea0183.rs    parser NMEA 0183 (checksum, conversione in unità SI)
+│       ├── bus.rs         ultimo valore, priorità sorgenti, scadenze
+│       ├── derived.rs     vento reale, prua vera, profondità con offset, ETA
+│       ├── sim.rs         simulatore NMEA (stesse frasi dei sensori veri)
+│       └── api.rs         HTTP + WebSocket, file della UI, uscita dal kiosk
+│                          (in seguito: nmea2000, ais, logbook)
 └── deploy/                systemd, kiosk, immagine di sistema
 ```
 
@@ -356,7 +369,7 @@ navigate-core/
 | Fase | Obiettivo | Risultato verificabile |
 |---|---|---|
 | **0** | Architettura + starter UI con dati simulati | Questo documento; UI navigabile nel browser |
-| **1** | Core minimo: GPS + NMEA 0183 (seriale e UDP), bus dati, WebSocket, UI collegata | Posizione, COG/SOG, prua e profondità reali sullo schermo |
+| **1** | Core minimo: GPS + NMEA 0183 (seriale, UDP, TCP), bus dati, WebSocket, UI collegata, simulatore NMEA | Posizione, COG/SOG, prua e profondità reali sullo schermo (core e simulatore pronti; manca la prova con i sensori di bordo) |
 | **2** | NMEA 2000 via SocketCAN, priorità sorgenti, vento reale calcolato, energia | Strumenti N2K di bordo visibili; vento reale corretto |
 | **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, logbook SQLite | Navigazione su rotta con DTW/BTW/ETA/XTE |
 | **4** | Telecamere RTSP → WebRTC, vista griglia e singola | Video a bassa latenza sullo schermo touch |

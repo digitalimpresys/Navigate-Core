@@ -4,8 +4,7 @@ import * as store from './store.js';
 import { fmt } from './units.js';
 import { createBoat } from './boat.js';
 import { createChart } from './chart.js';
-import { startMock } from './mock-source.js';
-import { connectWebSocket } from './ws-source.js';
+import { startDataSource, fetchInfo } from './source.js';
 import { initKioskExit } from './kiosk.js';
 
 const $ = (s) => document.querySelector(s);
@@ -84,7 +83,7 @@ const SHALLOW_ALARM_M = 5;
 const INSTRUMENTS = [
   ['SOG', 'nodi', () => fmt.knots(g('nav.sog'))],
   ['STW', 'nodi', () => fmt.knots(g('nav.stw'))],
-  ['Prua', 'magnetica', () => fmt.bearing(g('nav.heading'))],
+  ['Prua', 'vera', () => fmt.bearing(g('nav.heading'))],
   ['COG', 'vera', () => fmt.bearing(g('nav.cog'))],
   ['Profondità', 'metri', () => fmt.meters(g('nav.depth'))],
   ['Vento reale', 'nodi', () => fmt.knots(g('wind.tws'))],
@@ -138,7 +137,7 @@ function render(msg) {
   const next = g('route.nextWp');
   chart.update({
     position: g('nav.position'), cog: g('nav.cog'), sog: g('nav.sog'), heading: g('nav.heading'),
-    aisTargets: g('ais.targets'), nextWpIndex: routeWps && next ? next.index : undefined,
+    aisTargets: g('ais.targets'), nextWpIndex: routeWps && next ? next.index : undefined, nextWpPos: next,
   });
 
   instEls.forEach((el, i) => { el.textContent = INSTRUMENTS[i][2](); });
@@ -160,17 +159,39 @@ function render(msg) {
 
 store.onUpdate(render);
 
-const wsUrl = params.get('ws');
-if (wsUrl) {
-  $('#sb-source').textContent = 'CORE';
-  $('#set-source').textContent = wsUrl;
-  connectWebSocket(wsUrl, store.apply, (st) => {
-    $('#sb-source').classList.toggle('live', st === 'live');
-    $('#sb-source').textContent = st === 'live' ? 'CORE' : 'CORE OFFLINE';
-  });
-} else {
-  startMock(store.apply);
+let coreBase = null;
+startDataSource(store.apply, (st) => {
+  const chip = $('#sb-source');
+  if (st.kind === 'mock') {
+    $('#set-source').textContent = 'Simulazione nel browser';
+    $('#set-sensors').innerHTML = '<span class="muted">nessun core collegato</span>';
+    return;
+  }
+  coreBase = st.url.replace(/^ws/, 'http').replace(/\/api\/v1\/stream.*$/, '');
+  chart.setDemo(st.simulator);
+  chip.classList.toggle('live', st.live && !st.simulator);
+  chip.classList.toggle('sim', st.live && st.simulator);
+  chip.textContent = !st.live ? 'CORE OFFLINE' : st.simulator ? 'CORE · SIM' : 'CORE';
+  $('#set-source').textContent = st.simulator ? 'Core di bordo (simulatore NMEA attivo)' : 'Core di bordo';
+});
+
+// Stato dei sensori in Impostazioni.
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+async function refreshSensors() {
+  if (coreBase === null || !document.querySelector('.view[data-view="settings"].active')) return;
+  const info = await fetchInfo(coreBase);
+  const el = $('#set-sensors');
+  if (!info) { el.innerHTML = '<span class="muted">core non raggiungibile</span>'; return; }
+  if (!info.sources.length) { el.innerHTML = '<span class="muted">nessun sensore configurato</span>'; return; }
+  el.innerHTML = info.sources.map((s) => {
+    const fresh = s.last_age_ms !== null && s.last_age_ms < 5000;
+    const state = !s.connected ? (s.last_error ?? 'non collegato')
+      : fresh ? `${s.sentences} frasi` : 'collegato, nessun dato';
+    return `<div class="src-item ${fresh ? 'ok' : 'err'}"><span class="dot"></span><b>${esc(s.name)}</b> · ${esc(s.kind)} · ${esc(state)}</div>`;
+  }).join('');
 }
+setInterval(refreshSensors, 2000);
+document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => setTimeout(refreshSensors, 0)));
 
 // Aggiorna anche senza messaggi, così i dati scaduti diventano "—".
 setInterval(() => render({ values: {} }), 2000);

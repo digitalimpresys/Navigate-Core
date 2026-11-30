@@ -10,7 +10,9 @@ export const STALE_MS = 5000;
 
 export function apply(msg) {
   if (msg.type !== 'snapshot' && msg.type !== 'delta') return;
-  const ts = msg.ts ?? Date.now();
+  // Ora di ricezione locale, non quella del core: l'orologio del Raspberry
+  // (senza rete né GPS) può essere diverso da quello del tablet.
+  const ts = Date.now();
   for (const [path, value] of Object.entries(msg.values)) {
     values.set(path, value);
     stamps.set(path, ts);

@@ -524,3 +524,15 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .kd-btns button { min-height: 60px; border-radius: 16px; border: 1px solid var(--line); background: var(--panel); font-size: 17px; }
 .kd-btns .kd-ok { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .set-btn { min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 15px; }
+
+/* Carta con dati veri: niente geografia inventata della simulazione (carte reali in fase 3) */
+.no-demo .land, .no-demo .shallow, .no-demo .contour, .no-demo .route { display: none; }
+
+/* Impostazioni: stato dei sensori collegati al core */
+.src-list { display: grid; gap: 6px; justify-items: end; text-align: right; }
+.src-item { font-size: 13px; color: var(--text-2); }
+.src-item b { color: var(--text); font-weight: 600; }
+.src-item .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--text-3); vertical-align: middle; }
+.src-item.ok .dot { background: var(--good); box-shadow: 0 0 6px var(--good); }
+.src-item.err .dot { background: var(--warn); }
+.chip-mock.sim { color: var(--warn); }

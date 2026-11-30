@@ -192,6 +192,9 @@ export function createBoat(container) {
       if (Number.isFinite(heading)) target.hdg = deg(heading);
       if (Number.isFinite(awa)) target.awa = deg(awa);
       if (Number.isFinite(twa)) target.twa = deg(twa);
+      // Senza anemometro le frecce del vento spariscono invece di restare ferme.
+      el.wApp.style.display = Number.isFinite(awa) ? '' : 'none';
+      el.wTrue.style.display = Number.isFinite(twa) ? '' : 'none';
       if (Number.isFinite(sog)) target.sog = sog * 1.943844;
       if (Number.isFinite(roll)) target.roll = deg(roll);
     },

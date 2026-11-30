@@ -1,0 +1,137 @@
+//! Configurazione (TOML), di solito in /etc/navigate/core.toml.
+
+use serde::Deserialize;
+use std::path::PathBuf;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub server: Server,
+    pub boat: Boat,
+    pub simulator: Simulator,
+    #[serde(rename = "source")]
+    pub sources: Vec<SourceCfg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Server {
+    /// Indirizzo e porta di ascolto.
+    pub listen: String,
+    /// Cartella dell'interfaccia web servita come file statici.
+    pub ui_dir: Option<PathBuf>,
+    /// File scritto quando lo schermo di bordo chiede di uscire al desktop.
+    pub kiosk_exit_file: Option<PathBuf>,
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Self {
+            listen: "0.0.0.0:8080".into(),
+            ui_dir: None,
+            kiosk_exit_file: None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Boat {
+    /// Offset del trasduttore di profondità in metri (+ superficie, - chiglia).
+    pub depth_offset: f64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Simulator {
+    pub enabled: bool,
+    /// 1 = tempo reale. Valori più alti accelerano la navigazione simulata.
+    pub time_scale: f64,
+}
+
+impl Default for Simulator {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            time_scale: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SourceCfg {
+    pub name: String,
+    /// 1 = sorgente preferita. Una sorgente con numero più alto subentra
+    /// solo se quella preferita tace per più di 5 secondi.
+    #[serde(default = "default_priority")]
+    pub priority: u8,
+    #[serde(flatten)]
+    pub kind: SourceKind,
+}
+
+fn default_priority() -> u8 {
+    10
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum SourceKind {
+    /// GPS USB o adattatore seriale NMEA 0183.
+    Serial {
+        device: String,
+        #[serde(default = "default_baud")]
+        baud: u32,
+    },
+    /// Gateway Wi-Fi/Ethernet che trasmette NMEA in UDP (broadcast o unicast).
+    Udp { listen: String },
+    /// Gateway che offre NMEA su una porta TCP.
+    Tcp { connect: String },
+}
+
+fn default_baud() -> u32 {
+    4800
+}
+
+impl SourceKind {
+    pub fn label(&self) -> String {
+        match self {
+            SourceKind::Serial { device, baud } => format!("seriale {device} @ {baud}"),
+            SourceKind::Udp { listen } => format!("UDP {listen}"),
+            SourceKind::Tcp { connect } => format!("TCP {connect}"),
+        }
+    }
+}
+
+pub fn load(path: &std::path::Path) -> Result<Config, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn example_config_parses() {
+        let text = include_str!("../core.example.toml");
+        let c: super::Config = toml::from_str(text).unwrap();
+        assert!(c.simulator.enabled);
+        assert!(c.sources.is_empty());
+        let c: super::Config = toml::from_str(
+            r#"
+            [[source]]
+            name = "gps"
+            kind = "serial"
+            device = "/dev/ttyACM0"
+            baud = 9600
+            priority = 1
+
+            [[source]]
+            name = "wifi"
+            kind = "udp"
+            listen = "0.0.0.0:10110"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.sources.len(), 2);
+        assert!(!c.simulator.enabled);
+    }
+}

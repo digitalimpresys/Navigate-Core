@@ -4,6 +4,7 @@
 import { LAND, SHALLOW, CONTOURS, PLACES, ROUTE, toXY } from './world.js';
 import { deg } from './units.js';
 
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const polyPath = (pts) => 'M' + pts.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join('L') + 'Z';
 
 export function createChart(container, { onFollowChange } = {}) {
@@ -32,6 +33,10 @@ export function createChart(container, { onFollowChange } = {}) {
   let track = [];
   let ais = [];
   let nextWp = 1;
+  let nextWpReal = null;
+  // demo = geografia inventata (isola, rotta) per la simulazione. Con dati veri
+  // non si mostra: le carte reali arrivano in fase 3.
+  let demo = true;
 
   const size = () => ({ w: container.clientWidth, h: container.clientHeight });
   const toScreen = (x, y) => {
@@ -62,19 +67,27 @@ export function createChart(container, { onFollowChange } = {}) {
     trackEl.setAttribute('d', track.length > 1 ? 'M' + track.map(([x, y]) => `${x.toFixed(4)},${y.toFixed(4)}`).join('L') : '');
 
     let s = '';
-    for (const p of PLACES) {
-      const [px, py] = toScreen(p.x, p.y);
-      s += `<text class="place" x="${px}" y="${py}" text-anchor="middle">${p.name}</text>`;
+    if (demo) {
+      for (const p of PLACES) {
+        const [px, py] = toScreen(p.x, p.y);
+        s += `<text class="place" x="${px}" y="${py}" text-anchor="middle">${p.name}</text>`;
+      }
+      for (const l of LAND.slice(0, 2)) {
+        const [px, py] = toScreen(...l.label);
+        s += `<text class="place" x="${px}" y="${py}" text-anchor="middle">${l.name}</text>`;
+      }
+      ROUTE.waypoints.forEach((wp, i) => {
+        const [px, py] = toScreen(wp.x, wp.y);
+        s += `<circle class="wp${i === nextWp ? ' next' : ''}" cx="${px}" cy="${py}" r="${i === nextWp ? 8 : 6}"/>`;
+        s += `<text class="wp-label" x="${px + 12}" y="${py - 10}">${wp.name}</text>`;
+      });
+    } else if (nextWpReal && Number.isFinite(nextWpReal.lat)) {
+      // Waypoint attivo inviato dal plotter (frase RMB).
+      const q = toXY(nextWpReal.lat, nextWpReal.lon);
+      const [px, py] = toScreen(q.x, q.y);
+      s += `<circle class="wp next" cx="${px}" cy="${py}" r="8"/>`;
+      s += `<text class="wp-label" x="${px + 12}" y="${py - 10}">${esc(nextWpReal.name ?? '')}</text>`;
     }
-    for (const l of LAND.slice(0, 2)) {
-      const [px, py] = toScreen(...l.label);
-      s += `<text class="place" x="${px}" y="${py}" text-anchor="middle">${l.name}</text>`;
-    }
-    ROUTE.waypoints.forEach((wp, i) => {
-      const [px, py] = toScreen(wp.x, wp.y);
-      s += `<circle class="wp${i === nextWp ? ' next' : ''}" cx="${px}" cy="${py}" r="${i === nextWp ? 8 : 6}"/>`;
-      s += `<text class="wp-label" x="${px + 12}" y="${py - 10}">${wp.name}</text>`;
-    });
 
     // Bersagli AIS.
     for (const a of ais) {
@@ -147,8 +160,17 @@ export function createChart(container, { onFollowChange } = {}) {
   return {
     zoom: (f) => zoomTo(view.scale * f),
     recenter: () => { setFollow(true); render(); },
+    // Mostra o nasconde la geografia inventata della simulazione.
+    setDemo(on) {
+      demo = on;
+      svg.classList.toggle('no-demo', !on);
+      render();
+    },
     seedTrack(points) { track = points.map((p) => { const q = toXY(p.lat, p.lon); return [q.x, q.y]; }); },
-    update({ position, cog, sog, heading, aisTargets, nextWpIndex }) {
+    update({ position, cog, sog, heading, aisTargets, nextWpIndex, nextWpPos }) {
+      nextWpReal = nextWpPos ?? null;
+      const named = ROUTE.waypoints.findIndex((w) => w.name === nextWpPos?.name);
+      if (named >= 0) nextWp = named;
       if (position) {
         const p = toXY(position.lat, position.lon);
         boat.x = p.x; boat.y = p.y;
