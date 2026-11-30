@@ -1,0 +1,309 @@
+# Navigate Core — Architettura
+
+> Stato: bozza v0.1 (30 novembre 2026). Documento vivo: si aggiorna a ogni fase.
+
+Navigate Core è un sistema di bordo **autonomo**: un server "core" che gira in locale su
+Raspberry Pi o su un PC Linux (Ubuntu/Debian), legge direttamente i sensori della barca e
+li presenta su un'interfaccia **interamente touch**, in stile infotainment automobilistico.
+
+Scelte di fondo:
+
+- **Nessuna dipendenza da OpenCPN o SignalK.** Parser, modello dati e protocollo verso la UI
+  sono nostri. Questo ci dà controllo totale su prestazioni, UX e ciclo di rilascio.
+  (Potremo comunque *esportare* verso SignalK/NMEA in futuro, come ponte opzionale.)
+- **Tutto offline.** Nessun servizio cloud è necessario per navigare: carte, dati, log e
+  interfaccia girano a bordo. La rete esterna serve solo per aggiornamenti e meteo.
+- **Un solo processo critico.** Il core deve essere piccolo, robusto, ripartire in < 2 s e
+  non perdere dati se la corrente salta.
+- **La UI è un client.** Lo schermo di bordo, un tablet o un telefono in pozzetto usano la
+  stessa interfaccia web collegata al core via WebSocket.
+
+---
+
+## 1. Vista d'insieme
+
+```
+ ┌──────────────────────── Sensori e bus di bordo ────────────────────────┐
+ │ GPS USB/seriale   NMEA 0183 (RS-422)   NMEA 2000 (CAN)   AIS   IMU      │
+ │ Telecamere IP (RTSP/ONVIF)   Shunt batteria   Sensori serbatoi   1-Wire │
+ └──────┬──────────────┬─────────────────┬──────────────┬─────────────────┘
+        │              │                 │              │
+ ┌──────▼──────────────▼─────────────────▼──────────────▼─────────────────┐
+ │                         navigate-core (daemon)                         │
+ │                                                                        │
+ │  Driver/Input ──► Parser ──► Normalizzatore ──► DATA BUS (pub/sub)     │
+ │  (seriale, CAN,   (0183,      (unità SI,          │                    │
+ │   UDP/TCP, gpsd)   N2K PGN)    sorgente,          ├─► Stato corrente   │
+ │                                priorità)          ├─► Calcoli derivati │
+ │                                                   │   (vento reale,    │
+ │                                                   │    VMG, ETA, ...)  │
+ │                                                   ├─► Allarmi          │
+ │                                                   ├─► Logbook (SQLite) │
+ │                                                   └─► API              │
+ │                                                        │               │
+ │   Servizi: carte (tile server)  rotte/waypoint  telecamere (WebRTC)    │
+ └────────────────────────────────────────────────────────┬───────────────┘
+                                                          │ HTTP + WebSocket
+                     ┌────────────────────────────────────┼──────────────┐
+                     │                                    │              │
+              ┌──────▼──────┐                      ┌──────▼─────┐  ┌─────▼─────┐
+              │ Schermo di  │                      │  Tablet /  │  │  Output   │
+              │ bordo touch │                      │  telefono  │  │ NMEA/AP   │
+              │ (kiosk)     │                      │ (browser)  │  │ (opz.)    │
+              └─────────────┘                      └────────────┘  └───────────┘
+```
+
+---
+
+## 2. Stack tecnologico
+
+### 2.1 Core (backend)
+
+| Area | Scelta consigliata | Perché |
+|---|---|---|
+| Linguaggio | **Rust** (runtime `tokio`) | Binario unico, nessun garbage collector, memoria sicura, ottimo su ARM64. Gira 24/7 senza sorprese. |
+| Alternativa | Go | Più semplice da imparare, ottimo anch'esso. Scelta valida se il team è più a suo agio. |
+| Seriale | `tokio-serial` | NMEA 0183, GPS, AIS su USB/RS-422. |
+| CAN / NMEA 2000 | SocketCAN (`socketcan` crate) | Supporto nativo nel kernel Linux, funziona con HAT CAN e adattatori USB. |
+| HTTP + WebSocket | `axum` | API REST, WebSocket per dati in tempo reale, file statici della UI. |
+| Persistenza | **SQLite** (WAL) | Logbook, tracce, rotte, configurazione. Un file, robusto ai blackout. |
+| Configurazione | TOML in `/etc/navigate/` | Leggibile e modificabile anche da terminale. |
+| Servizio | `systemd` (watchdog attivo) | Riavvio automatico, log su journald. |
+
+### 2.2 Interfaccia (frontend)
+
+| Area | Scelta | Note |
+|---|---|---|
+| Tecnologia | **Web (HTML/CSS/JS)** | Stessa UI su schermo di bordo, tablet e telefono. |
+| Fase 0 (questo starter) | JavaScript puro con moduli ES, SVG | Zero dipendenze, gira aprendo un browser. |
+| Fase 1+ | Svelte o SolidJS + Vite | Componenti reattivi leggeri, ideali per Raspberry Pi. |
+| Carte | MapLibre GL JS + tile vettoriali offline (PMTiles/MBTiles) | Rendering GPU, rotazione fluida, zoom a due dita. |
+| Grafica barca | SVG (fase 0) → WebGL/Three.js (opzionale, più avanti) | La barca al centro dello schermo, come l'auto nelle vetture moderne. |
+| Shell di sistema | **Chromium in kiosk** dentro `cage` (compositor Wayland) | Avvio diretto a schermo intero, niente desktop. |
+
+### 2.3 Sistema operativo
+
+- **Raspberry Pi OS Lite 64-bit** (Bookworm o successivo) oppure **Ubuntu Server 24.04 LTS**.
+- Root filesystem con `overlayfs` in sola lettura (opzionale) + partizione dati scrivibile:
+  così uno spegnimento brusco non corrompe il sistema.
+- Aggiornamenti come pacchetto `.deb` o immagine A/B (fase avanzata).
+
+---
+
+## 3. Bus dati sensori
+
+### 3.1 Ingressi supportati
+
+| Sorgente | Collegamento | Driver |
+|---|---|---|
+| GPS | USB (u-blox) o seriale | Lettura diretta NMEA 0183 (`RMC`, `GGA`, `GSA`, `GSV`, `VTG`); `gpsd` opzionale |
+| NMEA 0183 | RS-422 via adattatore USB o HAT, oppure UDP/TCP da gateway Wi-Fi | Parser 0183 nostro (checksum, talker ID) |
+| NMEA 2000 | CAN 250 kbit/s via HAT (es. PiCAN-M) o adattatore USB-CAN | SocketCAN + decoder PGN nostro, con supporto Fast Packet |
+| AIS | Ricevitore/transponder su 0183 (`!AIVDM`) o N2K (PGN 129038/129039/129794) | Decoder AIS |
+| IMU (rollio, beccheggio, bussola) | I²C (es. ICM-20948, BNO085) | Opzionale, utile se manca una bussola N2K |
+| Batterie | Shunt (Victron VE.Direct, N2K 127508) | |
+| Telecamere | IP RTSP/ONVIF | Vedi §6 |
+
+### 3.2 PGN NMEA 2000 prioritari (prima implementazione)
+
+`126992` ora di sistema · `127250` prua · `127257` assetto · `127245` timone ·
+`128259` velocità sull'acqua · `128267` profondità · `129025` posizione rapida ·
+`129026` COG/SOG · `129029` GNSS · `130306` vento · `130310/130312/130316` temperature ·
+`127488/127489` motore · `127505` serbatoi · `127508` batterie.
+
+### 3.3 Modello dati interno
+
+Ogni valore nel bus è un **percorso** con unità SI, timestamp e sorgente:
+
+```json
+{ "path": "nav.sog", "value": 3.21, "ts": 1764498000123, "src": "n2k.gps.0" }
+```
+
+Regole:
+
+- **Unità SI nel core** (con l'eccezione delle temperature, in °C): velocità in m/s, angoli in radianti, profondità in m,
+  temperature in °C, tensioni in V. La UI converte in nodi e gradi per la visualizzazione.
+- **Priorità di sorgente:** se lo stesso dato arriva da due sensori (es. due GPS), vince quello
+  a priorità più alta finché è "fresco"; se tace per più di N secondi, subentra il successivo.
+- **Scadenza:** ogni percorso ha un timeout; un dato vecchio è mostrato come non disponibile
+  (`—`), mai come valore congelato.
+
+Percorsi iniziali (estendibili):
+
+| Gruppo | Percorsi |
+|---|---|
+| Navigazione | `nav.position` (lat, lon), `nav.cog`, `nav.sog`, `nav.heading`, `nav.stw`, `nav.depth`, `nav.roll`, `nav.pitch`, `nav.rudder` |
+| Vento | `wind.awa`, `wind.aws`, `wind.twa`, `wind.tws`, `wind.twd` |
+| Ambiente | `env.waterTemp`, `env.airTemp`, `env.pressure` |
+| Rotta | `route.active`, `route.nextWp`, `route.dtw`, `route.btw`, `route.xte`, `route.eta` |
+| Energia | `elec.battery.house.voltage`, `.current`, `.soc`, `elec.solar.power` |
+| Serbatoi | `tank.fuel.level`, `tank.water.level` |
+| Sistema | `sys.gnss.fix`, `sys.gnss.sats`, `sys.cpu.temp` |
+
+I **valori derivati** (vento reale da apparente + velocità, VMG, ETA, XTE) li calcola il core,
+non la UI, così sono identici su tutti gli schermi e finiscono nel logbook.
+
+### 3.4 Protocollo verso la UI (WebSocket)
+
+Endpoint: `ws://<host>:8080/api/v1/stream`
+
+```jsonc
+// client → core: sottoscrizione (wildcard ammessi)
+{ "type": "subscribe", "paths": ["nav.*", "wind.*", "elec.*"] }
+
+// core → client: istantanea iniziale, poi solo le variazioni
+{ "type": "snapshot", "ts": 1764498000000, "values": { "nav.sog": 3.2, "...": "..." } }
+{ "type": "delta",    "ts": 1764498000250, "values": { "nav.sog": 3.25, "nav.cog": 0.92 } }
+
+// core → client: allarmi
+{ "type": "alarm", "id": "depth.shallow", "level": "warn", "message": "Fondale 2.4 m" }
+```
+
+Frequenza: le variazioni sono raggruppate e inviate al massimo a 10 Hz per client.
+Lo starter UI di questo repository usa **esattamente questo formato** con un generatore
+di dati simulati (`ui/js/mock-source.js`), così il passaggio al core reale è un cambio di URL.
+
+---
+
+## 4. Interfaccia touch
+
+### 4.1 Principi
+
+1. **Leggibile a colpo d'occhio**, sotto il sole e di notte: numeri grandi, contrasto alto.
+2. **Bersagli touch ≥ 48 px** (meglio 64 px): si usa con le mani bagnate e la barca che rolla.
+3. **Tre temi:** giorno, notte, **notte rossa** (preserva la visione notturna).
+4. **Due livelli al massimo** di profondità di navigazione: niente menu annidati.
+5. **Nessun dato congelato:** se un sensore tace, si vede subito.
+
+### 4.2 Layout
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ barra di stato: GPS · ora · tensione batteria · tema                 │
+├──────────────────────────┬───────────────────────────────────────────┤
+│                          │                                           │
+│   SOG grande · prua      │                                           │
+│                          │            CARTA NAUTICA                  │
+│     ╭── bussola ──╮      │      (rotta, traccia, waypoint,           │
+│     │   BARCA A   │      │       AIS, linea di prua)                 │
+│     │    VELA     │      │                                           │
+│     ╰─ vento ─────╯      │   [ prossimo waypoint: DTW · BTW · ETA ]  │
+│                          │                                           │
+│ profondità · vento · batt│                                           │
+├──────────────────────────┴───────────────────────────────────────────┤
+│ dock: Navigazione · Strumenti · Telecamere · Energia · Ancora · ⚙    │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+La **barca a vela è disegnata al centro** del pannello sinistro, vista dall'alto in prospettiva,
+su un anello bussola orientato prua-in-alto. Le vele si orientano sul lato giusto in base al
+vento apparente, le frecce mostrano vento reale e apparente, la scia indica la velocità.
+È l'equivalente nautico della vettura disegnata al centro dei cruscotti moderni, con grafica
+originale del progetto.
+
+### 4.3 Applicazioni (dock)
+
+| App | Contenuto | Fase |
+|---|---|---|
+| Navigazione | Barca + carta + prossimo waypoint | 0 (mock) → 1 |
+| Strumenti | Griglia di strumenti configurabile | 0 (mock) → 1 |
+| Telecamere | Griglia e vista singola, WebRTC a bassa latenza | 4 |
+| Energia | Batterie, solare, consumi, serbatoi | 0 (mock) → 2 |
+| Ancora | Allarme ancora con raggio di brandeggio | 5 |
+| Impostazioni | Temi, unità, sorgenti dati, rete | 1 |
+
+---
+
+## 5. Carte nautiche
+
+- **Formato:** tile vettoriali **PMTiles** (un file, servito dal core via HTTP range request).
+- **Fonti:** OpenStreetMap (costa) + OpenSeaMap (segnalamenti) per partire;
+  conversione di carte **S-57** (ENC) in tile vettoriali con GDAL in una fase successiva.
+- **Rendering:** MapLibre GL nella UI, stile nautico nostro (colori diurni/notturni).
+- **Sovrapposizioni:** traccia, rotta attiva, AIS, cerchio ancora, vettore COG.
+
+---
+
+## 6. Telecamere
+
+- Telecamere IP con RTSP/ONVIF (pozzetto, prua, albero, sala macchine, termica).
+- Il core integra un **ri-streamer** (es. `go2rtc` come processo gestito, oppure GStreamer)
+  che converte RTSP → **WebRTC** per la UI: latenza < 500 ms e nessun plugin nel browser.
+- Snapshot periodici salvati nel logbook (opzionale), registrazione su evento allarme.
+- Qui prenderemo spunto da NavPlotter Linux per layout e interazioni.
+
+---
+
+## 7. Hardware consigliato
+
+### 7.1 Configurazione base (Raspberry Pi)
+
+| Componente | Consigliato | Note |
+|---|---|---|
+| Computer | **Raspberry Pi 5, 8 GB** | Con dissipatore attivo |
+| Disco | SSD **NVMe** 256 GB (HAT M.2) | Molto più affidabile della microSD |
+| Interfaccia marina | **HAT con CAN + RS-422** (es. PiCAN-M) | NMEA 2000 + NMEA 0183 in una scheda, con alimentazione dal bus |
+| GPS | Ricevitore u-blox serie M9/M10 USB con antenna esterna | Indipendente dagli strumenti di bordo |
+| Orologio | RTC del Pi 5 con batteria tampone | Ora corretta anche senza GPS |
+| Alimentazione | Convertitore DC-DC **isolato** 12/24 V → 5 V 5 A | Con filtro e protezione da inversione |
+| Schermo | Touch capacitivo 10–15", **≥ 1000 nit**, IP65 sul fronte | Leggibile al sole; HDMI + USB touch |
+| Contenitore | Box IP65 ventilato, lontano dal sale diretto | |
+
+### 7.2 Configurazione potenziata (PC x86)
+
+Mini PC fanless **Intel N100/N150** a 12 V con Ubuntu 24.04: più potenza per carte 3D,
+più flussi video e decodifica hardware delle telecamere. Stesso software, stessa UI.
+
+### 7.3 Opzionali
+
+Ricevitore AIS (o transponder classe B), IMU 9 assi, adattatore VE.Direct per Victron,
+sensori 1-Wire per temperature, switch PoE per le telecamere, router 4G/5G.
+
+---
+
+## 8. Affidabilità e sicurezza
+
+- **Watchdog** systemd e watchdog hardware del Pi.
+- **SQLite in modalità WAL** + filesystem di sistema in sola lettura.
+- **Degrado elegante:** se manca un sensore, la UI lo mostra; il resto continua a funzionare.
+- **Rete:** il core ascolta solo sulla LAN di bordo; accesso remoto solo via VPN (WireGuard).
+- **Nessun comando attivo** (autopilota, relè) senza conferma esplicita sullo schermo.
+- Navigate Core è un **ausilio alla navigazione**: non sostituisce le carte ufficiali né la
+  guardia.
+
+---
+
+## 9. Struttura del repository (prevista)
+
+```
+navigate-core/
+├── docs/                  documentazione (questo file)
+├── ui/                    interfaccia touch (web)
+│   ├── index.html
+│   ├── css/
+│   └── js/                moduli: store, sorgente dati, barca, carta, app
+├── core/                  daemon Rust (fase 1)
+│   ├── src/drivers/       seriale, CAN, UDP
+│   ├── src/protocols/     nmea0183, nmea2000, ais
+│   ├── src/bus/           pub/sub, priorità sorgenti, scadenze
+│   ├── src/derived/       vento reale, VMG, ETA, XTE
+│   └── src/api/           HTTP + WebSocket
+└── deploy/                systemd, kiosk, immagine di sistema
+```
+
+---
+
+## 10. Fasi di sviluppo
+
+| Fase | Obiettivo | Risultato verificabile |
+|---|---|---|
+| **0** | Architettura + starter UI con dati simulati | Questo documento; UI navigabile nel browser |
+| **1** | Core minimo: GPS + NMEA 0183 (seriale e UDP), bus dati, WebSocket, UI collegata | Posizione, COG/SOG, prua e profondità reali sullo schermo |
+| **2** | NMEA 2000 via SocketCAN, priorità sorgenti, vento reale calcolato, energia | Strumenti N2K di bordo visibili; vento reale corretto |
+| **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, logbook SQLite | Navigazione su rotta con DTW/BTW/ETA/XTE |
+| **4** | Telecamere RTSP → WebRTC, vista griglia e singola | Video a bassa latenza sullo schermo touch |
+| **5** | Allarmi (fondale, ancora, AIS CPA/TCPA, batteria), AIS su carta | Allarme ancora funzionante in rada |
+| **6** | Kiosk di produzione: avvio diretto, overlayfs, aggiornamenti, temi | Accensione → UI in < 30 s, robusto ai blackout |
+| **7** | Integrazioni: autopilota (con conferma), meteo GRIB, polari e laylines | Da definire |
+
+Ogni fase si chiude con una prova a bordo (o con un simulatore NMEA che riproduce log reali).
