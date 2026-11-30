@@ -34,20 +34,20 @@ export async function startDataSource(onMessage, onStatus = () => {}) {
     return;
   }
   const http = url.replace(/^ws/, 'http').replace(/\/api\/v1\/stream.*$/, '');
-  let simulator = (await fetchInfo(http))?.simulator ?? false;
+  // null = non si sa (core non verificato): la pagina non presenta i dati come veri.
+  let simulator = (await fetchInfo(http))?.simulator ?? null;
   onStatus({ kind: 'core', live: false, simulator, url });
   connectWebSocket(url, onMessage, async (st) => {
     if (st === 'live') {
-      const info = await fetchInfo(http);
-      if (info) simulator = info.simulator;
+      simulator = (await fetchInfo(http))?.simulator ?? null;
     }
     onStatus({ kind: 'core', live: st === 'live', simulator, url });
   });
   // Il simulatore si può accendere o spegnere senza che il collegamento cada: si ricontrolla.
   setInterval(async () => {
-    const info = await fetchInfo(http);
-    if (info && info.simulator !== simulator) {
-      simulator = info.simulator;
+    const now = (await fetchInfo(http))?.simulator ?? null;
+    if (now !== simulator) {
+      simulator = now;
       onStatus({ kind: 'core', live: true, simulator, url });
     }
   }, 10000);

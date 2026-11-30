@@ -52,6 +52,28 @@ fn remove(p: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Legge un file di stato. `Ok(None)` = non c'è; `Err` = c'è ma non si legge: si tiene una copia
+/// (`.illeggibile-<ms>`) e chi chiama deve segnalarlo, mai trattarlo come "niente".
+fn read_state<T>(p: &Path, parse: impl Fn(&Value) -> Option<T>) -> Result<Option<T>, String> {
+    let text = match std::fs::read_to_string(p) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let r = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| parse(&v));
+    match r {
+        Some(x) => Ok(Some(x)),
+        None => {
+            let bad = p.with_extension(format!("json.illeggibile-{}", now_ms()));
+            let _ = std::fs::copy(p, &bad);
+            tracing::error!("{}: illeggibile, copia in {}", p.display(), bad.display());
+            Err("file illeggibile".into())
+        }
+    }
+}
+
 // ---------- Posizione con età monotona ----------
 
 /// Ultima posizione vista sul bus e da quanto (orologio monotono, non l'ora di sistema).
@@ -108,6 +130,8 @@ pub struct Mob {
     pub first: MobPoint,
     /// pressioni successive: altri punti, il primo non cambia
     pub others: Vec<MobPoint>,
+    /// id delle richieste già registrate: ripetere la stessa non crea un altro punto
+    pub ids: Vec<String>,
 }
 
 fn point_json(p: &MobPoint) -> Value {
@@ -131,6 +155,7 @@ impl Mob {
         v["name"] = json!(self.name);
         v["presses"] = json!(1 + self.others.len());
         v["others"] = json!(self.others.iter().map(point_json).collect::<Vec<_>>());
+        v["ids"] = json!(self.ids);
         v
     }
 
@@ -142,29 +167,52 @@ impl Mob {
                 .as_array()
                 .map(|a| a.iter().map(point_from).collect())
                 .unwrap_or_default(),
+            ids: v["ids"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|i| i.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
     }
+}
+
+/// Esito di una pressione.
+#[derive(Debug, PartialEq)]
+pub enum Press {
+    First,
+    Another,
+    /// stessa richiesta già registrata (ripetuta dopo un errore di rete)
+    Repeated,
 }
 
 pub struct MobStore {
     path: Option<PathBuf>,
     cur: Mutex<Option<Mob>>,
+    /// mob.json c'è ma non si legge: lo stato MOB è sconosciuto (allarme finché non si chiude)
+    unknown: Mutex<bool>,
 }
 
 impl MobStore {
     pub fn new(data_dir: Option<&PathBuf>) -> Arc<Self> {
         let path = data_dir.map(|d| d.join("mob.json"));
-        let cur = path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .and_then(|v| Mob::from_json(&v));
+        let (cur, unknown) = match path.as_ref().map(|p| read_state(p, Mob::from_json)) {
+            Some(Ok(m)) => (m, false),
+            Some(Err(e)) => {
+                tracing::error!("stato MOB sconosciuto: {e}");
+                (None, true)
+            }
+            None => (None, false),
+        };
         if cur.is_some() {
             tracing::warn!("MOB ancora attivo dall'avvio precedente");
         }
         Arc::new(Self {
             path,
             cur: Mutex::new(cur),
+            unknown: Mutex::new(unknown),
         })
     }
 
@@ -172,39 +220,62 @@ impl MobStore {
         self.cur.lock().unwrap().clone()
     }
 
-    /// Una pressione del pulsante: il primo MOB, oppure un punto in più. Restituisce lo stato
-    /// e se è il primo.
-    pub fn press(&self, p: MobPoint, name: &str) -> std::io::Result<(Mob, bool)> {
+    pub fn unknown(&self) -> bool {
+        *self.unknown.lock().unwrap()
+    }
+
+    /// Una pressione del pulsante: il primo MOB, oppure un punto in più (il primo non cambia).
+    /// Se il disco non risponde l'allarme parte lo stesso (in memoria) e l'errore si restituisce.
+    pub fn press(
+        &self,
+        p: MobPoint,
+        name: &str,
+        id: Option<&str>,
+    ) -> (Mob, Press, std::io::Result<()>) {
         let mut cur = self.cur.lock().unwrap();
-        let (next, first) = match cur.clone() {
+        if let (Some(m), Some(id)) = (cur.as_ref(), id)
+            && m.ids.iter().any(|i| i == id)
+        {
+            return (m.clone(), Press::Repeated, Ok(()));
+        }
+        let (mut next, kind) = match cur.clone() {
             Some(mut m) => {
                 m.others.push(p);
-                (m, false)
+                (m, Press::Another)
             }
             None => (
                 Mob {
                     name: name.to_string(),
                     first: p,
                     others: vec![],
+                    ids: vec![],
                 },
-                true,
+                Press::First,
             ),
         };
-        // Se il disco non risponde l'allarme parte lo stesso (in memoria) e si segnala l'errore.
-        *cur = Some(next.clone());
-        if let Some(path) = &self.path {
-            write_atomic(path, &next.to_json().to_string())?;
+        if let Some(id) = id {
+            next.ids.push(id.chars().take(40).collect());
+            if next.ids.len() > 20 {
+                next.ids.remove(0);
+            }
         }
-        Ok((next, first))
+        *cur = Some(next.clone());
+        let r = match &self.path {
+            Some(path) => write_atomic(path, &next.to_json().to_string()),
+            None => Ok(()),
+        };
+        (next, kind, r)
     }
 
+    /// Chiude il MOB: prima si toglie dal disco, solo dopo si spegne l'allarme. Se il disco non
+    /// risponde il MOB resta attivo (e lo si dice), così non ricompare al riavvio.
     pub fn clear(&self) -> std::io::Result<bool> {
         let mut cur = self.cur.lock().unwrap();
-        let was = cur.take().is_some();
         if let Some(p) = &self.path {
             remove(p)?;
         }
-        Ok(was)
+        *self.unknown.lock().unwrap() = false;
+        Ok(cur.take().is_some())
     }
 }
 
@@ -221,30 +292,40 @@ pub struct Anchor {
 pub struct AnchorStore {
     path: Option<PathBuf>,
     cur: Mutex<Option<(Anchor, Instant)>>,
+    /// anchor.json c'è ma non si legge: non si sa se l'ancora è giù
+    unknown: Mutex<bool>,
 }
 
 impl AnchorStore {
     pub fn new(data_dir: Option<&PathBuf>) -> Arc<Self> {
         let path = data_dir.map(|d| d.join("anchor.json"));
-        let cur = path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .and_then(|v| {
-                Some(Anchor {
-                    pos: LatLon {
-                        lat: v["lat"].as_f64()?,
-                        lon: v["lon"].as_f64()?,
-                    },
-                    radius: v["radius"].as_f64().unwrap_or(RADIUS_DEFAULT),
-                    t: v["t"].as_u64().unwrap_or(0),
-                })
+        let parse = |v: &Value| {
+            Some(Anchor {
+                pos: LatLon {
+                    lat: v["lat"].as_f64()?,
+                    lon: v["lon"].as_f64()?,
+                },
+                radius: v["radius"].as_f64().unwrap_or(RADIUS_DEFAULT),
+                t: v["t"].as_u64().unwrap_or(0),
             })
-            .map(|a| (a, Instant::now()));
+        };
+        let (cur, unknown) = match path.as_ref().map(|p| read_state(p, parse)) {
+            Some(Ok(a)) => (a, false),
+            Some(Err(e)) => {
+                tracing::error!("stato dell'ancora sconosciuto: {e}");
+                (None, true)
+            }
+            None => (None, false),
+        };
         Arc::new(Self {
             path,
-            cur: Mutex::new(cur),
+            cur: Mutex::new(cur.map(|a| (a, Instant::now()))),
+            unknown: Mutex::new(unknown),
         })
+    }
+
+    pub fn unknown(&self) -> bool {
+        *self.unknown.lock().unwrap()
     }
 
     pub fn get(&self) -> Option<Anchor> {
@@ -278,6 +359,7 @@ impl AnchorStore {
             _ => Instant::now(),
         };
         *cur = a.map(|a| (a, since));
+        *self.unknown.lock().unwrap() = false;
         Ok(())
     }
 }
@@ -350,6 +432,9 @@ pub fn clear_mob(ud: &mut Value) -> bool {
     true
 }
 
+/// Oltre quest'età la posizione è solo "ultima nota": non diventa la destinazione da sola.
+pub const MOB_DEST_MAX_AGE_MS: u64 = 120_000;
+
 async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response {
     app.pos.poll(&app.bus);
     let fix = app.pos.get();
@@ -359,22 +444,25 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
         .and_then(|b| b["name"].as_str())
         .map(|n| n.chars().take(20).collect::<String>())
         .unwrap_or_else(|| "MOB".into());
+    let id = body.as_ref().and_then(|b| b["id"].as_str());
     let point = MobPoint {
         pos: fix.map(|(p, _)| p),
         fix_age_ms: fix.map(|(_, a)| a),
         t,
     };
     // Prima l'allarme, poi tutto il resto: un errore dopo non lo deve fermare.
-    let (state, first, disk) = match app.mob.press(point.clone(), &name) {
-        Ok((m, f)) => (m, f, None),
-        Err(e) => {
-            tracing::error!("MOB: stato non salvato su disco: {e}");
-            let m = app.mob.get().expect("MOB appena impostato");
-            let f = m.others.is_empty();
-            (m, f, Some(e.to_string()))
-        }
-    };
-    publish_mob(&app.bus, Some(&state));
+    let (state, kind, disk) = app.mob.press(point.clone(), &name, id);
+    if let Err(e) = &disk {
+        tracing::error!("MOB: stato non salvato su disco: {e}");
+    }
+    publish_mob(&app);
+    if kind == Press::Repeated {
+        return Json(
+            json!({ "ok": true, "first": false, "repeated": true, "mob": state.to_json() }),
+        )
+        .into_response();
+    }
+    let first = kind == Press::First;
     tracing::warn!(
         "UOMO A MARE ({}): posizione {}",
         if first {
@@ -394,16 +482,18 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
         } else {
             format!("{} ({})", name, state.others.len() + 1)
         };
+        // Una posizione vecchia resta come punto sulla carta, ma non cambia la destinazione.
+        let dest = first && point.fix_age_ms.is_some_and(|a| a <= MOB_DEST_MAX_AGE_MS);
         if let Err(e) = app
             .userdata
-            .update(|ud| Some(add_mob(ud, p, t, &wname, first)))
+            .update(|ud| Some(add_mob(ud, p, t, &wname, dest)))
         {
             tracing::warn!("MOB: waypoint non salvato: {e}");
             wp_err = Some(e.to_string());
         }
     }
     Json(json!({ "ok": true, "first": first, "mob": state.to_json(),
-                 "diskError": disk, "waypointError": wp_err }))
+                 "diskError": disk.err().map(|e| e.to_string()), "waypointError": wp_err }))
     .into_response()
 }
 
@@ -411,7 +501,7 @@ async fn mob_clear(State(app): State<Onboard>) -> Response {
     if let Err(e) = app.mob.clear() {
         return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string());
     }
-    publish_mob(&app.bus, None);
+    publish_mob(&app);
     let r = app.userdata.update(|ud| clear_mob(ud).then_some(()));
     tracing::info!("MOB chiuso");
     match r {
@@ -421,9 +511,13 @@ async fn mob_clear(State(app): State<Onboard>) -> Response {
     }
 }
 
-fn publish_mob(bus: &Bus, m: Option<&Mob>) {
-    let v = m.map(Mob::to_json).unwrap_or(Value::Null);
-    bus.publish(&Source::new("mob", 20), [("alarm.mob", v)]);
+fn publish_mob(app: &Onboard) {
+    let v = match app.mob.get() {
+        Some(m) => m.to_json(),
+        None if app.mob.unknown() => json!({ "unknown": true, "name": "STATO MOB SCONOSCIUTO" }),
+        None => Value::Null,
+    };
+    app.bus.publish(&Source::new("mob", 20), [("alarm.mob", v)]);
 }
 
 async fn anchor(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
@@ -501,6 +595,15 @@ pub fn anchor_values(
 }
 
 fn publish_anchor(app: &Onboard) {
+    if app.anchor.unknown() {
+        // Non si sa se l'ancora è giù: lo si dice, non si mostra "ancora su".
+        let v = [
+            ("anchor.state", json!("unknown")),
+            ("alarm.anchor", json!({ "reason": "unknown" })),
+        ];
+        app.bus.publish(&Source::new("ancora", 20), v);
+        return;
+    }
     let v = anchor_values(app.anchor.get(), app.pos.get(), app.anchor.down_for_ms());
     app.bus.publish(&Source::new("ancora", 20), v);
 }
@@ -515,7 +618,7 @@ pub fn spawn(app: Onboard) {
             n += 1;
             if n.is_multiple_of(4) {
                 publish_anchor(&app);
-                publish_mob(&app.bus, app.mob.get().as_ref());
+                publish_mob(&app);
             }
         }
     });
@@ -563,6 +666,12 @@ mod tests {
         assert!(!clear_mob(&mut ud));
     }
 
+    fn press(s: &MobStore, p: &MobPoint, name: &str, id: Option<&str>) -> (Mob, Press) {
+        let (m, k, r) = s.press(p.clone(), name, id);
+        r.unwrap();
+        (m, k)
+    }
+
     #[test]
     fn mob_first_point_stays_and_survives_restart() {
         let d = tmpdir("mob");
@@ -572,8 +681,8 @@ mod tests {
             fix_age_ms: Some(800),
             t: 1,
         };
-        let (m, first) = s.press(p1.clone(), "MOB 12:00").unwrap();
-        assert!(first);
+        let (m, k) = press(&s, &p1, "MOB 12:00", Some("a"));
+        assert_eq!(k, Press::First);
         let far = MobPoint {
             pos: Some(LatLon {
                 lat: 43.8,
@@ -582,11 +691,15 @@ mod tests {
             fix_age_ms: Some(10),
             t: 2,
         };
-        let (m2, first2) = s.press(far.clone(), "ignorato").unwrap();
-        assert!(!first2);
+        let (m2, k2) = press(&s, &far, "ignorato", Some("b"));
+        assert_eq!(k2, Press::Another);
         assert_eq!(m2.first, m.first);
         assert_eq!(m2.name, "MOB 12:00");
-        assert_eq!(m2.others, vec![far]);
+        assert_eq!(m2.others, vec![far.clone()]);
+        // la stessa richiesta ripetuta (rete) non aggiunge punti
+        let (m3, k3) = press(&s, &far, "x", Some("b"));
+        assert_eq!(k3, Press::Repeated);
+        assert_eq!(m3.others.len(), 1);
         // riavvio: lo stesso MOB, con il primo punto
         let again = MobStore::new(Some(&d)).get().unwrap();
         assert_eq!(again, m2);
@@ -598,19 +711,67 @@ mod tests {
     #[test]
     fn mob_without_fix_still_alarms() {
         let s = MobStore::new(None);
-        let (m, _) = s
-            .press(
-                MobPoint {
-                    pos: None,
-                    fix_age_ms: None,
-                    t: 5,
-                },
-                "MOB",
-            )
-            .unwrap();
+        let (m, _) = press(
+            &s,
+            &MobPoint {
+                pos: None,
+                fix_age_ms: None,
+                t: 5,
+            },
+            "MOB",
+            None,
+        );
         let v = m.to_json();
         assert!(v["lat"].is_null() && v["fixAgeMs"].is_null());
         assert_eq!(v["t"], json!(5));
+        assert!(s.get().is_some());
+    }
+
+    #[test]
+    fn unreadable_state_is_unknown_not_off() {
+        let d = tmpdir("bad");
+        std::fs::write(d.join("mob.json"), "{\"name\":").unwrap();
+        std::fs::write(d.join("anchor.json"), "").unwrap();
+        let m = MobStore::new(Some(&d));
+        assert!(m.get().is_none() && m.unknown());
+        let a = AnchorStore::new(Some(&d));
+        assert!(a.get().is_none() && a.unknown());
+        // il file illeggibile resta, con una copia
+        assert!(d.join("mob.json").exists());
+        let copies = std::fs::read_dir(&d)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains("illeggibile")
+            })
+            .count();
+        assert_eq!(copies, 2);
+        // chiudere il MOB (con conferma) toglie lo stato sconosciuto
+        m.clear().unwrap();
+        assert!(!m.unknown());
+    }
+
+    #[test]
+    fn clear_failure_keeps_mob_active() {
+        let d = tmpdir("clear");
+        let s = MobStore::new(Some(&d));
+        press(
+            &s,
+            &MobPoint {
+                pos: Some(P),
+                fix_age_ms: Some(0),
+                t: 1,
+            },
+            "MOB",
+            None,
+        );
+        // al posto del file una cartella non vuota: la cancellazione non riesce
+        std::fs::remove_file(d.join("mob.json")).unwrap();
+        std::fs::create_dir_all(d.join("mob.json").join("x")).unwrap();
+        assert!(s.clear().is_err());
         assert!(s.get().is_some());
     }
 

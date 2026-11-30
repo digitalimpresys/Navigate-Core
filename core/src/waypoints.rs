@@ -37,43 +37,47 @@ impl UserStore {
         })
     }
 
-    pub fn load(&self) -> String {
-        let s = match &self.path {
-            Some(p) => std::fs::read_to_string(p).unwrap_or_default(),
-            None => self.mem.lock().unwrap().clone(),
-        };
-        if s.trim().is_empty() { "{}".into() } else { s }
+    /// Il testo salvato. Solo un file che **non esiste** vale come "niente ancora" (`{}`): un
+    /// errore di lettura, un file vuoto o non UTF-8 è un errore, e nessuno deve sovrascriverlo.
+    pub fn load(&self) -> std::io::Result<String> {
+        match &self.path {
+            Some(p) => match std::fs::read(p) {
+                Ok(b) if b.iter().all(u8::is_ascii_whitespace) => Err(bad_data("file vuoto")),
+                Ok(b) => String::from_utf8(b).map_err(|_| bad_data("testo non valido")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("{}".into()),
+                Err(e) => Err(e),
+            },
+            None => {
+                let s = self.mem.lock().unwrap().clone();
+                Ok(if s.is_empty() { "{}".into() } else { s })
+            }
+        }
     }
 
     /// Legge, modifica e salva senza che altri scrivano in mezzo. Se `f` restituisce `None` non
     /// salva niente; altrimenti aumenta la revisione (`rev`) e restituisce i dati salvati.
+    /// Dati illeggibili: errore, il file resta com'è (con una copia a parte) e non si salva.
     pub fn update<R>(
         &self,
         f: impl FnOnce(&mut Value) -> Option<R>,
     ) -> std::io::Result<Option<(Value, R)>> {
         let _g = self.edit.lock().unwrap();
-        let text = self.load();
-        let mut ud = match serde_json::from_str::<Value>(&text) {
-            Ok(v) if v.is_object() => v,
-            // File illeggibile: non si sovrascrive. Se ne tiene una copia e si segnala l'errore.
-            _ => {
-                if let Some(p) = &self.path
-                    && !self
-                        .bad_saved
-                        .swap(true, std::sync::atomic::Ordering::Relaxed)
-                {
-                    let bad =
-                        p.with_extension(format!("json.illeggibile-{}", crate::bus::now_ms()));
-                    let _ = std::fs::copy(p, &bad);
-                    tracing::error!(
-                        "{}: dati illeggibili, copia in {}: non li sovrascrivo",
-                        p.display(),
-                        bad.display()
-                    );
-                }
+        let parsed = self.load().and_then(|text| {
+            let v =
+                serde_json::from_str::<Value>(&text).map_err(|_| bad_data("JSON non valido"))?;
+            if v.is_object() {
+                Ok((v, text))
+            } else {
+                Err(bad_data("non è un oggetto JSON"))
+            }
+        });
+        let (mut ud, old_text) = match parsed {
+            Ok(x) => x,
+            Err(e) => {
+                self.keep_bad_copy(&e);
                 return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "waypoint e rotte illeggibili sul core: copia salvata, niente sovrascritto",
+                    e.kind(),
+                    format!("waypoint e rotte illeggibili sul core ({e}): niente sovrascritto"),
                 ));
             }
         };
@@ -82,25 +86,46 @@ impl UserStore {
             return Ok(None);
         };
         ud["rev"] = json!(rev + 1);
+        // La copia di sicurezza è sempre l'ultima versione buona letta, scritta per intero.
+        if let Some(p) = &self.path
+            && p.exists()
+        {
+            crate::onboard::write_atomic(&p.with_extension("json.bak"), &old_text)?;
+        }
         self.write(&ud.to_string())?;
         Ok(Some((ud, r)))
     }
 
+    fn keep_bad_copy(&self, e: &std::io::Error) {
+        if let Some(p) = &self.path
+            && p.exists()
+            && !self
+                .bad_saved
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            let bad = p.with_extension(format!("json.illeggibile-{}", crate::bus::now_ms()));
+            let _ = std::fs::copy(p, &bad);
+            tracing::error!(
+                "{}: dati illeggibili ({e}), copia in {}: non li sovrascrivo",
+                p.display(),
+                bad.display()
+            );
+        }
+    }
+
     fn write(&self, text: &str) -> std::io::Result<()> {
         match &self.path {
-            Some(p) => {
-                // Copia della versione precedente, poi scrittura che non resta mai a metà.
-                if p.exists() {
-                    let _ = std::fs::copy(p, p.with_extension("json.bak"));
-                }
-                crate::onboard::write_atomic(p, text)
-            }
+            Some(p) => crate::onboard::write_atomic(p, text),
             None => {
                 *self.mem.lock().unwrap() = text.to_string();
                 Ok(())
             }
         }
     }
+}
+
+fn bad_data(msg: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, msg.to_string())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -237,7 +262,11 @@ pub fn spawn(bus: Arc<Bus>, store: Arc<UserStore>) {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
             tick.tick().await;
-            let Ok(ud) = serde_json::from_str::<Value>(&store.load()) else {
+            let Some(ud) = store
+                .load()
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            else {
                 continue;
             };
             let Some(pos) = bus.get("nav.position") else {
@@ -343,33 +372,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let f = d.join("userdata.json");
-        std::fs::write(&f, "{\"wps\":[{\"id\":1,").unwrap();
-        let s = UserStore::new(Some(&d));
-        assert!(
+        let set = |s: &UserStore| {
             s.update(|u| {
                 u["dest"] = json!(1);
                 Some(())
             })
-            .is_err()
-        );
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "{\"wps\":[{\"id\":1,");
+        };
+        // JSON rotto, file vuoto, testo non UTF-8: errore e file intatto
+        for bad in [
+            &b"{\"wps\":[{\"id\":1,"[..],
+            b"",
+            b"  \n",
+            b"{\"n\":\"\xff\"}",
+        ] {
+            std::fs::write(&f, bad).unwrap();
+            let s = UserStore::new(Some(&d));
+            assert!(s.update(|_| Some(())).is_err());
+            assert!(s.load().is_err() || bad.starts_with(b"{\"wps"));
+            assert_eq!(std::fs::read(&f).unwrap(), bad);
+            assert!(!d.join("userdata.json.bak").exists());
+        }
         assert!(std::fs::read_dir(&d).unwrap().any(|e| {
             e.unwrap()
                 .file_name()
                 .to_string_lossy()
                 .contains("illeggibile")
         }));
-        // un file buono si salva, con la copia del precedente
-        std::fs::write(&f, "{\"wps\":[]}").unwrap();
+        // file mancante = primo avvio; file buono: si salva e .bak è la versione buona precedente
+        std::fs::remove_file(&f).unwrap();
+        let s = UserStore::new(Some(&d));
+        assert_eq!(s.load().unwrap(), "{}");
+        set(&s).unwrap();
+        let first = std::fs::read_to_string(&f).unwrap();
         let (v, ()) = s
             .update(|u| {
-                u["dest"] = json!(null);
+                u["dest"] = json!(2);
                 Some(())
             })
             .unwrap()
             .unwrap();
-        assert_eq!(v["rev"], json!(1));
-        assert!(d.join("userdata.json.bak").exists());
+        assert_eq!(v["rev"], json!(2));
+        assert_eq!(
+            std::fs::read_to_string(d.join("userdata.json.bak")).unwrap(),
+            first
+        );
     }
 
     #[test]

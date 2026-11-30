@@ -38,7 +38,7 @@ export function setTileSource(s) {
   for (const m of instances) m.sourceChanged();
 }
 export const tileSource = () => src;
-/** Dati del simulatore: ogni carta lo scrive ben visibile. */
+/** Dati del simulatore (o non verificati): ogni carta lo scrive ben visibile. false | 'sim' | 'unknown' */
 let simulated = false;
 export function setSimulated(on) {
   if (on === simulated) return;
@@ -267,9 +267,11 @@ export function createMap(container, opts = {}) {
       c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
     }
     if (simulated) {
+      const t = simulated === 'unknown' ? 'DATI NON VERIFICATI (simulatore?)' : 'DATI SIMULATI';
       c.font = '800 16px system-ui, sans-serif';
-      c.fillStyle = 'rgba(217,130,0,0.92)'; c.fillRect(w / 2 - 110, 44, 220, 30);
-      c.fillStyle = '#000'; c.textAlign = 'center'; c.fillText('DATI SIMULATI', w / 2, 65); c.textAlign = 'start';
+      const tw = c.measureText(t).width + 40;
+      c.fillStyle = 'rgba(217,130,0,0.92)'; c.fillRect(w / 2 - tw / 2, 44, tw, 30);
+      c.fillStyle = '#000'; c.textAlign = 'center'; c.fillText(t, w / 2, 65); c.textAlign = 'start';
     }
   }
 

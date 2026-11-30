@@ -91,8 +91,11 @@ export function createAnchorView(root, { mapEl, coreBase }) {
     if (!el) return;
     const noGps = down && store.get('anchor.gps') !== 'ok';
     el.className = `an-info rt-card${alarm || noGps ? ' an-alarm' : down ? ' dest' : ''}`;
-    el.innerHTML = store.get('anchor.state') === undefined
+    const state = store.get('anchor.state');
+    el.innerHTML = state === undefined
       ? '<div class="rt-title">Stato non disponibile</div><div class="rt-sub">Il core non risponde.</div>'
+      : state === 'unknown'
+        ? '<div class="rt-title">Stato dell\'ancora sconosciuto</div><div class="rt-sub">Il core non riesce a leggere lo stato salvato. Se l\'ancora è giù, calala di nuovo qui sotto; altrimenti salpa.</div>'
       : down
         ? `<div class="rt-title">${alarm ? (alarm.reason === 'gps' ? 'Posizione GPS persa da più di 30 s' : 'Fuori dal cerchio!')
             : store.get('anchor.gps') !== 'ok' ? 'Controllo non disponibile: manca la posizione GPS' : 'Ancora giù · dentro il cerchio'}</div>
@@ -112,7 +115,7 @@ export function createAnchorView(root, { mapEl, coreBase }) {
         <div class="rt-chips">${[20, 30, 40, 60, 80, 120].map((v) => `<button class="set-btn${v === r ? ' primary' : ''}" data-an="set" data-v="${v}">${v} m</button>`).join('')}</div>
         <div class="rt-sub">Conta la catena filata più la lunghezza della barca (l'antenna GPS non è a prua), più un margine di 10-20 m per l'errore del GPS.</div>
       </div>
-      <div class="rt-actions">${down
+      <div class="rt-actions">${store.get('anchor.state') === 'unknown' ? '<button class="set-btn danger" data-an="raise">Salpa (azzera)</button>' : ''}${down
         ? '<button class="set-btn danger an-main" data-an="raise">Salpa</button>'
         : `<button class="set-btn primary an-main" data-an="drop" ${hasPos ? '' : 'disabled'}>Cala l'ancora qui</button>`}</div>
       ${!down && !hasPos ? '<div class="rt-hint">Serve la posizione GPS per calare l\'ancora.</div>' : ''}

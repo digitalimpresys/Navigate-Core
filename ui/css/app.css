@@ -140,7 +140,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 
 /* ---------- Barra di stato ---------- */
+/* Righe fisse: la barra allarmi nascosta non sposta le altre parti della pagina. La barra di
+   stato (con MOB) sta sopra a finestre di dialogo e tastiera: MOB resta sempre toccabile. */
+.app > .statusbar, .home > .statusbar { grid-row: 1; }
+.app > .alarm-bar, .home > .alarm-bar { grid-row: 2; }
+.app > main, .home > main { grid-row: 3; }
+.app > .dock { grid-row: 4; }
 .statusbar {
+  position: relative; z-index: 300;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;

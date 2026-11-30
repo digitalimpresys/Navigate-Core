@@ -219,9 +219,11 @@ startDataSource(store.apply, (st) => {
     return;
   }
   coreBase = st.url.replace(/^ws/, 'http').replace(/\/api\/v1\/stream.*$/, '');
-  chart.setDemo(st.simulator);
-  setSimulated(st.simulator);
-  if (st.live) useRealMap(!st.simulator);
+  // simulator: true, false o null (non verificato: trattato come non reale e detto).
+  const real = st.simulator === false;
+  chart.setDemo(!real);
+  setSimulated(st.simulator === true ? 'sim' : real ? false : 'unknown');
+  if (st.live) useRealMap(real);
   if (st.live && !routesView) {
     userdata.start();
     routesView = createRoutesView($('.view-routes:not(.view-anchor)'), { mapEl: $('#rt-map') });
@@ -231,10 +233,10 @@ startDataSource(store.apply, (st) => {
       onUnread: (n) => { const b = $('#boats-badge'); b.hidden = !n; b.textContent = n; },
     });
   }
-  chip.classList.toggle('live', st.live && !st.simulator);
-  chip.classList.toggle('sim', st.live && st.simulator);
-  chip.textContent = !st.live ? 'CORE OFFLINE' : st.simulator ? 'CORE · SIM' : 'CORE';
-  $('#set-source').textContent = st.simulator ? 'Core di bordo (simulatore NMEA attivo)' : 'Core di bordo';
+  chip.classList.toggle('live', st.live && real);
+  chip.classList.toggle('sim', st.live && !real);
+  chip.textContent = !st.live ? 'CORE OFFLINE' : st.simulator === true ? 'CORE · SIM' : real ? 'CORE' : 'CORE · ?';
+  $('#set-source').textContent = st.simulator === true ? 'Core di bordo (simulatore NMEA attivo)' : real ? 'Core di bordo' : 'Core di bordo (stato del simulatore non verificato)';
 });
 
 // MOB e allarmi (anche nelle altre pagine). "Mostra" porta la carta sul punto MOB.

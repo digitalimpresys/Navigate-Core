@@ -96,14 +96,20 @@ export function initSafety(opts = {}) {
   }
 
   // ---------- Stato dal core ----------
-  const vals = {};
+  const vals = {}, at = {};
   let lastMsg = 0, connected = false, everConnected = false;
   function apply(msg) {
     if (msg.type === 'snapshot') for (const k of Object.keys(vals)) delete vals[k];
-    if (msg.values) Object.assign(vals, msg.values);
-    lastMsg = Date.now();
+    const now = Date.now();
+    for (const [k, v] of Object.entries(msg.values || {})) { vals[k] = v; at[k] = now; }
+    lastMsg = now;
     render();
   }
+  // Posizione della barca solo se aggiornata (e con il core collegato).
+  const boatPos = () => {
+    const p = vals['nav.position'];
+    return p && Number.isFinite(p.lat) && Date.now() - (at['nav.position'] || 0) <= STALE_MS && !offline() ? p : null;
+  };
   if (core) {
     let retry = 1000;
     const open = () => {
@@ -124,15 +130,20 @@ export function initSafety(opts = {}) {
   function active() {
     const out = [];
     const mob = vals['alarm.mob'];
-    if (mob) {
-      const p = vals['nav.position'];
+    if (mob?.unknown) {
+      out.push({ id: 'mob', level: 'mob', title: 'STATO MOB SCONOSCIUTO',
+        text: 'il core non riesce a leggere lo stato dell\'uomo a mare salvato: controlla a bordo, poi chiudi', btns: [['mute', 'Silenzia'], ['mob-clear', 'Chiudi MOB']] });
+    } else if (mob) {
+      const p = boatPos();
       const hasPt = Number.isFinite(mob.lat);
-      const d = hasPt && p && Number.isFinite(p.lat) ? distBrg(p, mob) : null;
+      const d = hasPt && p ? distBrg(p, mob) : null;
       const min = Math.max(0, Math.floor((Date.now() - mob.t) / 60000));
       let text = `premuto alle ${hms(mob.t)} (${min} min fa)`;
       if (!hasPt) text += ' · <b>POSIZIONE NON DISPONIBILE</b>: annota l\'ora e non perdere di vista la persona';
       else if (d) text += ` · <b>${fmtDist(d.m)}</b> · rotta <b>${String(Math.round(d.brg) % 360).padStart(3, '0')}°</b>`;
-      if (hasPt && mob.fixAgeMs > 10000) text += ` · <b>posizione di ${fmtAge(mob.fixAgeMs)} prima</b>: può non essere il punto della caduta`;
+      else text += ' · <b>POSIZIONE BARCA NON AGGIORNATA</b>: distanza e rotta non disponibili';
+      if (hasPt && mob.fixAgeMs > 120000) text += ` · <b>ultima posizione nota, di ${fmtAge(mob.fixAgeMs)} prima</b>: non è il punto della caduta, non impostata come destinazione`;
+      else if (hasPt && mob.fixAgeMs > 10000) text += ` · <b>posizione di ${fmtAge(mob.fixAgeMs)} prima</b>: può non essere il punto della caduta`;
       if (mob.presses > 1) text += ` · ${mob.presses - 1} punt${mob.presses > 2 ? 'i' : 'o'} in più`;
       out.push({ id: 'mob', level: 'mob', title: 'UOMO A MARE', text, btns: [hasPt ? ['show', 'Mostra'] : null, ['mute', 'Silenzia'], ['mob-clear', 'Chiudi MOB']].filter(Boolean) });
     }
@@ -141,6 +152,7 @@ export function initSafety(opts = {}) {
       out.push({
         id: 'anchor', level: 'bad', title: 'ANCORA',
         text: an.reason === 'gps' ? 'posizione GPS persa: il core non può controllare l\'ancora'
+          : an.reason === 'unknown' ? 'il core non riesce a leggere lo stato dell\'ancora salvato: cala o salpa di nuovo'
           : `la barca è a <b>${Math.round(an.distance)} m</b> dall'ancora (raggio ${Math.round(an.radius)} m)`,
         btns: [['anchor', 'Apri Ancora'], ['mute', 'Silenzia']],
       });
@@ -150,11 +162,21 @@ export function initSafety(opts = {}) {
     return out;
   }
 
+  // MOB premuto ma non confermato dal core: allarme locale finché non riesce o lo si chiude.
+  let pending = null;
+  try { pending = JSON.parse(localStorage.getItem('nc.mobPending') || 'null'); } catch { /* ignorato */ }
+  const savePending = () => { try { if (pending) localStorage.setItem('nc.mobPending', JSON.stringify(pending)); else localStorage.removeItem('nc.mobPending'); } catch { /* ignorato */ } };
+
   function render() {
     const now = Date.now();
     const off = offline();
     if (!off) shown = active();
     const list = [...shown];
+    if (pending) {
+      list.unshift({ id: 'mob-local', level: 'mob', title: 'MOB NON CONFERMATO DAL CORE',
+        text: `premuto alle ${hms(pending.t)}${pending.error ? ` (${esc(pending.error)})` : ''} · annota l'ora, non perdere di vista la persona, usa le procedure di bordo`,
+        btns: [['mob-retry', pending.busy ? 'Invio…' : 'Riprova'], ['mute', 'Silenzia'], ['mob-local-close', 'Chiudi avviso']] });
+    }
     if (off) {
       list.unshift({ id: 'offline', level: 'offline', title: 'CORE SCOLLEGATO',
         text: shown.length ? 'gli allarmi qui sotto sono l\'ultimo stato noto, non aggiornato' : 'stato di MOB, ancora e collisione non aggiornato', btns: [['mute', 'Silenzia']] });
@@ -173,7 +195,7 @@ export function initSafety(opts = {}) {
     }).join('');
     document.body.classList.toggle('mob-active', list.some((a) => a.id === 'mob'));
     for (const a of list) {
-      const s = SOUNDS[a.id];
+      const s = SOUNDS[a.id === 'mob-local' ? 'mob' : a.id];
       if (!s) continue;
       if (!seen[a.id]) { seen[a.id] = true; lastSound[a.id] = 0; }
       if (silenced[a.id] > now || now - (lastSound[a.id] || 0) < s.every) continue;
@@ -193,6 +215,8 @@ export function initSafety(opts = {}) {
     if (k === 'show') { if (opts.showMob) opts.showMob(vals['alarm.mob']); else location.href = 'nav.html#mob'; }
     if (k === 'anchor') { if (opts.openApp) opts.openApp('anchor'); else location.href = 'nav.html?app=anchor'; }
     if (k === 'mob-clear') await clearMob();
+    if (k === 'mob-retry' && pending && !pending.busy) await sendMob(pending);
+    if (k === 'mob-local-close' && await confirmBox('Chiudere l\'avviso? Il MOB NON è registrato nel core.', 'Chiudi avviso')) { pending = null; savePending(); }
     render();
   });
   setInterval(render, 1000);
@@ -210,31 +234,42 @@ export function initSafety(opts = {}) {
   }
 
   // ---------- Pulsante MOB ----------
-  btn.addEventListener('click', async () => {
-    audio();
-    const now = Date.now();
-    if (!core) { notice('MOB non disponibile', 'Questo schermo non è collegato al core di bordo.', 'dlg-alarm'); return; }
-    if (vals['alarm.mob'] && !offline()
-      && !(await confirmBox('MOB già attivo. Segnalare un\'ALTRA persona in acqua? Il primo punto resta quello da raggiungere.', 'Altra persona'))) return;
-    btn.disabled = true;
+  // Ogni pressione ha un id: se la rete cade e si riprova, il core non crea un punto in più.
+  const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  async function sendMob(req) {
+    req.busy = true; render();
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 4000);
     try {
       const r = await fetch(`${core.http}/api/v1/mob`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: `MOB ${new Date(now).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}` }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctl.signal,
+        body: JSON.stringify({ id: req.id, name: `MOB ${new Date(req.t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}` }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) throw new Error(j.error || `errore ${r.status}`);
+      if (pending?.id === req.id) { pending = null; savePending(); }
       if (j.first) {
-        if (opts.showMob && Number.isFinite(j.mob?.lat)) opts.showMob(j.mob);
-        else if (!opts.showMob) location.href = 'nav.html#mob';
+        if (opts.showMob) { if (Number.isFinite(j.mob?.lat)) opts.showMob(j.mob); } else location.href = 'nav.html#mob';
       }
     } catch (err) {
-      tones(SOUNDS.mob.seq);
-      notice('MOB NON REGISTRATO', `${esc(err.message === 'Failed to fetch' ? 'Il core non risponde' : err.message)}.<br>Annota l'ora: <b>${hms(now)}</b>, non perdere di vista la persona e usa le procedure di bordo.`, 'dlg-alarm');
+      req.error = err.name === 'AbortError' ? 'il core non risponde' : err.message === 'Failed to fetch' ? 'core non raggiungibile' : err.message;
+      pending = req; savePending();
     } finally {
-      btn.disabled = false;
+      clearTimeout(timer);
+      req.busy = false;
+      render();
     }
+  }
+
+  btn.addEventListener('click', async () => {
+    audio();
+    if (!core) { notice('MOB non disponibile', 'Questo schermo non è collegato al core di bordo.', 'dlg-alarm'); return; }
+    if (pending) { if (!pending.busy) await sendMob(pending); return; }
+    if (vals['alarm.mob'] && !vals['alarm.mob'].unknown && !offline()
+      && !(await confirmBox('MOB già attivo. Segnalare un\'ALTRA persona in acqua? Il primo punto resta quello da raggiungere.', 'Altra persona'))) return;
+    await sendMob({ id: newId(), t: Date.now() });
   });
+  if (pending && core) setTimeout(() => sendMob(pending), 1500);
 
   render();
   return { values: vals };

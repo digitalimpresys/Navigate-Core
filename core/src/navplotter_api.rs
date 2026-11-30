@@ -92,11 +92,15 @@ async fn config_post(State(app): State<NavApp>, RawQuery(q): RawQuery, body: Byt
 }
 
 async fn userdata_get(State(app): State<NavApp>) -> Response {
-    let body = app.userdata.load();
-    let body = if body.is_empty() {
-        "{}".to_string()
-    } else {
-        body
+    let body = match app.userdata.load() {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": format!("waypoint e rotte illeggibili sul core: {e}") })),
+            )
+                .into_response();
+        }
     };
     (
         [
