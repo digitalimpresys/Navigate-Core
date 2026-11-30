@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
@@ -63,6 +63,9 @@ impl Default for NodeSettings {
 /// Il collegamento con il modem: pronto dopo READY, coda dei pacchetti da trasmettere.
 pub struct ModemLink {
     pub ready: AtomicBool,
+    /// Quando è partito l'ultimo TX ancora senza risposta (ms, 0 = nessuno): se la Heltec
+    /// non risponde entro pochi secondi non sta più accettando comandi e la porta va riaperta.
+    pub tx_waiting_ms: AtomicU64,
     pub info: Mutex<String>,
     tx: mpsc::UnboundedSender<Vec<u8>>,
 }
@@ -73,6 +76,7 @@ impl ModemLink {
         (
             Arc::new(Self {
                 ready: AtomicBool::new(false),
+                tx_waiting_ms: AtomicU64::new(0),
                 info: Mutex::new(String::new()),
                 tx,
             }),

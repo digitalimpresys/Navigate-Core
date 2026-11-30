@@ -18,6 +18,11 @@ const RETRY: Duration = Duration::from_secs(3);
 const TCP_IDLE: Duration = Duration::from_secs(30);
 const MAX_LINE: usize = 512;
 const MODEM_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Tempo massimo per la risposta a un TX (TXOK, TXERR, BUSY, DUTY): un pacchetto pieno sta in
+/// aria meno di un secondo.
+const MODEM_TX_REPLY_MS: u64 = 5_000;
+/// Tempo massimo per il READY dopo l'apertura della porta.
+const MODEM_READY_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Stato di una sorgente, mostrato in Impostazioni e su /api/v1/info.
 #[derive(Default)]
@@ -92,6 +97,7 @@ impl Input {
                     .nth(2)
                     .and_then(|h| u32::from_str_radix(h, 16).ok());
                 *link.info.lock().unwrap() = text.to_string();
+                link.tx_waiting_ms.store(0, Ordering::Relaxed);
                 let mut n = node.lock().unwrap();
                 // La scheda si è riavviata da sola: la risposta a un TX non arriverà più.
                 n.on_tx_done(false);
@@ -112,13 +118,15 @@ impl Input {
                     .on_packet(&data, rssi, crate::lora::mono());
             }
         } else if text == "TXOK" {
-            if let Some((node, _)) = lora {
+            if let Some((node, link)) = lora {
+                link.tx_waiting_ms.store(0, Ordering::Relaxed);
                 node.lock().unwrap().on_tx_done(true);
             }
         } else if text.starts_with("TXERR") || text.starts_with("BUSY") || text.starts_with("DUTY")
         {
             info!("{}: {text}", self.source.name);
-            if let Some((node, _)) = lora {
+            if let Some((node, link)) = lora {
+                link.tx_waiting_ms.store(0, Ordering::Relaxed);
                 node.lock().unwrap().on_tx_done(false);
             }
         }
@@ -283,22 +291,42 @@ async fn run_modem(
                 // DTR e RTS bassi: sulla V4 riavvierebbero l'ESP32-S3 (o lo fermerebbero nel bootloader).
                 let _ = port.write_data_terminal_ready(false);
                 let _ = port.write_request_to_send(false);
+                // Una seconda maniglia della porta per svuotarla prima di chiuderla: con dati non
+                // consegnati la chiusura aspetterebbe fino a 30 s.
+                let flusher = port.try_clone().ok();
+                // Pacchetti rimasti in coda da un collegamento precedente: ormai vecchi, non si mandano.
+                while tx_queue.try_recv().is_ok() {}
+                link.tx_waiting_ms.store(0, Ordering::Relaxed);
                 input.set_connected(true, None);
                 let (reader, mut writer) = tokio::io::split(port);
                 let read = read_lines_with(reader, None, |l| input.modem_line(l));
                 let write = async {
-                    let mut ask = tokio::time::interval(Duration::from_secs(3));
+                    let opened = tokio::time::Instant::now();
+                    let mut tick = tokio::time::interval(Duration::from_secs(1));
+                    let mut n = 0u32;
                     loop {
                         tokio::select! {
-                            _ = ask.tick() => {
-                                // Finché non arriva READY si chiede alla scheda di presentarsi.
-                                if !link.ready.load(Ordering::Relaxed) && let Err(e) = write_modem(&mut writer, b"INFO\n").await {
-                                    return e;
+                            _ = tick.tick() => {
+                                n += 1;
+                                if !link.ready.load(Ordering::Relaxed) {
+                                    if opened.elapsed() > MODEM_READY_TIMEOUT {
+                                        return "la Heltec non risponde (nessun READY)".to_string();
+                                    }
+                                    // Finché non arriva READY si chiede alla scheda di presentarsi.
+                                    if n % 3 == 1 && let Err(e) = write_modem(&mut writer, b"INFO\n").await {
+                                        return e;
+                                    }
+                                }
+                                let sent = link.tx_waiting_ms.load(Ordering::Relaxed);
+                                if sent != 0 && now_ms().saturating_sub(sent) > MODEM_TX_REPLY_MS {
+                                    return "la Heltec non risponde ai comandi (TX senza risposta)".to_string();
                                 }
                             }
                             pkt = tx_queue.recv() => {
                                 let Some(pkt) = pkt else { return "coda chiusa".to_string() };
                                 let line = format!("TX {}\n", pkt.iter().map(|b| format!("{b:02X}")).collect::<String>());
+                                // Conta dal primo TX ancora senza risposta: i successivi non azzerano l'attesa.
+                                let _ = link.tx_waiting_ms.compare_exchange(0, now_ms().max(1), Ordering::Relaxed, Ordering::Relaxed);
                                 if let Err(e) = write_modem(&mut writer, line.as_bytes()).await {
                                     return e;
                                 }
@@ -306,9 +334,20 @@ async fn run_modem(
                         }
                     }
                 };
-                let err = tokio::select! { e = read => e, e = write => e };
+                tokio::pin!(read, write);
+                let err = tokio::select! { e = &mut read => e, e = &mut write => e };
+                warn!("{}: {path}: {err}", input.source.name);
                 link.ready.store(false, Ordering::Relaxed);
+                link.tx_waiting_ms.store(0, Ordering::Relaxed);
+                if let Some((node, _)) = input.lora.as_ref() {
+                    // La risposta all'eventuale TX in corso non arriverà più.
+                    node.lock().unwrap().on_tx_done(false);
+                }
                 input.set_connected(false, Some(format!("{path}: {err}")));
+                // Si buttano i comandi non consegnati, poi la porta si chiude subito.
+                if let Some(f) = &flusher {
+                    let _ = f.clear(tokio_serial::ClearBuffer::Output);
+                }
             }
             Err(e) => input.set_connected(false, Some(format!("{path}: {e}"))),
         }
