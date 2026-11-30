@@ -1,6 +1,7 @@
 // Pagina di avvio: barca 3D, luci di navigazione e accesso alla plancia.
 
 import * as store from './store.js';
+import { initKioskExit } from './kiosk.js';
 import { initTheme, onTheme } from './theme.js';
 import { createBoat3D, LIGHTS, MODES } from './boat3d.js';
 import { startElectricalMock } from './electrical-source.js';
@@ -40,6 +41,7 @@ const boat = createBoat3D($('#boat3d'), {
 });
 
 initTheme();
+initKioskExit();
 onTheme((t) => boat.setTheme(t));
 boat.setTheme(document.documentElement.dataset.theme);
 

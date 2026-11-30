@@ -3,9 +3,11 @@ Description=Navigate Core - interfaccia web (fase 0)
 After=network.target
 
 [Service]
-# Fase 0: server statico. In fase 1 sarà sostituito dal core, che servirà anche la UI.
-ExecStart=/usr/bin/python3 -m http.server @PORT@ --bind 0.0.0.0 --directory /opt/navigate-core/ui
+# Fase 0: file statici + comando "esci al desktop". In fase 1 sarà sostituito dal core.
+ExecStart=/usr/bin/python3 /opt/navigate-core/navigate-ui-server.py --port @PORT@ --dir /opt/navigate-core/ui
 DynamicUser=yes
+RuntimeDirectory=navigate
+RuntimeDirectoryMode=0755
 Restart=always
 RestartSec=2
 ProtectSystem=strict

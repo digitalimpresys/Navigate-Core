@@ -1,6 +1,7 @@
 // Pannello elettrico: strumenti (amperometro, voltmetro), selettore batterie e 32 circuiti.
 
 import * as store from './store.js';
+import { initKioskExit } from './kiosk.js';
 import { initTheme } from './theme.js';
 import { BOARDS, ICONS, displayName } from './circuits.js';
 import { startElectricalMock } from './electrical-source.js';
@@ -9,6 +10,7 @@ const $ = (s) => document.querySelector(s);
 const g = store.get;
 
 initTheme();
+initKioskExit();
 const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); };
 tick(); setInterval(tick, 10000);
 

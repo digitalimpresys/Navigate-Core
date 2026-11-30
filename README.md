@@ -41,14 +41,14 @@ cd navigate-core
 sudo reboot
 ```
 
-Lo script installa il servizio `navigate-ui` (server web sulla porta 8080, parte al boot),
+Lo script installa il servizio `navigate-ui` (server web sulla porta 8080, parte al boot, con il comando locale "esci al desktop"),
 attiva il login automatico al desktop, tiene lo schermo sempre acceso e apre Chromium a
 schermo intero sulla pagina di avvio a ogni accensione. Se Chromium va in crash si riapre da solo; se lo chiudi con Alt+F4 resta chiuso e torni al desktop.
 
 | Operazione | Comando |
 |---|---|
 | Aggiornare dopo `git pull` | `./deploy/raspberry-pi/install.sh` |
-| Uscire dal kiosk (fino al prossimo avvio) | `Alt+F4`, oppure `/opt/navigate-core/navigate-kiosk.sh stop` da SSH |
+| Uscire dal kiosk (fino al prossimo avvio) | Plancia > Impostazioni > **Esci al desktop**, oppure tieni premuto il logo Navigate per 1,5 s; da SSH `/opt/navigate-core/navigate-kiosk.sh stop` |
 | Riaprire il kiosk | menu del desktop > **Navigate Core** |
 | Stato del server | `systemctl status navigate-ui` |
 | Togliere l'avvio automatico | `./deploy/raspberry-pi/uninstall.sh` |
@@ -87,7 +87,7 @@ ui/js/home.js          logica della pagina di avvio
 ui/js/circuits.js      circuiti del quadro: canali A1–A16 e B1–B16, valori predefiniti
 ui/js/electrical-source.js  quadro elettrico simulato (elec.*, lights.nav.*)
 ui/vendor/three/       three.js r170 (MIT), incluso per l'uso offline
-deploy/raspberry-pi/   installazione e avvio automatico in modalità kiosk
+deploy/raspberry-pi/   installazione, server dell'interfaccia e avvio automatico in modalità kiosk
 ui/js/chart.js         carta semplificata (sarà MapLibre in fase 3)
 ui/js/world.js         geografia della simulazione
 ui/js/units.js         conversioni SI → nodi/gradi/miglia

@@ -8,6 +8,8 @@ PORT="${NAVIGATE_PORT:-8080}"
 URL="${NAVIGATE_URL:-http://localhost:$PORT/}"
 STOP_FLAG="${XDG_RUNTIME_DIR:-/tmp}/navigate-kiosk.stop"
 PROFILE="$HOME/.config/navigate-kiosk"
+# Scritto dal server quando si tocca "Esci al desktop" nell'interfaccia.
+EXIT_FILE="${NAVIGATE_EXIT_FILE:-/run/navigate/kiosk-exit}"
 
 if [ "${1:-}" = "stop" ]; then
   touch "$STOP_FLAG"
@@ -38,6 +40,7 @@ while [ ! -f "$STOP_FLAG" ]; do
     sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$PREFS"
   fi
 
+  STARTED="$(date +%s)"
   # 9>&- : Chromium (e il suo crashpad, che resta attivo dopo la chiusura) non deve
   # ereditare il lock, altrimenti il kiosk non si riapre più dal menu.
   "$CHROMIUM" \
@@ -53,10 +56,23 @@ while [ ! -f "$STOP_FLAG" ]; do
     --check-for-update-interval=31536000 \
     --password-store=basic \
     --ozone-platform-hint=auto \
-    >/dev/null 2>&1 9>&-
+    >/dev/null 2>&1 9>&- &
+  pid=$!
+
+  # Pulsante "Esci al desktop": il server aggiorna EXIT_FILE, qui si chiude Chromium.
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ -f "$EXIT_FILE" ] && [ "$(stat -c %Y "$EXIT_FILE")" -ge "$STARTED" ]; then
+      touch "$STOP_FLAG"
+      kill "$pid" 2>/dev/null
+      break
+    fi
+    sleep 1
+  done
+  wait "$pid"
   code=$?
 
   # Uscita normale (Alt+F4 o chiusura): non si riapre.
   [ "$code" -eq 0 ] && break
+  [ -f "$STOP_FLAG" ] && break
   sleep 2
 done

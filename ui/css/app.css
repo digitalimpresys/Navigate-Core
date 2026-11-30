@@ -507,3 +507,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .osk.osk-num .osk-key { max-width: none; }
 /* Spazio in fondo alla pagina perché il campo attivo resti visibile sopra la tastiera */
 body.osk-open .setup-list { padding-bottom: 340px; }
+
+/* ---------- Uscita al desktop ---------- */
+.brand { cursor: default; border-radius: 12px; padding: 4px 6px; margin-left: -6px; transition: background 1.5s linear; }
+.brand.pressing { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.kiosk-dialog {
+  position: fixed; inset: 0; z-index: 200;
+  display: none; place-items: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+.kiosk-dialog.open { display: grid; }
+.kd-box { width: min(520px, calc(100% - 32px)); border-radius: 24px; padding: 24px; }
+.kd-box h2 { margin: 0 0 8px; font-weight: 600; }
+.kd-box p { margin: 0 0 20px; color: var(--text-2); line-height: 1.45; }
+.kd-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.kd-btns button { min-height: 60px; border-radius: 16px; border: 1px solid var(--line); background: var(--panel); font-size: 17px; }
+.kd-btns .kd-ok { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.set-btn { min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 15px; }

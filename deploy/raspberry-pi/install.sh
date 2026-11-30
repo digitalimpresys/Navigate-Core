@@ -48,6 +48,7 @@ sudo cp -r "$REPO/ui" "$PREFIX/ui.new"
 sudo rm -rf "$PREFIX/ui"
 sudo mv "$PREFIX/ui.new" "$PREFIX/ui"
 sudo install -m 755 "$HERE/navigate-kiosk.sh" "$PREFIX/navigate-kiosk.sh"
+sudo install -m 755 "$HERE/navigate-ui-server.py" "$PREFIX/navigate-ui-server.py"
 
 say "Servizio navigate-ui (porta $PORT)"
 sed "s/@PORT@/$PORT/g" "$HERE/navigate-ui.service" | sudo tee /etc/systemd/system/navigate-ui.service >/dev/null
@@ -133,7 +134,8 @@ cat <<MSG
 Fatto. Al prossimo riavvio il Raspberry andrà direttamente sull'infotainment:
     sudo reboot
 
-Per uscire dalla modalità kiosk:   Alt+F4 (si torna al desktop)
+Per uscire dalla modalità kiosk:   Impostazioni > Esci al desktop, oppure tieni premuto
+                                   il logo Navigate in alto a sinistra (o Alt+F4)
 Per riaprirla:                     menu > Navigate Core
 Per togliere l'avvio automatico:   ./deploy/raspberry-pi/uninstall.sh
 MSG

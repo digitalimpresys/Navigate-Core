@@ -6,6 +6,7 @@ import { createBoat } from './boat.js';
 import { createChart } from './chart.js';
 import { startMock } from './mock-source.js';
 import { connectWebSocket } from './ws-source.js';
+import { initKioskExit } from './kiosk.js';
 
 const $ = (s) => document.querySelector(s);
 const g = store.get;
@@ -27,6 +28,8 @@ const params = new URLSearchParams(location.search);
 let savedTheme = null;
 try { savedTheme = localStorage.getItem('nc.theme'); } catch { /* ignorato */ }
 setTheme(params.get('theme') || savedTheme || 'night');
+
+initKioskExit();
 
 // ---------- Dock / app ----------
 function openApp(name) {
