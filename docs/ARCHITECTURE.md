@@ -327,7 +327,7 @@ navigate-core/
 | **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, logbook SQLite | Navigazione su rotta con DTW/BTW/ETA/XTE |
 | **4** | Telecamere RTSP → WebRTC, vista griglia e singola | Video a bassa latenza sullo schermo touch |
 | **5** | Allarmi (fondale, ancora, AIS CPA/TCPA, batteria), AIS su carta | Allarme ancora funzionante in rada |
-| **6** | Kiosk di produzione: avvio diretto, overlayfs, aggiornamenti, temi | Accensione → UI in < 30 s, robusto ai blackout |
+| **6** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout |
 | **7** | Integrazioni: autopilota (con conferma), meteo GRIB, polari e laylines | Da definire |
 
 Ogni fase si chiude con una prova a bordo (o con un simulatore NMEA che riproduce log reali).

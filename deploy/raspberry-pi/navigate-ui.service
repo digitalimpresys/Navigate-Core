@@ -1,0 +1,17 @@
+[Unit]
+Description=Navigate Core - interfaccia web (fase 0)
+After=network.target
+
+[Service]
+# Fase 0: server statico. In fase 1 sarà sostituito dal core, che servirà anche la UI.
+ExecStart=/usr/bin/python3 -m http.server @PORT@ --bind 0.0.0.0 --directory /opt/navigate-core/ui
+DynamicUser=yes
+Restart=always
+RestartSec=2
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

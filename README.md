@@ -30,11 +30,27 @@ Si apre la **pagina di avvio** con la barca 3D (trascina per ruotare, pizzica pe
 e le luci di navigazione; il pulsante **Plancia** porta alla schermata di navigazione
 (`nav.html`). Da un tablet sulla stessa rete Wi-Fi: `http://<ip-del-raspberry>:8080`.
 
-Su Raspberry Pi a schermo intero:
+## Avvio automatico su Raspberry Pi
+
+Per far partire il Raspberry direttamente sull'infotainment (Raspberry Pi OS Bookworm con desktop):
 
 ```bash
-chromium --kiosk --noerrdialogs --disable-infobars http://localhost:8080
+git clone https://github.com/digitalimpresys/navigate-core.git
+cd navigate-core
+./deploy/raspberry-pi/install.sh
+sudo reboot
 ```
+
+Lo script installa il servizio `navigate-ui` (server web sulla porta 8080, parte al boot),
+attiva il login automatico al desktop, tiene lo schermo sempre acceso e apre Chromium a
+schermo intero sulla pagina di avvio a ogni accensione. Se Chromium si chiude, si riapre da solo.
+
+| Operazione | Comando |
+|---|---|
+| Aggiornare dopo `git pull` | `./deploy/raspberry-pi/install.sh` |
+| Uscire dal kiosk (fino al prossimo avvio) | `/opt/navigate-core/navigate-kiosk.sh stop` |
+| Stato del server | `systemctl status navigate-ui` |
+| Togliere l'avvio automatico | `./deploy/raspberry-pi/uninstall.sh` |
 
 Parametri utili nell'indirizzo:
 
@@ -66,6 +82,7 @@ ui/js/boat3d.js        barca a vela 3D e luci COLREG (three.js)
 ui/js/home.js          logica della pagina di avvio
 ui/js/lights-source.js stato simulato delle luci (lights.nav.*)
 ui/vendor/three/       three.js r170 (MIT), incluso per l'uso offline
+deploy/raspberry-pi/   installazione e avvio automatico in modalità kiosk
 ui/js/chart.js         carta semplificata (sarà MapLibre in fase 3)
 ui/js/world.js         geografia della simulazione
 ui/js/units.js         conversioni SI → nodi/gradi/miglia
