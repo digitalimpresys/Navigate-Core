@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
@@ -17,6 +17,7 @@ const RETRY: Duration = Duration::from_secs(3);
 /// Un gateway TCP che tace così a lungo è considerato perso: si riconnette.
 const TCP_IDLE: Duration = Duration::from_secs(30);
 const MAX_LINE: usize = 512;
+const MODEM_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Stato di una sorgente, mostrato in Impostazioni e su /api/v1/info.
 #[derive(Default)]
@@ -259,7 +260,6 @@ async fn run_modem(
     device: String,
     mut tx_queue: mpsc::UnboundedReceiver<Vec<u8>>,
 ) {
-    use tokio::io::AsyncWriteExt;
     use tokio_serial::{SerialPort, SerialPortBuilderExt};
     let link = input
         .lora
@@ -292,15 +292,15 @@ async fn run_modem(
                         tokio::select! {
                             _ = ask.tick() => {
                                 // Finché non arriva READY si chiede alla scheda di presentarsi.
-                                if !link.ready.load(Ordering::Relaxed) && writer.write_all(b"INFO\n").await.is_err() {
-                                    return "scrittura sulla porta non riuscita".to_string();
+                                if !link.ready.load(Ordering::Relaxed) && let Err(e) = write_modem(&mut writer, b"INFO\n").await {
+                                    return e;
                                 }
                             }
                             pkt = tx_queue.recv() => {
                                 let Some(pkt) = pkt else { return "coda chiusa".to_string() };
                                 let line = format!("TX {}\n", pkt.iter().map(|b| format!("{b:02X}")).collect::<String>());
-                                if writer.write_all(line.as_bytes()).await.is_err() {
-                                    return "scrittura sulla porta non riuscita".to_string();
+                                if let Err(e) = write_modem(&mut writer, line.as_bytes()).await {
+                                    return e;
                                 }
                             }
                         }
@@ -313,6 +313,16 @@ async fn run_modem(
             Err(e) => input.set_connected(false, Some(format!("{path}: {e}"))),
         }
         tokio::time::sleep(RETRY).await;
+    }
+}
+
+/// Una riga verso la Heltec, con un tempo massimo: una scheda che non accetta più comandi
+/// non deve fermare la coda di trasmissione (la porta viene chiusa e riaperta).
+async fn write_modem<W: AsyncWrite + Unpin>(writer: &mut W, data: &[u8]) -> Result<(), String> {
+    match tokio::time::timeout(MODEM_WRITE_TIMEOUT, writer.write_all(data)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(format!("scrittura sulla porta non riuscita: {e}")),
+        Err(_) => Err("la Heltec non accetta comandi (scrittura bloccata)".to_string()),
     }
 }
 
