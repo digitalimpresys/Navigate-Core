@@ -15,6 +15,9 @@ use std::time::Duration;
 
 /// Un waypoint di una rotta conta come raggiunto entro questa distanza (0,05 NM, come NavPlotter).
 pub const ARRIVAL_M: f64 = 0.05 * 1852.0;
+/// Cerchio di arrivo con la posizione simulata (prova di rotta, simulatore NMEA): più piccolo,
+/// così al tavolo la barca arriva vicino al waypoint prima di girare (scelta di Gianni, 50 m).
+pub const SIM_ARRIVAL_M: f64 = 50.0;
 const EARTH_R: f64 = 6_371_000.0;
 
 /// Waypoint e rotte salvati: su file nella cartella dati, altrimenti in memoria.
@@ -172,6 +175,15 @@ fn wp_of(ud: &Value, id: &Value) -> Option<(String, LatLon)> {
 /// Cosa pubblicare per la posizione `pos`; se si arriva a un waypoint della rotta seguita,
 /// anche i dati aggiornati (destinazione = waypoint successivo) da salvare.
 pub fn compute(ud: &Value, pos: LatLon) -> (Vec<(&'static str, Value)>, Option<Value>) {
+    compute_with(ud, pos, ARRIVAL_M)
+}
+
+/// Come `compute`, con il raggio del cerchio di arrivo (pubblicato in `route.nextWp.arrivalM`).
+pub fn compute_with(
+    ud: &Value,
+    pos: LatLon,
+    arrival_m: f64,
+) -> (Vec<(&'static str, Value)>, Option<Value>) {
     // Ciò che non c'è si pubblica come null, così gli schermi lo tolgono subito.
     let none = |keys: &[&'static str]| keys.iter().map(|k| (*k, Value::Null)).collect::<Vec<_>>();
     const ROUTE: [&str; 3] = ["route.xte", "route.remaining", "route.active"];
@@ -210,12 +222,12 @@ pub fn compute(ud: &Value, pos: LatLon) -> (Vec<(&'static str, Value)>, Option<V
     // Arrivati a un waypoint della rotta: si passa al successivo (l'ultimo resta destinazione).
     if let Some(i) = idx
         && i + 1 < legs.len()
-        && dist_brg(pos, legs[i].2).0 <= ARRIVAL_M
+        && dist_brg(pos, legs[i].2).0 <= arrival_m
     {
         let mut next = ud.clone();
         next["dest"] = legs[i + 1].0.clone();
         next["leg"] = json!(i + 1);
-        let (o, _) = compute(&next, pos);
+        let (o, _) = compute_with(&next, pos, arrival_m);
         return (o, Some(next));
     }
 
@@ -223,7 +235,7 @@ pub fn compute(ud: &Value, pos: LatLon) -> (Vec<(&'static str, Value)>, Option<V
         return (none(&ALL), None);
     };
     let (dtw, btw) = dist_brg(pos, to);
-    let mut wp = json!({ "name": name, "lat": to.lat, "lon": to.lon });
+    let mut wp = json!({ "name": name, "lat": to.lat, "lon": to.lon, "arrivalM": arrival_m });
     if let Some(i) = idx {
         wp["index"] = json!(i);
         let x = if i > 0 {
@@ -324,7 +336,7 @@ fn nav_loop(bus: &Arc<Bus>, store: &Arc<UserStore>) {
                 let mut u = ud.clone();
                 u["dest"] = dest.clone();
                 u["leg"] = leg.clone();
-                let (out, changed) = compute(&u, LatLon { lat, lon });
+                let (out, changed) = compute_with(&u, LatLon { lat, lon }, SIM_ARRIVAL_M);
                 if let Some(next) = changed {
                     *dest = next["dest"].clone();
                     *leg = next["leg"].clone();
@@ -420,6 +432,28 @@ mod tests {
         );
         assert_eq!(changed.unwrap()["dest"], json!(3));
         assert_eq!(get(&o, "route.nextWp")["name"], json!("C"));
+    }
+
+    #[test]
+    fn simulation_uses_a_smaller_arrival_circle() {
+        // 70 m a nord di B: dentro i 93 m della navigazione vera, fuori dai 50 m della prova
+        let pos = LatLon {
+            lat: 43.75 + 70.0 / 111_320.0,
+            lon: 10.30,
+        };
+        assert!(compute(&ud(), pos).1.is_some());
+        let (o, changed) = compute_with(&ud(), pos, SIM_ARRIVAL_M);
+        assert!(changed.is_none());
+        assert_eq!(get(&o, "route.nextWp")["name"], json!("B"));
+        assert_eq!(get(&o, "route.nextWp")["arrivalM"], json!(50.0));
+        let near = LatLon {
+            lat: 43.75 + 40.0 / 111_320.0,
+            lon: 10.30,
+        };
+        assert_eq!(
+            compute_with(&ud(), near, SIM_ARRIVAL_M).1.unwrap()["dest"],
+            json!(3)
+        );
     }
 
     #[test]

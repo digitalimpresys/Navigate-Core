@@ -370,7 +370,7 @@ export function createRoutesView(root, { mapEl }) {
     map.update({
       own: p ? { lat: p.lat, lon: p.lon, heading: store.get('nav.heading') ?? store.get('nav.headingMagnetic'), cog: store.get('nav.cog'), sog: store.get('nav.sog'), stale: false } : null,
       targets: store.get('ais.targets') || [],
-      wps: ud.wps, dest: liveDest(r),
+      wps: ud.wps, dest: liveDest(r), arrivalM: store.get('route.nextWp')?.arrivalM,
       route: r ? routeWps(r) : [],
       track: trk.pts, showTrack: trk.show,
     });

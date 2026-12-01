@@ -19,7 +19,7 @@
 
 use crate::bus::{Bus, FRESH_MS, Source, now_ms};
 use crate::onboard::Onboard;
-use crate::waypoints::{ARRIVAL_M, LatLon, dist_brg};
+use crate::waypoints::{LatLon, SIM_ARRIVAL_M, dist_brg};
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -43,8 +43,8 @@ const STOP_M: f64 = 25.0;
 const REAL_MOVING_MS: f64 = 0.5;
 pub const SPEED_MIN_KN: f64 = 1.0;
 pub const SPEED_MAX_KN: f64 = 12.0;
-/// Al massimo 10×: a 12 nodi sono ~62 m al secondo, meno del raggio di arrivo (92,6 m), così la
-/// navigazione del core (che guarda ogni secondo) vede sempre l'arrivo al waypoint.
+/// Al massimo 10×: a 12 nodi sono ~62 m al secondo. Un waypoint intermedio non si salta
+/// comunque: la barca si ferma sopra finché la navigazione non passa al successivo.
 pub const SCALE_MAX: f64 = 10.0;
 
 /// Movimento vero: almeno `MOVING_READINGS` letture GPS **nuove** e consecutive sopra la soglia,
@@ -152,7 +152,7 @@ fn step(s: &mut Sim, dt: f64) {
     let err = (brg - s.cog + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
         - std::f64::consts::PI;
     // Vicino al punto si punta dritti (niente giri attorno al waypoint).
-    let max = if d < 2.0 * ARRIVAL_M {
+    let max = if d < 2.0 * SIM_ARRIVAL_M {
         std::f64::consts::PI
     } else {
         (TURN_DEG_S * t).to_radians()
@@ -162,6 +162,10 @@ fn step(s: &mut Sim, dt: f64) {
     // Verso l'ultimo punto non si va oltre: al più metà della distanza per passo.
     if s.last {
         m = m.min((d * 0.5).max(1.0));
+    } else if d < 2.0 * SIM_ARRIVAL_M {
+        // Un waypoint intermedio non si salta: ci si ferma sopra finché la navigazione (che
+        // guarda ogni secondo) non passa al successivo.
+        m = m.min(d);
     }
     let dlat = m * s.cog.cos() / 111_320.0;
     let dlon = m * s.cog.sin() / (111_320.0 * s.pos.lat.to_radians().cos().max(0.01));
@@ -674,6 +678,26 @@ mod tests {
             1
         );
         assert!(!stop(&bus, None));
+    }
+
+    #[test]
+    fn an_intermediate_waypoint_is_never_jumped() {
+        let to = LatLon {
+            lat: 43.0,
+            lon: 10.002,
+        }; // ~160 m a est
+        let mut s = sim(to, false);
+        s.cog = std::f64::consts::FRAC_PI_2;
+        s.speed_kn = 12.0;
+        s.scale = 10.0;
+        let mut min = f64::MAX;
+        for _ in 0..40 {
+            step(&mut s, 0.25);
+            min = min.min(dist_brg(s.pos, to).0);
+        }
+        // arriva dentro il cerchio di arrivo della simulazione e ci resta
+        assert!(min < 1.0, "{min}");
+        assert!(dist_brg(s.pos, to).0 < SIM_ARRIVAL_M);
     }
 
     #[test]
