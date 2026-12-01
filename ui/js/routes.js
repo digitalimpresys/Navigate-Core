@@ -357,7 +357,9 @@ export function createRoutesView(root, { mapEl }) {
   function liveDest(r) {
     const nx = store.get('route.nextWp');
     if (!nx || !Number.isFinite(nx.lat)) return ud.dest;
-    if (r && Number.isInteger(nx.index) && r.wps[nx.index] != null) return r.wps[nx.index];
+    // L'indice del core conta solo i waypoint che esistono ancora.
+    const legs = r ? r.wps.filter((id) => ud.wps.some((p) => p.id === id)) : [];
+    if (Number.isInteger(nx.index) && legs[nx.index] != null) return legs[nx.index];
     const w = ud.wps.find((p) => Math.abs(p.lat - nx.lat) < 1e-9 && Math.abs(p.lon - nx.lon) < 1e-9);
     return w ? w.id : ud.dest;
   }

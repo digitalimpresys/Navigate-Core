@@ -3,15 +3,20 @@
 //!
 //! La Heltec accetta un solo giroscopio e `IMU PAIR` lo dimentica **subito**, prima di trovarne
 //! un altro (il primo che trasmette `$PNVIMU`, anche di un'altra barca). Quindi:
-//! - prima si legge il MAC attuale con `IMU?` e lo si salva su disco (`imu-pair.json`);
+//! - serve la cartella dati: prima si legge il MAC attuale con `IMU?`, il montaggio torna "da
+//!   verificare" e il MAC vecchio va su disco (`imu-pair.json`, scrittura sincronizzata);
+//!   solo dopo si manda `IMU PAIR` / `IMU MAC`;
 //! - se si annulla, scade il tempo, il nuovo non manda dati o la Heltec/il core si riavviano a
 //!   metà, si rimette il MAC vecchio con `IMU MAC` e lo si controlla con `IMU?`; se non riesce
-//!   resta in sospeso e si riprova al prossimo READY della Heltec;
-//! - riuscita solo con il MAC confermato da `IMU?` **e** frasi del giroscopio arrivate davvero;
-//! - dopo un cambio il montaggio torna "da verificare".
+//!   si riprova da soli con pause crescenti (e subito dopo ogni READY) finché non riesce;
+//! - un file `imu-pair.json` rovinato è un errore (non "niente in sospeso");
+//! - riuscita solo con il MAC confermato da `IMU?` **e** frasi `$PNVIMU` valide il cui contatore
+//!   avanza per almeno qualche secondo e ancora recenti alla fine;
+//! - durante il cambio le frasi del giroscopio non vanno sugli schermi.
 //!
 //! Una sola operazione alla volta. I comandi passano dalla stessa porta della radio (con lo
-//! stesso tempo massimo di scrittura) e non fermano GPS, LoRa, MOB o allarmi.
+//! stesso tempo massimo di scrittura) e non fermano GPS, LoRa, MOB o allarmi; i file si
+//! scrivono fuori dai thread del server.
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -19,7 +24,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
@@ -28,31 +33,40 @@ use tokio::time::Instant;
 /// Firmware del modem con i comandi IMU.
 const MIN_VERSION: (u32, u32, u32) = (0, 3, 1);
 #[cfg(not(test))]
-const REPLY_TIMEOUT: Duration = Duration::from_secs(3);
-#[cfg(not(test))]
-const PAIR_TIMEOUT: Duration = Duration::from_secs(120);
-#[cfg(not(test))]
-const DATA_TIMEOUT: Duration = Duration::from_secs(15);
-#[cfg(not(test))]
-const READY_SETTLE: Duration = Duration::from_secs(2);
+mod t {
+    use std::time::Duration;
+    pub const REPLY: Duration = Duration::from_secs(3);
+    pub const PAIR: Duration = Duration::from_secs(120);
+    pub const DATA: Duration = Duration::from_secs(15);
+    /// i dati del nuovo devono arrivare per almeno questo tempo
+    pub const DATA_SPAN: Duration = Duration::from_secs(3);
+    pub const DATA_FRESH: Duration = Duration::from_millis(1500);
+    pub const READY_SETTLE: Duration = Duration::from_secs(2);
+    pub const RETRY_BASE: Duration = Duration::from_secs(5);
+    pub const RETRY_MAX: Duration = Duration::from_secs(60);
+    pub const POLL: Duration = Duration::from_millis(100);
+}
 #[cfg(test)]
-const REPLY_TIMEOUT: Duration = Duration::from_millis(400);
-#[cfg(test)]
-const PAIR_TIMEOUT: Duration = Duration::from_millis(1500);
-#[cfg(test)]
-const DATA_TIMEOUT: Duration = Duration::from_millis(800);
-#[cfg(test)]
-const READY_SETTLE: Duration = Duration::from_millis(50);
-/// Frasi del giroscopio da vedere prima di dire "associato".
-const DATA_LINES: u64 = 3;
-const POLL: Duration = Duration::from_millis(100);
+mod t {
+    use std::time::Duration;
+    pub const REPLY: Duration = Duration::from_millis(400);
+    pub const PAIR: Duration = Duration::from_millis(1500);
+    pub const DATA: Duration = Duration::from_millis(1500);
+    pub const DATA_SPAN: Duration = Duration::from_millis(300);
+    pub const DATA_FRESH: Duration = Duration::from_millis(200);
+    pub const READY_SETTLE: Duration = Duration::from_millis(50);
+    pub const RETRY_BASE: Duration = Duration::from_millis(150);
+    pub const RETRY_MAX: Duration = Duration::from_millis(600);
+    pub const POLL: Duration = Duration::from_millis(20);
+}
+/// Frasi `$PNVIMU` diverse da vedere prima di dire "associato".
+const DATA_PACKETS: u32 = 5;
 
 static CMD: Mutex<Option<UnboundedSender<String>>> = Mutex::new(None);
 static ST: Mutex<St> = Mutex::new(St::new());
-static IMU_LINES: AtomicU64 = AtomicU64::new(0);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
-static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 #[derive(Clone, Debug, PartialEq)]
 struct Status {
@@ -65,6 +79,15 @@ struct Status {
     at_ms: u64,
 }
 
+/// Le frasi `$PNVIMU` arrivate dall'inizio del controllo.
+#[derive(Default, Clone, Copy)]
+struct Pnv {
+    n: u32,
+    last_cnt: Option<u64>,
+    first_at: Option<Instant>,
+    last_at: Option<Instant>,
+}
+
 struct St {
     version: Option<String>,
     ready_seq: u64,
@@ -73,6 +96,9 @@ struct St {
     paired: Option<String>,
     paired_seq: u64,
     bad_seq: u64,
+    pnv: Pnv,
+    /// numero dell'operazione (per lo schermo)
+    op: u64,
     /// cosa sta facendo (per lo schermo)
     phase: &'static str,
     message: Option<String>,
@@ -82,6 +108,10 @@ struct St {
     undo: Option<String>,
     /// MAC da rimettere (cambio interrotto), anche dopo un riavvio del core
     restore: Option<String>,
+    /// `imu-pair.json` c'è ma non si legge: non si sa cosa rimettere
+    corrupt: bool,
+    tries: u32,
+    next_try: Option<Instant>,
 }
 
 impl St {
@@ -94,12 +124,22 @@ impl St {
             paired: None,
             paired_seq: 0,
             bad_seq: 0,
+            pnv: Pnv {
+                n: 0,
+                last_cnt: None,
+                first_at: None,
+                last_at: None,
+            },
+            op: 0,
             phase: "idle",
             message: None,
             ok: None,
             at_ms: 0,
             undo: None,
             restore: None,
+            corrupt: false,
+            tries: 0,
+            next_try: None,
         }
     }
 }
@@ -112,44 +152,112 @@ fn now_ms() -> u64 {
     crate::bus::now_ms()
 }
 
-/// All'avvio: un cambio rimasto a metà (core spento durante l'associazione) si sistema al
-/// primo READY della Heltec.
+fn dir() -> Option<PathBuf> {
+    DIR.get().cloned().flatten()
+}
+
+fn pending_path() -> Option<PathBuf> {
+    dir().map(|d| d.join("imu-pair.json"))
+}
+
+fn prev_path() -> Option<PathBuf> {
+    dir().map(|d| d.join("imu-prev.json"))
+}
+
+/// All'avvio: un cambio rimasto a metà (core spento durante l'associazione) si sistema appena
+/// la Heltec risponde.
 pub fn init(data_dir: Option<&PathBuf>) {
-    let path = data_dir.map(|d| d.join("imu-pair.json"));
-    let old = path
-        .as_ref()
+    let _ = DIR.set(data_dir.cloned());
+    let mut s = st();
+    if let Some(p) = pending_path() {
+        match read_pending(&p) {
+            Ok(None) => {}
+            Ok(Some(m)) => {
+                tracing::warn!(
+                    "giroscopio: associazione interrotta, al collegamento si rimette {m}"
+                );
+                s.restore = Some(m);
+                s.next_try = Some(Instant::now());
+            }
+            Err(()) => {
+                tracing::error!(
+                    "giroscopio: {} illeggibile: non so quale giroscopio rimettere",
+                    p.display()
+                );
+                s.corrupt = true;
+                s.ok = Some(false);
+                s.message = Some(
+                    "Il file dell'associazione del giroscopio è rovinato: non so quale giroscopio rimettere. Associa a mano il MAC giusto".into(),
+                );
+            }
+        }
+    }
+    s.undo = prev_path()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v["restoreMac"].as_str().and_then(norm_mac));
-    if let Some(m) = &old {
-        tracing::warn!("giroscopio: associazione interrotta, al collegamento si rimette {m}");
-    }
-    st().restore = old;
-    let _ = PATH.set(path);
+        .and_then(|v| v["undoMac"].as_str().and_then(norm_mac));
 }
 
-/// Salvataggio immediato (non in coda): deve essere su disco prima di `IMU PAIR`.
-fn save_restore(mac: Option<&str>) -> bool {
-    let Some(Some(p)) = PATH.get() else {
-        return true;
-    };
-    match mac {
-        Some(m) => {
-            let tmp = p.with_extension("json.tmp");
-            std::fs::write(&tmp, json!({ "restoreMac": m }).to_string())
-                .and_then(|_| std::fs::rename(&tmp, p))
-                .is_ok()
+/// `Ok(None)`: niente in sospeso; `Ok(Some(mac))`: da rimettere; `Err`: file rovinato (anche
+/// vuoto, come dopo un blackout a metà scrittura).
+fn read_pending(p: &std::path::Path) -> Result<Option<String>, ()> {
+    match std::fs::read_to_string(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+        Ok(t) => serde_json::from_str::<Value>(&t)
+            .ok()
+            .filter(|v| v["state"] == "pending")
+            .and_then(|v| v["oldMac"].as_str().and_then(norm_mac))
+            .map(Some)
+            .ok_or(()),
+    }
+}
+
+/// Il giro che rimette il giroscopio di prima finché serve (con pause crescenti).
+pub fn spawn() {
+    tokio::spawn(async {
+        loop {
+            tokio::time::sleep(t::POLL).await;
+            let due = {
+                let s = st();
+                s.restore.is_some()
+                    && !s.corrupt
+                    && s.version.as_deref().is_some_and(version_ok)
+                    && s.next_try.is_some_and(|t| Instant::now() >= t)
+            };
+            if !due || !linked() || BUSY.swap(true, Ordering::SeqCst) {
+                continue;
+            }
+            // ricontrollo con l'operazione presa
+            let Some(old) = st().restore.clone() else {
+                BUSY.store(false, Ordering::SeqCst);
+                continue;
+            };
+            set_phase("restoring", "Rimetto il giroscopio di prima…");
+            let r = put_back(&old).await;
+            finish(
+                r.is_ok(),
+                r.err()
+                    .unwrap_or_else(|| format!("Rimesso il giroscopio di prima ({old})")),
+            );
         }
-        None => match std::fs::remove_file(p) {
-            Ok(()) => true,
-            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-        },
+    });
+}
+
+/// La porta della Heltec è aperta (`Some`) o chiusa. Alla chiusura versione e stato non valgono
+/// più (fino al prossimo READY / IMU?).
+pub fn set_link(tx: Option<UnboundedSender<String>>) {
+    let closed = tx.is_none();
+    *CMD.lock().unwrap_or_else(|e| e.into_inner()) = tx;
+    if closed {
+        let mut s = st();
+        s.version = None;
+        s.status = None;
     }
 }
 
-/// La porta della Heltec è aperta (`Some`) o chiusa.
-pub fn set_link(tx: Option<UnboundedSender<String>>) {
-    *CMD.lock().unwrap_or_else(|e| e.into_inner()) = tx;
+fn linked() -> bool {
+    CMD.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
 fn send(cmd: &str) -> bool {
@@ -171,33 +279,46 @@ fn version_ok(v: &str) -> bool {
 
 /// `READY <versione> <id> ...` della Heltec (avvio o riavvio della scheda).
 pub fn on_ready(text: &str) {
-    let restore = {
-        let mut s = st();
-        s.version = text.split_whitespace().nth(1).map(str::to_string);
-        s.ready_seq += 1;
-        s.restore.clone()
-    };
-    // Cambio interrotto: si rimette il giroscopio di prima (se nessuno sta già lavorando).
-    if let Some(old) = restore
-        && !BUSY.swap(true, Ordering::SeqCst)
-    {
-        tokio::spawn(async move {
-            // la scheda ha appena finito di avviarsi
-            tokio::time::sleep(READY_SETTLE).await;
-            let r = put_back(&old).await;
-            finish(
-                r.is_ok(),
-                r.err().unwrap_or_else(|| {
-                    format!("Associazione interrotta: rimesso il giroscopio di prima ({old})")
-                }),
-            );
-        });
+    let mut s = st();
+    s.version = text.split_whitespace().nth(1).map(str::to_string);
+    s.ready_seq += 1;
+    if s.restore.is_some() {
+        // si riprova subito (appena la scheda ha finito di avviarsi)
+        s.tries = 0;
+        s.next_try = Some(Instant::now() + t::READY_SETTLE);
     }
 }
 
-/// Una frase `IMU ...` del giroscopio è arrivata.
-pub fn on_sentence() {
-    IMU_LINES.fetch_add(1, Ordering::Relaxed);
+/// Durante un cambio le frasi del giroscopio non vanno sugli schermi (potrebbe essere quello
+/// di un'altra barca).
+pub fn hold() -> bool {
+    BUSY.load(Ordering::SeqCst)
+}
+
+/// Una frase del giroscopio valida (checksum e campi buoni) è arrivata.
+pub fn on_valid(nmea: &str) {
+    let Some(rest) = nmea.trim().strip_prefix("$PNVIMU,") else {
+        return;
+    };
+    let Some(cnt) = rest
+        .split([',', '*'])
+        .next()
+        .and_then(|c| c.parse::<u64>().ok())
+    else {
+        return;
+    };
+    let now = Instant::now();
+    let mut s = st();
+    let p = &mut s.pnv;
+    if p.last_cnt == Some(cnt) {
+        return; // stessa frase ripetuta: non conta
+    }
+    if p.n == 0 {
+        p.first_at = Some(now);
+    }
+    p.n += 1;
+    p.last_cnt = Some(cnt);
+    p.last_at = Some(now);
 }
 
 /// Righe `# imu ...` della Heltec.
@@ -272,6 +393,15 @@ fn finish(ok: bool, msg: String) {
         s.message = Some(msg);
         s.ok = Some(ok);
         s.at_ms = now_ms();
+        if s.restore.is_some() {
+            // ripristino ancora da fare: il giro di fondo riprova con pause crescenti
+            let wait = (t::RETRY_BASE * 2u32.saturating_pow(s.tries.min(6))).min(t::RETRY_MAX);
+            s.tries += 1;
+            s.next_try = Some(Instant::now() + wait);
+        } else {
+            s.tries = 0;
+            s.next_try = None;
+        }
     }
     CANCEL.store(false, Ordering::SeqCst);
     BUSY.store(false, Ordering::SeqCst);
@@ -287,7 +417,7 @@ async fn wait<T>(max: Duration, mut f: impl FnMut(&St) -> Option<T>) -> Option<T
         if Instant::now() >= end {
             return None;
         }
-        tokio::time::sleep(POLL).await;
+        tokio::time::sleep(t::POLL).await;
     }
 }
 
@@ -297,7 +427,7 @@ async fn query() -> Option<Status> {
     if !send("IMU?") {
         return None;
     }
-    wait(REPLY_TIMEOUT, |s| {
+    wait(t::REPLY, |s| {
         (s.status_seq > seq).then(|| s.status.clone()).flatten()
     })
     .await
@@ -312,7 +442,7 @@ async fn set_mac(mac: &str) -> Result<(), String> {
     if !send(&format!("IMU MAC {mac}")) {
         return Err("Heltec non collegata".into());
     }
-    let r = wait(REPLY_TIMEOUT, |s| {
+    let r = wait(t::REPLY, |s| {
         if s.bad_seq > bseq {
             Some(Err("la Heltec dice che il MAC non è valido".to_string()))
         } else if s.paired_seq > pseq {
@@ -336,58 +466,115 @@ async fn set_mac(mac: &str) -> Result<(), String> {
     }
 }
 
-/// Rimette il giroscopio di prima; se non riesce resta da rimettere (anche dopo un riavvio).
-async fn put_back(old: &str) -> Result<(), String> {
-    match set_mac(old).await {
-        Ok(()) => {
-            save_restore(None);
-            st().restore = None;
-            Ok(())
-        }
-        Err(e) => {
-            st().restore = Some(old.to_string());
-            Err(format!(
-                "NON sono riuscito a rimettere il giroscopio di prima ({old}): {e}. Riprovo quando la Heltec si ricollega, oppure premi Annulla/riprova"
-            ))
-        }
+// ---------- file (sincronizzati, fuori dai thread del server) ----------
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> std::io::Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
+}
+
+/// Prima del cambio: montaggio "da verificare" e MAC di prima su disco, sincronizzati.
+async fn save_pending(old: Option<&str>) -> Result<(), String> {
+    crate::imu::mark_unverified_sync()
+        .await
+        .map_err(|e| format!("non riesco a salvare il montaggio: {e}"))?;
+    let Some(p) = pending_path() else {
+        return Err("manca la cartella dati".into());
+    };
+    let Some(old) = old else {
+        return Ok(()); // niente da rimettere
+    };
+    let body = json!({ "state": "pending", "oldMac": old }).to_string();
+    blocking(move || crate::onboard::write_atomic(&p, &body))
+        .await
+        .map_err(|e| format!("non riesco a salvare il MAC di prima: {e}"))?;
+    st().restore = Some(old.to_string());
+    Ok(())
+}
+
+/// Cambio finito (o rimesso il vecchio): niente più in sospeso, anche dopo un blackout.
+async fn clear_pending() -> Result<(), String> {
+    let Some(p) = pending_path() else {
+        return Ok(());
+    };
+    blocking(move || crate::onboard::remove(&p))
+        .await
+        .map_err(|e| format!("non riesco a cancellare il file dell'associazione: {e}"))?;
+    let mut s = st();
+    s.restore = None;
+    s.corrupt = false;
+    Ok(())
+}
+
+fn save_undo(old: Option<&str>) {
+    st().undo = old.map(str::to_string);
+    if let Some(p) = prev_path() {
+        crate::bgwrite::write(p, json!({ "undoMac": old }).to_string().into_bytes());
     }
 }
 
-/// Frasi del giroscopio arrivate da `since` (contatore), entro `max`.
-async fn data_after(since: u64, max: Duration) -> bool {
-    let end = Instant::now() + max;
+/// Rimette il giroscopio di prima; se non riesce resta da rimettere (si riprova da soli).
+async fn put_back(old: &str) -> Result<(), String> {
+    let r = match set_mac(old).await {
+        Ok(()) => clear_pending().await,
+        Err(e) => Err(e),
+    };
+    r.map_err(|e| {
+        st().restore = Some(old.to_string());
+        format!(
+            "NON sono riuscito a rimettere il giroscopio di prima ({old}): {e}. Riprovo da solo; puoi anche premere Riprova"
+        )
+    })
+}
+
+/// Il nuovo giroscopio trasmette davvero: frasi `$PNVIMU` diverse per almeno `DATA_SPAN`,
+/// l'ultima recente. Falso se scade il tempo o si annulla.
+async fn data_ok() -> bool {
+    st().pnv = Pnv::default();
+    let end = Instant::now() + t::DATA;
     while Instant::now() < end {
-        if IMU_LINES.load(Ordering::Relaxed) >= since + DATA_LINES {
-            return true;
-        }
         if CANCEL.load(Ordering::SeqCst) {
             return false;
         }
-        tokio::time::sleep(POLL).await;
+        let p = st().pnv;
+        if let (Some(a), Some(b)) = (p.first_at, p.last_at)
+            && p.n >= DATA_PACKETS
+            && b.duration_since(a) >= t::DATA_SPAN
+            && b.elapsed() <= t::DATA_FRESH
+        {
+            return true;
+        }
+        tokio::time::sleep(t::POLL).await;
     }
     false
 }
 
-fn changed(old: Option<&str>, new: &str) {
-    tracing::info!(
-        "giroscopio associato: {new} (prima: {})",
-        old.unwrap_or("nessuno")
-    );
-    st().undo = old.map(str::to_string);
-    crate::imu::mark_unverified();
-}
-
-/// Prima del cambio: Heltec pronta e aggiornata, nessuna operazione in corso.
+/// Prima del cambio: Heltec pronta e aggiornata, cartella dati presente.
 fn precheck() -> Result<(), &'static str> {
-    let s = st();
-    if CMD.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+    if dir().is_none() {
+        return Err("Manca la cartella dati del core: non posso salvare il giroscopio di prima");
+    }
+    if !linked() {
         return Err("La Heltec non è collegata");
     }
-    match s.version.as_deref() {
+    match st().version.as_deref() {
         Some(v) if version_ok(v) => Ok(()),
         Some(_) => Err("Il firmware della Heltec è troppo vecchio (serve 0.3.1 o più)"),
         None => Err("La Heltec non si è ancora presentata (READY): riprova fra poco"),
     }
+}
+
+async fn back_to(old: &str, why: &str) {
+    set_phase("restoring", "Rimetto il giroscopio di prima…");
+    let r = put_back(old).await;
+    finish(
+        false,
+        r.err()
+            .unwrap_or_else(|| format!("{why}: rimesso il giroscopio di prima ({old})")),
+    );
 }
 
 /// Associazione automatica: il primo giroscopio che trasmette.
@@ -405,32 +592,30 @@ async fn run_pair() {
             "Nessun giroscopio associato ora: inserisci il MAC del nuovo a mano".into(),
         );
     };
-    if !save_restore(Some(&old)) {
-        return finish(
-            false,
-            "Non riesco a salvare il MAC di prima su disco: niente cambiato".into(),
-        );
+    if let Err(e) = save_pending(Some(&old)).await {
+        return finish(false, format!("{e}: niente cambiato"));
     }
-    st().restore = Some(old.clone());
+    if CANCEL.load(Ordering::SeqCst) {
+        return back_to(&old, "Annullato").await;
+    }
     let (pseq, rseq) = {
         let s = st();
         (s.paired_seq, s.ready_seq)
     };
     if !send("IMU PAIR") {
-        let r = put_back(&old).await;
-        return finish(false, r.err().unwrap_or("Heltec non collegata".into()));
+        return back_to(&old, "Heltec non collegata").await;
     }
     set_phase(
         "waiting",
         "In attesa del nuovo giroscopio: deve essere acceso solo quello nuovo",
     );
-    let got = wait(PAIR_TIMEOUT, |s| {
+    let got = wait(t::PAIR, |s| {
         if CANCEL.load(Ordering::SeqCst) {
             Some(Err("Annullato"))
         } else if s.ready_seq != rseq {
             Some(Err("La Heltec si è riavviata"))
         } else if s.paired_seq > pseq {
-            Some(Ok(s.paired.clone()))
+            Some(s.paired.clone().ok_or("Risposta della Heltec non valida"))
         } else {
             None
         }
@@ -438,26 +623,18 @@ async fn run_pair() {
     .await
     .unwrap_or(Err("Nessun giroscopio nuovo in 2 minuti"));
     let new = match got {
-        Ok(Some(m)) => m,
-        Ok(None) | Err(_) => {
-            let why = got.err().unwrap_or("Risposta della Heltec non valida");
-            set_phase("restoring", "Rimetto il giroscopio di prima…");
-            let r = put_back(&old).await;
-            return finish(
-                false,
-                r.err()
-                    .unwrap_or_else(|| format!("{why}: rimesso il giroscopio di prima ({old})")),
-            );
-        }
+        Ok(m) => m,
+        Err(why) => return back_to(&old, why).await,
     };
     if new == old {
-        save_restore(None);
-        st().restore = None;
+        let r = clear_pending().await;
         return finish(
             false,
-            format!(
-                "È tornato lo stesso giroscopio di prima ({old}): era ancora acceso? Spegnilo e riprova"
-            ),
+            r.err().unwrap_or_else(|| {
+                format!(
+                    "È tornato lo stesso giroscopio di prima ({old}): era ancora acceso? Spegnilo e riprova"
+                )
+            }),
         );
     }
     confirm_new(Some(old), new).await;
@@ -466,42 +643,43 @@ async fn run_pair() {
 /// Il nuovo MAC è agganciato: conferma con IMU? e dati veri, altrimenti si torna indietro.
 async fn confirm_new(old: Option<String>, new: String) {
     set_phase("checking", format!("Controllo il giroscopio {new}…"));
-    let lines = IMU_LINES.load(Ordering::Relaxed);
     let confirmed = matches!(query().await, Some(s) if s.mac.as_deref() == Some(&new));
-    let data = confirmed && data_after(lines, DATA_TIMEOUT).await;
-    if confirmed && data {
-        save_restore(None);
-        st().restore = None;
-        changed(old.as_deref(), &new);
+    let data = confirmed && data_ok().await;
+    // "Annulla" vale fino all'ultimo momento
+    let cancelled = CANCEL.load(Ordering::SeqCst);
+    if confirmed && data && !cancelled {
+        if let Err(e) = clear_pending().await {
+            // al riavvio il vecchio file rimetterebbe il giroscopio di prima: lo si dice
+            return finish(
+                false,
+                format!(
+                    "Associato {new}, ma {e}: al riavvio del core potrebbe tornare quello di prima"
+                ),
+            );
+        }
+        save_undo(old.as_deref());
         return finish(
             true,
             format!("Associato il giroscopio {new}. Montaggio da verificare con la prova"),
         );
     }
-    let why = if !confirmed {
-        "la Heltec non conferma il nuovo MAC"
-    } else if CANCEL.load(Ordering::SeqCst) {
-        "annullato"
+    let why = if cancelled {
+        "Annullato".to_string()
+    } else if !confirmed {
+        format!("{new}: la Heltec non conferma il nuovo MAC")
     } else {
-        "non arrivano dati dal nuovo giroscopio"
+        format!("{new}: non arrivano dati regolari dal nuovo giroscopio")
     };
     match old {
-        Some(old) => {
-            set_phase("restoring", "Rimetto il giroscopio di prima…");
-            let r = put_back(&old).await;
-            finish(
-                false,
-                r.err().unwrap_or_else(|| {
-                    format!("{new}: {why}. Rimesso il giroscopio di prima ({old})")
-                }),
-            );
-        }
+        Some(old) => back_to(&old, &why).await,
         None => {
             // Non c'era niente da rimettere: resta il nuovo.
-            changed(None, &new);
+            save_undo(None);
             finish(
                 false,
-                format!("Associato {new}, ma {why}: controlla che sia acceso e vicino"),
+                format!(
+                    "{why}. Resta associato {new} (prima non ce n'era nessuno): controlla che sia acceso e vicino"
+                ),
             );
         }
     }
@@ -517,29 +695,39 @@ async fn run_mac(new: String) {
     };
     let old = st0.mac;
     if old.as_deref() == Some(&new) {
-        return finish(true, format!("Il giroscopio {new} è già quello associato"));
+        let _ = clear_pending().await; // anche un file rovinato è risolto
+        return finish(
+            true,
+            format!(
+                "Il giroscopio {new} è già quello associato (i suoi dati non sono stati controllati)"
+            ),
+        );
     }
-    if let Some(o) = &old {
-        if !save_restore(Some(o)) {
-            return finish(
-                false,
-                "Non riesco a salvare il MAC di prima su disco: niente cambiato".into(),
-            );
-        }
-        st().restore = Some(o.clone());
+    if let Err(e) = save_pending(old.as_deref()).await {
+        return finish(false, format!("{e}: niente cambiato"));
+    }
+    if CANCEL.load(Ordering::SeqCst) {
+        return match old {
+            Some(o) => back_to(&o, "Annullato").await,
+            None => finish(false, "Annullato: niente cambiato".into()),
+        };
     }
     set_phase("setting", format!("Imposto il giroscopio {new}…"));
     if let Err(e) = set_mac(&new).await {
         return match old {
-            Some(o) => {
-                let r = put_back(&o).await;
+            Some(o) => back_to(&o, &e).await,
+            None => {
+                let now = query().await.and_then(|s| s.mac);
                 finish(
                     false,
-                    r.err()
-                        .unwrap_or_else(|| format!("{e}: rimesso il giroscopio di prima ({o})")),
+                    match now {
+                        Some(m) => format!("{e}. Esito incerto: ora la Heltec ha {m}"),
+                        None => format!(
+                            "{e}. Esito sconosciuto: la Heltec non dice quale giroscopio ha"
+                        ),
+                    },
                 )
             }
-            None => finish(false, format!("{e}: niente cambiato")),
         };
     }
     confirm_new(old, new).await;
@@ -550,8 +738,8 @@ async fn get_state() -> Json<Value> {
 }
 
 fn state_json() -> Value {
+    let link = linked();
     let s = st();
-    let link = CMD.lock().unwrap_or_else(|e| e.into_inner()).is_some();
     json!({
         "connected": link,
         "version": s.version,
@@ -561,12 +749,14 @@ fn state_json() -> Value {
             "bad": st.bad, "foreign": st.foreign, "ageMs": now_ms().saturating_sub(st.at_ms),
         })),
         "busy": BUSY.load(Ordering::SeqCst),
+        "op": s.op,
         "phase": s.phase,
         "message": s.message,
         "ok": s.ok,
         "atMs": s.at_ms,
         "undo": s.undo,
         "restorePending": s.restore,
+        "corrupt": s.corrupt,
     })
 }
 
@@ -577,34 +767,29 @@ fn bad(code: StatusCode, msg: &str) -> Response {
 /// `{action: "status"|"pair"|"mac"|"undo"|"cancel", mac}`
 async fn command(Json(b): Json<Value>) -> Response {
     let action = b["action"].as_str().unwrap_or("");
-    if action == "cancel" {
-        let restore = st().restore.clone();
-        if BUSY.load(Ordering::SeqCst) {
-            CANCEL.store(true, Ordering::SeqCst);
-        } else if let Some(old) = restore {
-            // Riprova a rimettere quello di prima.
-            if let Err(e) = precheck() {
-                return bad(StatusCode::CONFLICT, e);
-            }
-            BUSY.store(true, Ordering::SeqCst);
-            tokio::spawn(async move {
-                let r = put_back(&old).await;
-                finish(
-                    r.is_ok(),
-                    r.err()
-                        .unwrap_or_else(|| format!("Rimesso il giroscopio di prima ({old})")),
-                );
-            });
-        }
-        return Json(json!({ "ok": true, "state": state_json() })).into_response();
-    }
     if action == "status" {
-        if CMD.lock().unwrap_or_else(|e| e.into_inner()).is_some() && !BUSY.load(Ordering::SeqCst) {
+        if linked() && !BUSY.load(Ordering::SeqCst) {
             let _ = send("IMU?");
         }
         return Json(json!({ "ok": true, "state": state_json() })).into_response();
     }
-    let undo = st().undo.clone();
+    if action == "cancel" {
+        if BUSY.load(Ordering::SeqCst) {
+            CANCEL.store(true, Ordering::SeqCst);
+            return Json(json!({ "ok": true, "cancelRequested": true, "state": state_json() }))
+                .into_response();
+        }
+        let mut s = st();
+        if s.restore.is_some() {
+            // "Riprova": il giro di fondo ci prova subito
+            s.tries = 0;
+            s.next_try = Some(Instant::now());
+            drop(s);
+            return Json(json!({ "ok": true, "retry": true, "state": state_json() }))
+                .into_response();
+        }
+        return bad(StatusCode::CONFLICT, "Nessuna associazione in corso");
+    }
     let mac = match action {
         "pair" => None,
         "mac" => match b["mac"].as_str().and_then(norm_mac) {
@@ -616,25 +801,40 @@ async fn command(Json(b): Json<Value>) -> Response {
                 );
             }
         },
-        "undo" => match undo {
-            Some(m) => Some(m),
-            None => return bad(StatusCode::CONFLICT, "Non c'è un giroscopio precedente"),
-        },
+        "undo" => {
+            let u = st().undo.clone();
+            match u {
+                Some(m) => Some(m),
+                None => return bad(StatusCode::CONFLICT, "Non c'è un giroscopio precedente"),
+            }
+        }
         _ => return bad(StatusCode::BAD_REQUEST, "Azione sconosciuta"),
     };
-    if let Err(e) = precheck() {
-        return bad(StatusCode::CONFLICT, e);
-    }
-    if st().restore.is_some() {
-        return bad(
-            StatusCode::CONFLICT,
-            "Prima va rimesso il giroscopio di prima (associazione interrotta): premi Riprova",
-        );
-    }
     if BUSY.swap(true, Ordering::SeqCst) {
         return bad(StatusCode::CONFLICT, "C'è già un'associazione in corso");
     }
+    let refuse = |msg: &str| {
+        BUSY.store(false, Ordering::SeqCst);
+        bad(StatusCode::CONFLICT, msg)
+    };
+    if let Err(e) = precheck() {
+        return refuse(e);
+    }
+    {
+        let s = st();
+        if s.restore.is_some() {
+            drop(s);
+            return refuse(
+                "Prima va rimesso il giroscopio di prima (associazione interrotta): premi Riprova",
+            );
+        }
+        if s.corrupt && mac.is_none() {
+            drop(s);
+            return refuse("Il file dell'associazione è rovinato: associa a mano il MAC giusto");
+        }
+    }
     CANCEL.store(false, Ordering::SeqCst);
+    st().op += 1;
     set_phase("starting", "Leggo il giroscopio associato…");
     match mac {
         None => tokio::spawn(run_pair()),
@@ -654,10 +854,11 @@ mod tests {
     /// Una Heltec finta con il firmware 0.3.2: risponde ai comandi come la vera.
     struct Fake {
         mac: Option<String>,
-        /// non risponde a IMU MAC (scheda bloccata)
+        /// non risponde a niente (scheda appena riavviata o bloccata)
         deaf: bool,
         /// giroscopi accesi che trasmettono
         on: Vec<String>,
+        cnt: u64,
     }
 
     type FakeRef = std::sync::Arc<Mutex<Fake>>;
@@ -667,18 +868,8 @@ mod tests {
             mac: mac.map(str::to_string),
             deaf: false,
             on: Vec::new(),
+            cnt: 0,
         }));
-        // I giroscopi accesi trasmettono di continuo.
-        let fg = f.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                let on = fg.lock().unwrap().on.clone();
-                for g in on {
-                    gyro_sends(&fg, &g, 1);
-                }
-            }
-        });
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         set_link(Some(tx));
         let ff = f.clone();
@@ -687,7 +878,9 @@ mod tests {
                 let c = c.trim().to_string();
                 let reply = {
                     let mut f = ff.lock().unwrap();
-                    if c == "IMU?" {
+                    if f.deaf {
+                        None
+                    } else if c == "IMU?" {
                         Some(format!(
                             "# imu on {} 10 0 0 0",
                             f.mac.clone().unwrap_or("none".into())
@@ -696,12 +889,8 @@ mod tests {
                         f.mac = None;
                         Some("# imu waiting for a gyro".into())
                     } else if let Some(m) = c.strip_prefix("IMU MAC ") {
-                        if f.deaf {
-                            None
-                        } else {
-                            f.mac = Some(m.to_string());
-                            Some(format!("# imu paired with gyro {m}"))
-                        }
+                        f.mac = Some(m.to_string());
+                        Some(format!("# imu paired with gyro {m}"))
                     } else {
                         None
                     }
@@ -709,6 +898,17 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(5)).await;
                 if let Some(r) = reply {
                     on_line(&r);
+                }
+            }
+        });
+        // I giroscopi accesi trasmettono di continuo.
+        let fg = f.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let on = fg.lock().unwrap().on.clone();
+                for g in on {
+                    gyro_sends(&fg, &g);
                 }
             }
         });
@@ -720,16 +920,18 @@ mod tests {
     }
 
     /// Un giroscopio trasmette: la Heltec lo aggancia se è libera, poi passa le sue frasi.
-    fn gyro_sends(f: &FakeRef, mac: &str, lines: u32) {
+    fn gyro_sends(f: &FakeRef, mac: &str) {
         let mut g = f.lock().unwrap();
-        if g.mac.is_none() && !g.deaf {
+        if g.deaf {
+            return;
+        }
+        if g.mac.is_none() {
             g.mac = Some(mac.to_string());
             on_line(&format!("# imu paired with gyro {mac}"));
         }
         if g.mac.as_deref() == Some(mac) {
-            for _ in 0..lines {
-                on_sentence();
-            }
+            g.cnt += 1;
+            on_valid(&format!("$PNVIMU,{},3*00", g.cnt));
         }
     }
 
@@ -738,7 +940,8 @@ mod tests {
     }
 
     async fn done() -> (bool, String) {
-        for _ in 0..200 {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        for _ in 0..400 {
             if !BUSY.load(Ordering::SeqCst) {
                 let s = st();
                 return (s.ok.unwrap_or(false), s.message.clone().unwrap_or_default());
@@ -749,56 +952,70 @@ mod tests {
     }
 
     async fn phase(p: &str) {
-        for _ in 0..200 {
+        for _ in 0..300 {
             if st().phase == p {
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
         panic!("fase {p} mai raggiunta");
+    }
+
+    fn mac_of(f: &FakeRef) -> Option<String> {
+        f.lock().unwrap().mac.clone()
     }
 
     const OLD: &str = "b8:f0:09:cd:01:30";
     const NEW: &str = "24:6f:28:aa:bb:cc";
 
     /// Tutti i casi in un test solo: lo stato è globale.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
     async fn pairing_never_loses_the_old_gyro() {
+        let dir = std::env::temp_dir().join(format!("nc-imupair-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::imu::init(Some(&dir));
+        init(Some(&dir));
+        spawn();
+        let pending = dir.join("imu-pair.json");
         on_ready("READY 0.3.2 0000ABCD 869.525 7 14");
 
-        // 1. riuscita: il vecchio è spento, il nuovo trasmette
+        // 1. riuscita: il vecchio è spento, il nuovo trasmette; il MAC vecchio era su disco
         let f = fake(Some(OLD));
-        crate::imu::init(None);
         assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::OK);
         phase("waiting").await;
+        assert_eq!(read_pending(&pending), Ok(Some(OLD.to_string())));
+        assert!(hold());
         assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::CONFLICT);
         power(&f, &[NEW]);
         let (ok, msg) = done().await;
         assert!(ok, "{msg}");
-        assert_eq!(f.lock().unwrap().mac.as_deref(), Some(NEW));
+        assert_eq!(mac_of(&f).as_deref(), Some(NEW));
         assert_eq!(st().undo.as_deref(), Some(OLD));
-        assert!(st().restore.is_none());
+        assert_eq!(read_pending(&pending), Ok(None));
         assert!(!crate::imu::get().verified);
+        assert!(!hold());
 
         // 2. torna indietro con "undo"
         power(&f, &[OLD]);
         assert_eq!(cmd(json!({ "action": "undo" })).await, StatusCode::OK);
         let (ok, msg) = done().await;
         assert!(ok, "{msg}");
-        assert_eq!(f.lock().unwrap().mac.as_deref(), Some(OLD));
+        assert_eq!(mac_of(&f).as_deref(), Some(OLD));
 
         // 3. il vecchio era ancora acceso: "è lo stesso"
         assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::OK);
         let (ok, msg) = done().await;
         assert!(!ok && msg.contains("stesso"), "{msg}");
-        assert_eq!(f.lock().unwrap().mac.as_deref(), Some(OLD));
+        assert_eq!(mac_of(&f).as_deref(), Some(OLD));
+        assert_eq!(read_pending(&pending), Ok(None));
 
         // 4. nessun giroscopio nuovo entro il tempo: torna il vecchio
         power(&f, &[]);
         assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::OK);
         let (ok, msg) = done().await;
         assert!(!ok && msg.contains("rimesso"), "{msg}");
-        assert_eq!(f.lock().unwrap().mac.as_deref(), Some(OLD));
+        assert_eq!(mac_of(&f).as_deref(), Some(OLD));
 
         // 5. annullato durante l'attesa
         assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::OK);
@@ -806,7 +1023,11 @@ mod tests {
         assert_eq!(cmd(json!({ "action": "cancel" })).await, StatusCode::OK);
         let (ok, msg) = done().await;
         assert!(!ok && msg.starts_with("Annullato"), "{msg}");
-        assert_eq!(f.lock().unwrap().mac.as_deref(), Some(OLD));
+        assert_eq!(mac_of(&f).as_deref(), Some(OLD));
+        assert_eq!(
+            cmd(json!({ "action": "cancel" })).await,
+            StatusCode::CONFLICT
+        );
 
         // 6. la Heltec si riavvia durante l'attesa
         assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::OK);
@@ -814,7 +1035,7 @@ mod tests {
         on_ready("READY 0.3.2 0000ABCD 869.525 7 14");
         let (ok, msg) = done().await;
         assert!(!ok && msg.contains("riavviata"), "{msg}");
-        assert_eq!(f.lock().unwrap().mac.as_deref(), Some(OLD));
+        assert_eq!(mac_of(&f).as_deref(), Some(OLD));
 
         // 7. MAC scritto a mano, ma il nuovo non trasmette: torna il vecchio
         assert_eq!(
@@ -827,37 +1048,90 @@ mod tests {
         );
         let (ok, msg) = done().await;
         assert!(!ok && msg.contains("non arrivano dati"), "{msg}");
-        assert_eq!(f.lock().unwrap().mac.as_deref(), Some(OLD));
+        assert_eq!(mac_of(&f).as_deref(), Some(OLD));
 
-        // 8. la Heltec non rimette il vecchio: resta da rimettere, si riprova al READY
+        // 8. "Annulla" subito dopo il MAC a mano, con il nuovo che trasmette: torna il vecchio
+        power(&f, &[NEW]);
+        assert_eq!(
+            cmd(json!({ "action": "mac", "mac": NEW })).await,
+            StatusCode::OK
+        );
+        phase("checking").await;
+        assert_eq!(cmd(json!({ "action": "cancel" })).await, StatusCode::OK);
+        let (ok, msg) = done().await;
+        assert!(!ok && msg.contains("Annullato"), "{msg}");
+        assert_eq!(mac_of(&f).as_deref(), Some(OLD));
+
+        // 9. solo due pacchetti dal nuovo, poi niente: non è "associato"
+        power(&f, &[]);
+        assert_eq!(
+            cmd(json!({ "action": "mac", "mac": NEW })).await,
+            StatusCode::OK
+        );
+        phase("checking").await;
+        gyro_sends(&f, NEW);
+        gyro_sends(&f, NEW);
+        let (ok, msg) = done().await;
+        assert!(!ok && msg.contains("non arrivano dati"), "{msg}");
+        assert_eq!(mac_of(&f).as_deref(), Some(OLD));
+
+        // 10. la Heltec si riavvia e resta muta: il core riprova da solo (senza nuovo READY)
         assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::OK);
         phase("waiting").await;
         f.lock().unwrap().deaf = true;
-        assert_eq!(cmd(json!({ "action": "cancel" })).await, StatusCode::OK);
+        on_ready("READY 0.3.2 0000ABCD 869.525 7 14");
         let (ok, msg) = done().await;
         assert!(!ok && msg.contains("NON sono riuscito"), "{msg}");
         assert_eq!(st().restore.as_deref(), Some(OLD));
+        assert_eq!(read_pending(&pending), Ok(Some(OLD.to_string())));
         assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::CONFLICT);
+        power(&f, &[NEW]); // un altro giroscopio acceso, ma la Heltec è muta
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        power(&f, &[]);
         f.lock().unwrap().deaf = false;
-        on_ready("READY 0.3.2 0000ABCD 869.525 7 14");
-        tokio::time::sleep(Duration::from_millis(30)).await;
-        let (ok, msg) = done().await;
-        assert!(ok, "{msg}");
-        assert_eq!(f.lock().unwrap().mac.as_deref(), Some(OLD));
-        assert!(st().restore.is_none());
+        for _ in 0..100 {
+            if st().restore.is_none() && !BUSY.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        assert!(st().restore.is_none(), "{:?}", st().message);
+        assert_eq!(mac_of(&f).as_deref(), Some(OLD));
+        assert_eq!(read_pending(&pending), Ok(None));
 
-        // 9. nessun giroscopio associato: l'automatico è rifiutato (resterebbe aperto)
+        // 11. nessun giroscopio associato: l'automatico è rifiutato (resterebbe aperto)
         f.lock().unwrap().mac = None;
         assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::OK);
         let (ok, msg) = done().await;
         assert!(!ok && msg.contains("a mano"), "{msg}");
 
-        // 10. firmware vecchio, Heltec scollegata
+        // 12. firmware vecchio, Heltec scollegata
         on_ready("READY 0.3.0 0000ABCD 869.525 7 14");
         assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::CONFLICT);
         on_ready("READY 0.3.2 0000ABCD 869.525 7 14");
         set_link(None);
         assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::CONFLICT);
+        assert!(st().version.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_pending_file_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("nc-imupair-f-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("imu-pair.json");
+        assert_eq!(read_pending(&p), Ok(None));
+        std::fs::write(&p, "").unwrap(); // blackout a metà
+        assert_eq!(read_pending(&p), Err(()));
+        std::fs::write(&p, "{\"state\":\"pending\",\"oldMac\":\"x\"}").unwrap();
+        assert_eq!(read_pending(&p), Err(()));
+        std::fs::write(
+            &p,
+            format!("{{\"state\":\"pending\",\"oldMac\":\"{OLD}\"}}"),
+        )
+        .unwrap();
+        assert_eq!(read_pending(&p), Ok(Some(OLD.to_string())));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

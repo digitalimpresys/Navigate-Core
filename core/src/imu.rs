@@ -104,8 +104,9 @@ fn correct_with(updates: &mut Updates, m: Mount) {
     }
 }
 
-/// Giroscopio cambiato: il montaggio va riverificato.
-pub fn mark_unverified() {
+/// Giroscopio in cambio: il montaggio va riverificato. Scrittura sincronizzata (fuori dai thread
+/// del server) prima di toccare la Heltec, così una conferma vecchia non torna dopo un blackout.
+pub async fn mark_unverified_sync() -> std::io::Result<()> {
     let m = {
         let mut g = lk();
         let mut m = g.unwrap_or_default();
@@ -113,9 +114,14 @@ pub fn mark_unverified() {
         *g = Some(m);
         m
     };
-    if let Some(Some(p)) = PATH.get() {
-        crate::bgwrite::write(p.clone(), m.to_json().to_string().into_bytes());
-    }
+    let Some(Some(p)) = PATH.get() else {
+        return Ok(());
+    };
+    let p = p.clone();
+    let body = m.to_json().to_string();
+    tokio::task::spawn_blocking(move || crate::onboard::write_atomic(&p, &body))
+        .await
+        .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
 }
 
 async fn get_mount() -> Json<Value> {

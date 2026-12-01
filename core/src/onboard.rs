@@ -57,7 +57,7 @@ fn sync_dir(p: &Path) -> std::io::Result<()> {
 }
 
 /// Toglie un file (se c'è) e sincronizza la cartella, così non ricompare dopo un blackout.
-fn remove(p: &Path) -> std::io::Result<()> {
+pub fn remove(p: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(p) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),

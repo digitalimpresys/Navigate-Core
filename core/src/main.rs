@@ -129,6 +129,7 @@ async fn main() {
     lora::spawn_node_task(bus.clone(), node.clone());
     imu::init(data_dir.as_ref());
     imupair::init(data_dir.as_ref());
+    imupair::spawn();
     let userdata = waypoints::UserStore::new(data_dir.as_ref());
     waypoints::spawn(bus.clone(), userdata.clone());
     let onboard_app = onboard::Onboard {

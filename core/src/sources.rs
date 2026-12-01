@@ -87,7 +87,6 @@ impl Input {
             self.line(nmea.as_bytes());
         } else if let Some(nmea) = text.strip_prefix("IMU ") {
             // giroscopio Esp-Now: corretto secondo il montaggio
-            crate::imupair::on_sentence();
             self.parse_and_publish(nmea.as_bytes(), true);
         } else if text.starts_with("# imu ") {
             if !cfg!(test) {
@@ -158,6 +157,13 @@ impl Input {
             Ok(mut updates) => {
                 if imu {
                     crate::imu::correct(&mut updates);
+                    if !cfg!(test) {
+                        crate::imupair::on_valid(text);
+                    }
+                    // Durante il cambio di giroscopio i suoi dati non vanno sugli schermi.
+                    if crate::imupair::hold() {
+                        return;
+                    }
                 }
                 self.stats.sentences.fetch_add(1, Ordering::Relaxed);
                 self.stats.last_ms.store(now_ms(), Ordering::Relaxed);

@@ -353,6 +353,10 @@ $('#imu-save').addEventListener('click', async () => {
 
 // ---------- Associazione del giroscopio alla Heltec ----------
 let gp = null;
+// Errore del comando appena dato (rifiuto, nessuna risposta): resta finché non si fa altro.
+let gpErr = '';
+// Numero dell'operazione partita da questo schermo: il messaggio del core vale solo se è di quella o dopo.
+let gpOp = 0;
 async function loadPair(refresh = false) {
   if (coreBase === null) return;
   try {
@@ -364,6 +368,7 @@ async function loadPair(refresh = false) {
     gp = j.state ?? j;
     // Giroscopio cambiato: il montaggio è tornato "da verificare".
     if (gp.ok === true && gp.atMs !== before) loadImu();
+    if (gpErr.startsWith('Annullamento') && !gp.busy) gpErr = '';
   } catch { gp = null; }
   renderPair();
   // La risposta a IMU? arriva poco dopo.
@@ -374,7 +379,8 @@ function renderPair() {
   $('#gp-state').textContent = !gp ? 'core non raggiungibile'
     : !gp.connected ? 'Heltec non collegata'
     : !gp.supported ? `firmware Heltec ${gp.version ?? '?'}: serve 0.3.1 o più`
-    : st ? `${st.mac ?? 'nessun giroscopio'} · ${st.on ? 'ricezione accesa' : 'ricezione SPENTA'} · frasi ${st.sentences}, perse ${st.dropped}, scartate ${st.bad}, altri trasmettitori ${st.foreign}`
+    : gp.busy && gp.phase === 'waiting' ? 'nessun giroscopio associato: in attesa di quello nuovo'
+    : st ? `${st.mac ?? 'nessun giroscopio'} · ${st.on ? 'ricezione accesa' : 'ricezione SPENTA'} · frasi ${st.sentences}, perse ${st.dropped}, scartate ${st.bad}, altri trasmettitori ${st.foreign} · letto ${Math.round(st.ageMs / 1000)} s fa`
     : 'in lettura…';
   const busy = !!gp?.busy;
   const can = !!gp?.connected && !!gp?.supported && !busy && !gp?.restorePending;
@@ -383,16 +389,25 @@ function renderPair() {
   $('#gp-cancel').textContent = busy ? 'Annulla' : 'Riprova a rimettere il giroscopio di prima';
   $('#gp-undo').hidden = !gp?.undo || busy;
   if (gp?.undo) $('#gp-undo').textContent = `Torna al giroscopio di prima (${gp.undo})`;
-  const msg = gp?.message ? (gp.ok === true ? '✓ ' : gp.ok === false ? '⚠ ' : '… ') + gp.message : '';
-  $('#gp-msg').textContent = gp?.restorePending && !busy ? `⚠ Da rimettere il giroscopio di prima (${gp.restorePending}). ${msg}` : msg;
+  const mine = gp && gp.op >= gpOp;
+  const msg = gp?.message && mine ? (gp.ok === true ? '✓ ' : gp.ok === false ? '⚠ ' : '… ') + gp.message : '';
+  const pend = gp?.restorePending && !busy ? `⚠ Da rimettere il giroscopio di prima (${gp.restorePending}): riprovo da solo. ` : '';
+  const bad = gp?.corrupt ? '⚠ File dell\'associazione rovinato: associa a mano il MAC giusto. ' : '';
+  $('#gp-msg').textContent = gpErr ? `⚠ ${gpErr}` : `${bad}${pend}${msg}`;
 }
 async function pairCmd(body) {
+  gpErr = '';
   try {
     const r = await fetch(`${coreBase}/api/v1/imu/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) $('#gp-msg').textContent = `⚠ ${j.error ?? 'il core ha rifiutato'}`;
-    else { gp = j.state ?? gp; renderPair(); }
-  } catch { $('#gp-msg').textContent = '⚠ Esito sconosciuto: il core non ha risposto. Ricontrollo…'; }
+    if (!r.ok) gpErr = j.error ?? 'il core ha rifiutato';
+    else {
+      gp = j.state ?? gp;
+      if (body.action !== 'cancel') gpOp = gp?.op ?? gpOp;
+      if (j.cancelRequested) gpErr = 'Annullamento richiesto: aspetta l\'esito qui sotto';
+    }
+  } catch { gpErr = 'Esito sconosciuto: il core non ha risposto. Guarda lo stato qui sopra fra qualche secondo'; }
+  renderPair();
   loadPair();
 }
 $('#gp-pair').addEventListener('click', async () => {
