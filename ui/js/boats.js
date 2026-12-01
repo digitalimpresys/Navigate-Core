@@ -2,6 +2,7 @@
 // core (/api/messages, lo stesso formato dei nodi ESP32): qui si leggono e si scrivono.
 
 import * as store from './store.js';
+import { keep, lang } from './i18n.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -70,10 +71,10 @@ export function createBoatsView(root, { coreBase, onUnread }) {
       const t = c.target;
       const d = t && own && Number.isFinite(t.lat) ? distBrg(own, t) : null;
       const sub = c.id === ALL ? 'messaggio a tutte le barche in portata'
-        : t ? `${d ? `${d.nm.toFixed(2).replace('.', ',')} NM · ${String(Math.round(d.brg) % 360).padStart(3, '0')}°` : 'posizione sconosciuta'}${t.alarm ? ' · <b class="bad">rischio collisione</b>' : ''}`
+        : t ? `${d ? `${d.nm.toFixed(2).replace('.', lang === 'en' ? '.' : ',')} NM · ${String(Math.round(d.brg) % 360).padStart(3, '0')}°` : 'posizione sconosciuta'}${t.alarm ? ' · <b class="bad">rischio collisione</b>' : ''}`
           : 'non in vista';
       return `<button class="bt-row${c.id === sel ? ' on' : ''}${t?.alarm ? ' alarm' : ''}" data-conv="${c.id}">
-        <span class="bt-name">${esc(c.name)}${c.unread ? ` <span class="bt-badge">${c.unread}</span>` : ''}</span>
+        <span class="bt-name">${keep(c.name)}${c.unread ? ` <span class="bt-badge">${c.unread}</span>` : ''}</span>
         <span class="bt-sub">${sub}</span></button>`;
     }).join('');
   }
@@ -83,10 +84,10 @@ export function createBoatsView(root, { coreBase, onUnread }) {
     const draft = old?.value || '', focused = old && document.activeElement === old;
     const c = conversations().find((x) => x.id === sel) || { id: sel, name: sel };
     const rows = msgs.filter((m) => convOf(m) === sel).sort((a, b) => b.age - a.age);
-    chat.innerHTML = `<div class="bt-head">${esc(c.name)}</div>
+    chat.innerHTML = `<div class="bt-head">${keep(c.name)}</div>
       <div class="bt-msgs">${rows.length ? rows.map((m) => `<div class="bt-msg ${m.mine ? 'mine' : ''}">
-          ${!m.mine && m.all ? `<div class="bt-from">${esc(m.name || m.peer)}</div>` : ''}
-          <div class="bt-text">${esc(m.text)}</div>
+          ${!m.mine && m.all ? `<div class="bt-from">${keep(m.name || m.peer)}</div>` : ''}
+          <div class="bt-text">${keep(m.text)}</div>
           <div class="bt-meta">${ago(m.age)}${m.mine ? ` · ${STATUS[m.status] || ''}` : ''}</div></div>`).join('')
         : '<div class="rt-empty">Nessun messaggio</div>'}</div>
       ${error ? `<div class="rt-error">${esc(error)}</div>` : ''}

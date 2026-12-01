@@ -7,7 +7,7 @@
 // - "Silenzia" toglie il suono per due minuti su questo schermo; l'allarme resta.
 // - Se il browser blocca il suono (nessun tocco dopo l'avvio) lo si dice.
 
-import { LOCALE, lang } from './i18n.js';
+import { LOCALE, lang, keep as keepText } from './i18n.js';
 import { choose, confirmBox, notice } from './dialogs.js';
 
 const D2R = Math.PI / 180;
@@ -58,7 +58,7 @@ function distBrg(a, b) {
   const brg = (Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) / D2R + 360) % 360;
   return { m, brg };
 }
-const fmtDist = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1852).toFixed(2).replace('.', ',')} NM`);
+const fmtDist = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1852).toFixed(2).replace('.', lang === 'en' ? '.' : ',')} NM`);
 const fmtAge = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
 const hms = (t) => new Date(t).toLocaleTimeString(LOCALE);
 
@@ -220,7 +220,8 @@ export function initSafety(opts = {}) {
         if (o.person === 'pending') {
           let text = `alle ${hms(o.t)}${pointText(o)}`;
           text += linking.has(o.id) ? saving(o.id)
-            : ' · è <b>un\'altra persona</b> in acqua? Finché non lo decidi conta come possibile persona e il MOB non si può chiudere';
+            : lang === 'en' ? ' · is there <b>another person</b> in the water? Until you decide it counts as a possible person and the MOB cannot be closed'
+              : ' · è <b>un\'altra persona</b> in acqua? Finché non lo decidi conta come possibile persona e il MOB non si può chiudere';
           if (reopening.has(o.id)) text += reopenText;
           if (prudent.has(o.id)) text += prudentText;
           out.push({ id: `mobq-${o.id}`, pid: o.id, point: o, sound: 'mob', level: 'mob', title: 'PRESSIONE MOB DA DECIDERE', text,
@@ -244,7 +245,7 @@ export function initSafety(opts = {}) {
       });
     }
     const col = vals['lora.alarm'];
-    if (col) out.push({ id: 'collision', level: 'bad', title: 'RISCHIO COLLISIONE', text: esc(col), btns: [['mute', 'Silenzia']] });
+    if (col) out.push({ id: 'collision', level: 'bad', title: 'RISCHIO COLLISIONE', text: keepText(col), btns: [['mute', 'Silenzia']] });
     // Simulazione di rotta accesa: su ogni schermo, finché il core la pubblica.
     const sr = vals['sim.route'];
     // Anche dalla sola posizione segnata dalla prova (lo stato può arrivare un attimo dopo).
@@ -352,7 +353,7 @@ export function initSafety(opts = {}) {
       text = `${at} · il core non è riuscito a salvarlo su disco: se il core si riavvia si perde · questo schermo ne tiene una copia e riprova ogni 5 s`;
     } else {
       title = x.busy ? 'MOB IN INVIO AL CORE…' : x.fromPrev && !auto ? 'MOB NON INVIATO (altra pagina o sessione)' : 'MOB NON CONFERMATO DAL CORE';
-      text = `${at}${x.fromPrev && auto ? ' (da un\'altra pagina: ora non verificata)' : ''}${x.error ? ` (${esc(x.error)})` : ''}${auto ? ' · riprovo ogni 5 s' : ''} · ${keep}`;
+      text = `${at}${x.fromPrev && auto ? (lang === 'en' ? ' (from another page: time not verified)' : ' (da un\'altra pagina: ora non verificata)') : ''}${x.error ? ` (${esc(x.error)})` : ''}${auto ? ' · riprovo ogni 5 s' : ''} · ${keep}`;
     }
     if (x.volatile) text = `<b>NON SALVATO NEL BROWSER: SI PERDE SE RICARICHI LA PAGINA</b> · ${text}`;
     return { id: `mobp-${x.id}`, sound: 'mob', level: 'mob', title, text,
@@ -653,5 +654,15 @@ export function initSafety(opts = {}) {
   });
 
   safeRender();
-  return { values: vals };
+  // Motivo per non ricaricare la pagina adesso (cambio lingua), o '' se si può.
+  // Un MOB non ancora confermato e salvato dal core vive in questa pagina: non si ricarica.
+  function reloadBlock() {
+    if (!core) return '';
+    if (offline()) return 'Il core non risponde: ricaricando la pagina potresti perdere il pulsante MOB e gli allarmi. Riprova quando il core è collegato.';
+    if (pendings().list.length) return 'C\'è un MOB non ancora confermato o salvato dal core: aspetta che sia salvato prima di cambiare lingua.';
+    const mob = vals['alarm.mob'];
+    if (mob && (mob.pending > 0 || (mob.linking || []).length)) return 'C\'è una pressione MOB da decidere: decidi prima di cambiare lingua.';
+    return '';
+  }
+  return { values: vals, reloadBlock };
 }

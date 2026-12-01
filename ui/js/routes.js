@@ -17,12 +17,13 @@ function distBrg(a, b) {
   const brg = (Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) / D2R + 360) % 360;
   return { nm, brg };
 }
-const fmtNm = (n) => (n < 10 ? n.toFixed(2) : n.toFixed(1)).replace('.', ',');
+const fmtNm = (n) => (n < 10 ? n.toFixed(2) : n.toFixed(1)).replace('.', lang === 'en' ? '.' : ',');
 const pad3 = (b) => String(Math.round(b) % 360).padStart(3, '0');
 const fmtLat = (v) => `${Math.abs(v).toFixed(5)}° ${v >= 0 ? 'N' : 'S'}`;
 const fmtLon = (v) => `${Math.abs(v).toFixed(5)}° ${v >= 0 ? 'E' : 'W'}`;
 
 import { ask, confirmBox } from './dialogs.js';
+import { keep, lang } from './i18n.js';
 export { ask, confirmBox };
 
 export function createRoutesView(root, { mapEl }) {
@@ -275,7 +276,7 @@ export function createRoutesView(root, { mapEl }) {
     const d = o ? distBrg(o, p) : null;
     const isDest = ud.dest === p.id;
     return `<div class="rt-card${isDest ? ' dest' : ''}" data-wp="${p.id}">
-      <div class="rt-title">${esc(p.name)}${isDest ? ' <span class="rt-tag">destinazione</span>' : ''}</div>
+      <div class="rt-title">${keep(p.name)}${isDest ? ' <span class="rt-tag">destinazione</span>' : ''}</div>
       <div class="rt-sub">${d ? `${fmtNm(d.nm)} NM · ${pad3(d.brg)}° · ` : ''}${fmtLat(p.lat)} ${fmtLon(p.lon)}</div>
       <div class="rt-btns">
         <button class="set-btn ${isDest ? '' : 'primary'}" data-act="wp-go" data-id="${p.id}">${isDest ? 'Ferma' : 'Vai'}</button>
@@ -298,21 +299,21 @@ export function createRoutesView(root, { mapEl }) {
     const r = ud.routes.find((x) => x.id === editRoute);
     if (r) {
       const pts = routeWps(r);
-      return `<div class="rt-card"><div class="rt-title">${esc(r.name)}</div><div class="rt-sub">Totale ${fmtNm(pathNm(pts))} NM</div>
-        ${pts.length ? pts.map((p, i) => `<div class="rt-leg"><span>${i + 1}. ${esc(p.name)}</span>
+      return `<div class="rt-card"><div class="rt-title">${keep(r.name)}</div><div class="rt-sub">Totale ${fmtNm(pathNm(pts))} NM</div>
+        ${pts.length ? pts.map((p, i) => `<div class="rt-leg"><span>${i + 1}. ${keep(p.name)}</span>
           <button class="set-btn" data-act="rt-up" data-id="${i}" ${i ? '' : 'disabled'}>↑</button>
           <button class="set-btn danger" data-act="rt-remove" data-id="${i}">×</button></div>`).join('') : '<div class="rt-sub">Aggiungi i waypoint in ordine.</div>'}
         <div class="rt-sub" style="margin-top:10px">Aggiungi:</div>
-        <div class="rt-chips">${ud.wps.length ? ud.wps.map((p) => `<button class="set-btn" data-act="rt-add" data-id="${p.id}">+ ${esc(p.name)}</button>`).join('') : '<span class="rt-sub">prima crea dei waypoint</span>'}</div>
+        <div class="rt-chips">${ud.wps.length ? ud.wps.map((p) => `<button class="set-btn" data-act="rt-add" data-id="${p.id}">+ ${keep(p.name)}</button>`).join('') : '<span class="rt-sub">prima crea dei waypoint</span>'}</div>
         <div class="rt-btns"><button class="set-btn primary" data-act="rt-done">Fatto</button></div></div>`;
     }
     const rem = store.get('route.remaining');
     return `<div class="rt-actions"><button class="set-btn primary" data-act="rt-new">+ Nuova rotta</button></div>
       ${ud.routes.length ? ud.routes.map((x) => {
         const pts = routeWps(x), on = ud.route === x.id;
-        return `<div class="rt-card${on ? ' dest' : ''}"><div class="rt-title">${esc(x.name)}${on ? ' <span class="rt-tag">attiva</span>' : ''}</div>
+        return `<div class="rt-card${on ? ' dest' : ''}"><div class="rt-title">${keep(x.name)}${on ? ' <span class="rt-tag">attiva</span>' : ''}</div>
           <div class="rt-sub">${pts.length} waypoint · ${fmtNm(pathNm(pts))} NM${on && Number.isFinite(rem) ? ` · mancano ${fmtNm(rem / 1852)} NM` : ''}</div>
-          <div class="rt-sub">${pts.map((p, i) => (on && (simOn() ? i === store.get('route.nextWp')?.index : p.id === ud.dest && (ud.leg === null || ud.leg === i)) ? `<b>${esc(p.name)}</b>` : esc(p.name))).join(' → ')}</div>
+          <div class="rt-sub">${pts.map((p, i) => (on && (simOn() ? i === store.get('route.nextWp')?.index : p.id === ud.dest && (ud.leg === null || ud.leg === i)) ? `<b>${keep(p.name)}</b>` : keep(p.name))).join(' → ')}</div>
           <div class="rt-btns">
             <button class="set-btn ${on ? '' : 'primary'}" data-act="rt-follow" data-id="${x.id}" ${pts.length ? '' : 'disabled'}>${on ? 'Ferma' : 'Segui'}</button>
             <button class="set-btn" data-act="rt-edit" data-id="${x.id}">Modifica</button>

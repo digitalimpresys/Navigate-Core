@@ -1,4 +1,4 @@
-import { t as tr, lang } from './i18n.js';
+import { t as tr, lang, keep } from './i18n.js';
 // Pannello sinistro della Navigazione: indicatore di sbandamento e tre schermate da scorrere
 // (bussola con la barca, "strada" in prospettiva con le barche davanti, radar prua in alto).
 // Le barche sono quelle sentite via LoRa (`ais.targets`). Grafica originale del progetto.
@@ -275,7 +275,7 @@ export function createHighway(el) {
     }
     if (!use3d) drawOwn2d();
     const info = [list.length || edges.length ? '' : 'nessuna barca davanti entro 2 NM', side ? `${side} ai lati` : '', behind ? `${behind} dietro` : '', far ? `${far} oltre 2 NM` : ''].filter(Boolean).join(' · ');
-    note.innerHTML = (alarmsOut.length ? `<div class="lp-alarm">${tr('ALLARME fuori vista:')} ${esc(alarmsOut.join(', '))}</div>` : '') + noteHtml(data.label, info);
+    note.innerHTML = (alarmsOut.length ? `<div class="lp-alarm">${tr('ALLARME fuori vista:')} ${keep(alarmsOut.join(', '))}</div>` : '') + noteHtml(data.label, info);
     return;
 
     // la nostra barca, vista da poppa (disegno semplice, se manca il 3D)
@@ -402,7 +402,7 @@ export function createRadar(el) {
     c.beginPath(); c.moveTo(cx, cy - 12); c.lineTo(cx + 7, cy + 9); c.lineTo(cx, cy + 5); c.lineTo(cx - 7, cy + 9); c.closePath(); c.fill();
     const info = !data ? 'nessuna posizione o direzione della barca' : [rel.length ? '' : 'nessuna barca sentita via LoRa', out ? `${out} fuori portata` : ''].filter(Boolean).join(' · ');
     const html = noteHtml(data ? data.label || 'prua in alto' : '', info);
-    const full = (alarmsOut.length ? `<div class="lp-alarm">${tr('ALLARME fuori portata:')} ${esc(alarmsOut.join(', '))}</div>` : '') + html;
+    const full = (alarmsOut.length ? `<div class="lp-alarm">${tr('ALLARME fuori portata:')} ${keep(alarmsOut.join(', '))}</div>` : '') + html;
     if (note.dataset.h !== full) { note.innerHTML = full; note.dataset.h = full; }
   }
   // La spazzata è solo estetica: 12 disegni al secondo bastano, e solo con la schermata in vista.

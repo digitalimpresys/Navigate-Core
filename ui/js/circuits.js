@@ -6,6 +6,8 @@
 // Nomi, descrizioni, simboli e ruoli si cambiano dalla pagina Setup (panel-setup.html);
 // la configurazione è salvata nel browser e in fase 1 passerà al core.
 
+import { t, T } from './i18n.js';
+
 export const BOARDS = [
   { id: 'A', name: 'Lato sinistro', hw: 'KC868-A16 n. 1' },
   { id: 'B', name: 'Lato destro', hw: 'KC868-A16 n. 2' },
@@ -68,7 +70,10 @@ export function resetCircuits() {
   try { localStorage.removeItem(KEY); } catch { /* ignorato */ }
 }
 
-export const displayName = (c) => c.name || `Canale ${c.id}`;
+// Nome da mostrare: quello predefinito si traduce, quello scritto dall'utente resta com'è.
+const isDefault = (c, k) => DEFAULT_CIRCUITS.find((x) => x.id === c.id)?.[k] === c[k];
+export const displayName = (c) => (!c.name ? T`Canale ${c.id}` : isDefault(c, 'name') ? t(c.name) : c.name);
+export const displaySub = (c) => (!c.sub ? '' : isDefault(c, 'sub') ? t(c.sub) : c.sub);
 
 // Simboli originali, nello stile delle icone dell'interfaccia (24x24, tratto).
 export const ICONS = {

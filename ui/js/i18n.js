@@ -10,6 +10,9 @@ const KEY = 'nc.lang';
 export const LANGS = [['it', 'Italiano'], ['en', 'English']];
 export let lang = 'it';
 try { if (localStorage.getItem(KEY) === 'en') lang = 'en'; } catch { /* storage non disponibile */ }
+const escH = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+/** Testo scritto da una persona (nomi, messaggi): in HTML, escapato e mai tradotto. */
+export const keep = (s) => `<bdi data-i18n-skip>${escH(s)}</bdi>`;
 export const LOCALE = lang === 'en' ? 'en-GB' : 'it-IT';
 document.documentElement.lang = lang;
 
@@ -22,8 +25,7 @@ export function setLang(l) {
 const LETTERS = /[A-Za-zÀ-ÿ]{2}/;
 
 function lookup(s) {
-  const v = EN[s];
-  if (v !== undefined) return v;
+  if (Object.hasOwn(EN, s)) return EN[s];
   for (const [re, rep] of PATTERNS) {
     if (re.test(s)) return s.replace(re, rep);
   }
@@ -61,7 +63,7 @@ export function t(s) {
 /** Modello con valori: T`Persona ${n} a bordo` cerca "Persona {0} a bordo" nel dizionario. */
 export function T(strings, ...vals) {
   const key = strings.reduce((a, s, i) => a + (i ? `{${i - 1}}` : '') + s, '');
-  const tpl = lang === 'en' ? (EN[key] ?? key) : key;
+  const tpl = lang === 'en' && Object.hasOwn(EN, key) ? EN[key] : key;
   return tpl.replace(/\{(\d+)\}/g, (m, i) => (+i < vals.length ? vals[+i] : m));
 }
 
@@ -69,20 +71,30 @@ export function T(strings, ...vals) {
 const ATTRS = ['title', 'placeholder', 'aria-label', 'alt'];
 const SKIP = new Set(['SCRIPT', 'STYLE', 'TEXTAREA']);
 
+// Testo già tradotto da noi: non si ritraduce (niente cicli, niente doppia traduzione).
+const done = new WeakMap();
 function trText(n) {
   const p = n.parentNode;
   if (!p || SKIP.has(p.nodeName) || p.closest?.('[data-i18n-skip]')) return;
   const d = n.data;
-  if (!LETTERS.test(d)) return;
+  if (done.get(n) === d || !LETTERS.test(d)) return;
   const x = t(d);
+  done.set(n, x);
   if (x !== d) n.data = x;
 }
 
+const doneAttr = new WeakMap();
 function trEl(el) {
   if (el.nodeType !== 1 || SKIP.has(el.nodeName) || el.closest('[data-i18n-skip]')) return;
+  if (el.hasAttribute('data-i18n-noattr')) return;
+  let mem = doneAttr.get(el);
   for (const a of ATTRS) {
     const v = el.getAttribute(a);
-    if (v && LETTERS.test(v)) { const x = t(v); if (x !== v) el.setAttribute(a, x); }
+    if (!v || !LETTERS.test(v) || mem?.[a] === v) continue;
+    const x = t(v);
+    if (!mem) doneAttr.set(el, mem = {});
+    mem[a] = x;
+    if (x !== v) el.setAttribute(a, x);
   }
   if (el.nodeName === 'INPUT' && (el.type === 'button' || el.type === 'submit') && el.value) {
     const x = t(el.value); if (x !== el.value) el.value = x;

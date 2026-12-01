@@ -14,7 +14,7 @@ import { initSafety } from './safety.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
 import * as userdata from './userdata.js';
-import { confirmBox } from './dialogs.js';
+import { confirmBox, notice } from './dialogs.js';
 import { createHeel, createHighway, createRadar, createPager } from './navviews.js';
 const hms = (t) => new Date(t).toLocaleTimeString(LOCALE);
 
@@ -36,8 +36,27 @@ $('#theme-btn').addEventListener('click', () => {
 document.querySelectorAll('#theme-seg button').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.theme)));
 document.querySelectorAll('#lang-seg button').forEach((b) => {
   b.classList.toggle('on', b.dataset.lang === lang);
-  b.addEventListener('click', () => { if (b.dataset.lang !== lang) setLang(b.dataset.lang); });
+  b.addEventListener('click', () => { if (b.dataset.lang !== lang) changeLang(b.dataset.lang); });
 });
+// Il cambio lingua ricarica la pagina: prima si controlla che non si perda niente (MOB in invio,
+// core spento: la pagina non si riaprirebbe e sparirebbe il pulsante MOB).
+let langBusy = false;
+async function changeLang(l) {
+  if (langBusy) return;
+  langBusy = true;
+  try {
+    const why = safety?.reloadBlock?.();
+    if (why) { notice(t('Lingua non cambiata'), t(why), 'dlg-alarm'); return; }
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 3000);
+    let ok = false;
+    try { ok = (await fetch(location.pathname, { cache: 'no-store', signal: ctl.signal })).ok; } catch { ok = false; }
+    clearTimeout(timer);
+    const again = safety?.reloadBlock?.();
+    if (!ok || again) { notice(t('Lingua non cambiata'), t(again || 'Il core non risponde: ricaricando la pagina potresti perdere il pulsante MOB e gli allarmi. Riprova quando il core è collegato.'), 'dlg-alarm'); return; }
+    setLang(l);
+  } finally { langBusy = false; }
+}
 const params = new URLSearchParams(location.search);
 let savedTheme = null;
 try { savedTheme = localStorage.getItem('nc.theme'); } catch { /* ignorato */ }
@@ -106,7 +125,7 @@ const bindings = {
   airT: () => fmt.celsius(g('env.airTemp')),
   lat: () => fmt.lat(g('nav.position')?.lat),
   lon: () => fmt.lon(g('nav.position')?.lon),
-  wpName: () => g('route.nextWp')?.name ?? 'Nessuna rotta',
+  wpName: () => g('route.nextWp')?.name ?? t('Nessuna rotta'),
   routeName: () => g('route.active')?.name ?? '',
   dtw: () => fmt.nm(g('route.dtw')),
   btw: () => fmt.bearing(g('route.btw')),
