@@ -172,10 +172,17 @@ function render(msg) {
     const p = g('nav.position');
     const mob = g('alarm.mob');
     const wps = (routeWps || (next ? [next] : [])).map((w, i) => ({ id: i, name: w.name, lat: w.lat, lon: w.lon }));
-    // Il punto MOB si vede sempre, anche se la destinazione è un'altra.
-    if (mob && Number.isFinite(mob.lat)) {
-      const i = wps.findIndex((w) => w.lat === mob.lat && w.lon === mob.lon);
-      if (i >= 0) wps[i].mob = true; else wps.push({ id: 'mob', name: mob.name, lat: mob.lat, lon: mob.lon, mob: true });
+    // I punti MOB si vedono sempre, anche se la destinazione è un'altra: ogni persona, e la
+    // seconda posizione nota alla pressione (schermo o core) quando è diversa.
+    const marks = [];
+    for (const p of (mob && mob.persons) || []) {
+      const tag = mob.persons.length > 1 ? ` · persona ${p.n}` : '';
+      if (Number.isFinite(p.lat)) marks.push({ id: `mob-${p.id}`, name: `${p.name}${tag}`, lat: p.lat, lon: p.lon });
+      if (Number.isFinite(p.altLat)) marks.push({ id: `mob-alt-${p.id}`, name: `${p.name}${tag} · altra posizione (${p.altSrc || '?'})`, lat: p.altLat, lon: p.altLon });
+    }
+    for (const m of marks) {
+      const i = wps.findIndex((w) => w.lat === m.lat && w.lon === m.lon);
+      if (i >= 0) wps[i].mob = true; else wps.push({ ...m, mob: true });
     }
     const an = g('anchor.position');
     realMap.update({
