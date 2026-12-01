@@ -90,11 +90,16 @@ impl Input {
             crate::imupair::on_sentence();
             self.parse_and_publish(nmea.as_bytes(), true);
         } else if text.starts_with("# imu ") {
-            crate::imupair::on_line(text);
+            if !cfg!(test) {
+                crate::imupair::on_line(text);
+            }
         } else if text.starts_with("READY") {
             info!("{}: {text}", self.source.name);
             *self.stats.device_info.lock().unwrap() = Some(text.to_string());
-            crate::imupair::on_ready(text);
+            // (nei test lo stato del giroscopio è dei test suoi)
+            if !cfg!(test) {
+                crate::imupair::on_ready(text);
+            }
             if let Some((node, link)) = lora {
                 let id = text
                     .split_whitespace()
