@@ -13,23 +13,28 @@ export function createSternView(canvas) {
   renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.05)];
 
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xdfefff, 0x1a2633, 0.9));
+  const hemi = new THREE.HemisphereLight(0xdfefff, 0x1a2633, 0.9);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffffff, 1.3);
   sun.position.set(-10, 26, 18);
   scene.add(sun);
 
   const m = buildSailboat();
+  m.cover.visible = m.furled.visible = false; // vele alzate: niente copriranda né fiocco avvolto
   scene.add(m.boat);
   // Da dietro e un po' dall'alto: specchio di poppa in primo piano, prua lontana.
-  const camera = new THREE.PerspectiveCamera(27, 1, 0.5, 200);
-  camera.position.set(0, 5.2, 31);
-  camera.lookAt(0, 5.6, -3);
+  const camera = new THREE.PerspectiveCamera(29, 1, 0.5, 200);
+  camera.position.set(0, 5.2, 33);
+  camera.lookAt(0, 6.2, -3);
 
-  let roll = 0, boom = 0, jib = 0, w = 0, h = 0, last = '';
+  let roll = 0, boom = 0, jib = 0, belly = 0.15, theme = '', w = 0, h = 0, last = '', lost = false;
+  // La GPU può perdere il contesto: intanto si usa il disegno 2D, poi si ridisegna.
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; last = ''; });
+  canvas.addEventListener('webglcontextrestored', () => { lost = false; last = ''; });
   function render() {
     const r = canvas.getBoundingClientRect();
-    if (r.width < 10 || r.height < 10) return;
-    const key = `${r.width}x${r.height} ${roll.toFixed(3)} ${boom.toFixed(3)} ${jib.toFixed(3)}`;
+    if (lost || r.width < 10 || r.height < 10) return;
+    const key = `${r.width}x${r.height} ${roll.toFixed(3)} ${boom.toFixed(3)} ${jib.toFixed(3)} ${belly} ${theme}`;
     if (key === last) return; // niente di nuovo da disegnare
     last = key;
     if (r.width !== w || r.height !== h) {
@@ -42,6 +47,8 @@ export function createSternView(canvas) {
     m.boat.rotation.z = -roll;
     m.boomPivot.rotation.y = boom;
     m.jibPivot.rotation.y = jib;
+    // la pancia delle vele va sottovento: si specchia quando le vele sono a sinistra
+    m.main.scale.x = m.jib.scale.x = belly;
     renderer.render(scene, camera);
   }
 
@@ -55,8 +62,19 @@ export function createSternView(canvas) {
         const side = Math.sin(awaRad) >= 0 ? -1 : 1;
         boom = side * Math.min(1.25, Math.max(0.12, a * 0.5));
         jib = side * Math.min(0.75, Math.max(0.1, a * 0.3));
-      } else { boom = 0; jib = 0; }
+        belly = side;
+      } else { boom = 0; jib = 0; belly = 0.15; }
     },
+    /** Luci come nella Home: giorno, notte, notte rossa. */
+    setTheme(t) {
+      theme = t;
+      const day = t === 'day', red = t === 'red';
+      hemi.intensity = day ? 1.3 : red ? 0.25 : 0.9;
+      sun.intensity = day ? 1.9 : red ? 0.15 : 1.3;
+      hemi.color.set(red ? 0xff6a50 : 0xdfefff);
+      sun.color.set(red ? 0xff5040 : 0xffffff);
+    },
+    get ok() { return !lost; },
     render,
   };
 }

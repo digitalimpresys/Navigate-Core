@@ -47,6 +47,17 @@ function fmtNm(m) {
   return nm < 0.1 ? `${Math.round(m)} m` : `${nm.toFixed(nm < 10 ? 2 : 1)} NM`;
 }
 
+/** Due righe di testo su un fondo scuro, così si leggono anche sopra le vele. */
+function labelBox(c, x, y, l1, l2, col2, align = 'center', size1 = 12) {
+  c.font = `${size1}px system-ui`; const w1 = c.measureText(l1).width;
+  c.font = '11px system-ui'; const w2 = c.measureText(l2).width;
+  const tw = Math.max(w1, w2) + 10, x0 = align === 'center' ? x - tw / 2 : align === 'right' ? x - tw + 5 : x - 5;
+  c.fillStyle = 'rgba(8,14,22,.72)';
+  c.beginPath(); c.roundRect ? c.roundRect(x0, y - size1 - 2, tw, size1 + 19, 5) : c.rect(x0, y - size1 - 2, tw, size1 + 19); c.fill();
+  c.textAlign = align; c.fillStyle = css('--text', '#fff'); c.font = `${size1}px system-ui`; c.fillText(l1, x, y);
+  c.fillStyle = col2; c.font = '11px system-ui'; c.fillText(l2, x, y + 13);
+}
+
 function fitCanvas(cv) {
   const r = cv.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
@@ -116,7 +127,14 @@ export function createHighway(el) {
   function loadStern() {
     if (stern || sternLoading) return;
     sternLoading = true;
-    import('./sternview.js').then((m) => { stern = m.createSternView(glc); glc.hidden = false; p.request(); })
+    import('./sternview.js').then((m) => {
+      stern = m.createSternView(glc); glc.hidden = false;
+      const th = () => { stern.setTheme(document.documentElement.dataset.theme || 'night'); p.request(); };
+      th(); new MutationObserver(th).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+      glc.addEventListener('webglcontextlost', () => p.request());
+      glc.addEventListener('webglcontextrestored', () => p.request());
+      p.request();
+    })
       .catch(() => { stern = false; });
   }
   const AHEAD = 2 * NM;  // quanto si vede davanti
@@ -168,7 +186,8 @@ export function createHighway(el) {
     if (sogKn > 0.3) {
       const a = Math.min(0.35, 0.08 + sogKn * 0.03), spread = Math.min(0.09, 0.03 + sogKn * 0.008);
       const wg = c.createLinearGradient(0, by - 6, 0, h);
-      wg.addColorStop(0, `rgba(225,242,255,${a})`); wg.addColorStop(1, 'rgba(225,242,255,0)');
+      const wc = document.documentElement.dataset.theme === 'red' ? '255,70,50' : '225,242,255';
+      wg.addColorStop(0, `rgba(${wc},${a})`); wg.addColorStop(1, `rgba(${wc},0)`);
       c.fillStyle = wg;
       c.beginPath(); c.moveTo(cx - w * 0.035, by - 6);
       c.quadraticCurveTo(cx - w * spread, by + (h - by) * 0.6, cx - w * (spread + 0.03), h);
@@ -177,7 +196,8 @@ export function createHighway(el) {
       c.closePath(); c.fill();
     }
     // barca 3D: posizione e dimensione sullo schermo, poi disegno solo se è cambiato qualcosa
-    const use3d = !!stern;
+    const use3d = !!stern && stern.ok;
+    glc.style.visibility = use3d ? '' : 'hidden';
     if (use3d) {
       const bh = Math.min(h * 0.9, w * 0.95), bw = bh * 0.62;
       Object.assign(glc.style, { width: `${bw}px`, height: `${bh}px`, left: `${cx - bw / 2}px`, top: `${by + bh * 0.1 - bh}px` });
@@ -226,11 +246,8 @@ export function createHighway(el) {
       }
       c.fill();
       c.restore();
-      c.fillStyle = css('--text', '#fff'); c.textAlign = 'center'; c.font = `${Math.round(Math.max(11, Math.min(15, s * 0.3)))}px system-ui`;
       const ly = Math.max(hz + 14, y - s * 0.45 - 16);
-      c.fillText(`${t.name || '?'}${t.sim ? ' (sim)' : ''}`, x, ly);
-      c.fillStyle = th.col; c.font = '11px system-ui';
-      c.fillText(`${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, x, ly + 13);
+      labelBox(c, x, ly, `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.col, 'center', Math.round(Math.max(11, Math.min(15, s * 0.3))));
     }
     // barche fuori dai lati: freccia sul bordo con nome e distanza, senza sovrapporle
     // (prima quelle in allarme, poi le più vicine; le altre scendono di una riga)
@@ -247,10 +264,7 @@ export function createHighway(el) {
       const ex = left ? 6 : w - 6, dir = left ? 1 : -1;
       c.fillStyle = th.col;
       c.beginPath(); c.moveTo(ex, y); c.lineTo(ex + dir * 14, y - 9); c.lineTo(ex + dir * 14, y + 9); c.closePath(); c.fill();
-      c.textAlign = left ? 'left' : 'right'; c.font = '12px system-ui'; c.fillStyle = css('--text', '#fff');
-      c.fillText(`${t.name || '?'}${t.sim ? ' (sim)' : ''}`, ex + dir * 18, y - 1);
-      c.fillStyle = th.col; c.font = '11px system-ui';
-      c.fillText(`${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, ex + dir * 18, y + 12);
+      labelBox(c, ex + dir * 18, y - 1, `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.col, left ? 'left' : 'right');
     }
     if (!use3d) drawOwn2d();
     const info = [list.length || edges.length ? '' : 'nessuna barca davanti entro 2 NM', side ? `${side} ai lati` : '', behind ? `${behind} dietro` : '', far ? `${far} oltre 2 NM` : ''].filter(Boolean).join(' · ');

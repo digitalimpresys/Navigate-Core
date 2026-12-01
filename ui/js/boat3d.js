@@ -79,6 +79,7 @@ function hullGeometry() {
   pos.push(0, (deckY(0) + bottomY(0)) / 2, Z_STERN);
   col.push(white.r, white.g, white.b);
   for (let j = 0; j < W - 1; j++) idx.push(center, j + 1, j);
+  idx.push(center, 0, W - 1); // chiude lo specchio tra i due bordi della coperta
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
