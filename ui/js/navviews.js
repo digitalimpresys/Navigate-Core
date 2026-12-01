@@ -52,10 +52,12 @@ function labelBox(c, x, y, l1, l2, col2, align = 'center', size1 = 12) {
   c.font = `${size1}px system-ui`; const w1 = c.measureText(l1).width;
   c.font = '11px system-ui'; const w2 = c.measureText(l2).width;
   const tw = Math.max(w1, w2) + 10, x0 = align === 'center' ? x - tw / 2 : align === 'right' ? x - tw + 5 : x - 5;
-  c.fillStyle = 'rgba(8,14,22,.72)';
+  c.fillStyle = 'rgba(8,14,22,.84)';
   c.beginPath(); c.roundRect ? c.roundRect(x0, y - size1 - 2, tw, size1 + 19, 5) : c.rect(x0, y - size1 - 2, tw, size1 + 19); c.fill();
-  c.textAlign = align; c.fillStyle = css('--text', '#fff'); c.font = `${size1}px system-ui`; c.fillText(l1, x, y);
-  c.fillStyle = col2; c.font = '11px system-ui'; c.fillText(l2, x, y + 13);
+  // fondo sempre scuro: testo chiaro in ogni tema (rossastro di notte rossa)
+  const red = document.documentElement.dataset.theme === 'red';
+  c.textAlign = align; c.fillStyle = red ? '#ff9a8a' : '#f2f6fa'; c.font = `${size1}px system-ui`; c.fillText(l1, x, y);
+  c.fillStyle = col2 === '#ff4d4d' ? '#ff6b6b' : red ? '#e8705f' : col2.startsWith('rgba') ? '#b4bec8' : col2 === '#ff9f1a' ? col2 : '#c9d2dc'; c.font = '11px system-ui'; c.fillText(l2, x, y + 13);
 }
 
 function fitCanvas(cv) {
@@ -157,12 +159,16 @@ export function createHighway(el) {
     const g = c.createLinearGradient(0, hz, 0, h);
     g.addColorStop(0, css('--water-2', '#0b2236')); g.addColorStop(1, css('--water-1', '#12406a'));
     c.fillStyle = g; c.fillRect(0, hz, w, h - hz);
-    c.strokeStyle = 'rgba(255,255,255,.18)'; c.lineWidth = 1;
+    // colore di linee e numeri sulla strada secondo il tema
+    const th0 = document.documentElement.dataset.theme;
+    const ink = th0 === 'day' ? '10,40,70' : th0 === 'red' ? '255,80,60' : '255,255,255';
+    const inkK = th0 === 'day' ? 1.5 : 1;
+    c.strokeStyle = `rgba(${ink},${0.18 * inkK})`; c.lineWidth = 1;
     c.beginPath(); c.moveTo(0, hz); c.lineTo(w, hz); c.stroke();
 
     // corsia della nostra rotta e linee laterali tratteggiate
     const lane = (s, dash, alpha, width) => {
-      c.setLineDash(dash); c.strokeStyle = `rgba(255,255,255,${alpha})`; c.lineWidth = width;
+      c.setLineDash(dash); c.strokeStyle = `rgba(${ink},${Math.min(1, alpha * inkK)})`; c.lineWidth = width;
       c.beginPath();
       for (let f = -CAM * 0.5; f <= AHEAD; f += AHEAD / 60) { const [x, y] = P(f, s); f === -CAM * 0.5 ? c.moveTo(x, y) : c.lineTo(x, y); }
       c.stroke(); c.setLineDash([]);
@@ -174,11 +180,11 @@ export function createHighway(el) {
     lane(-LANE, [], 0.55, 2); lane(LANE, [], 0.55, 2);
     lane(-HALF * 0.8, [10, 12], 0.22, 1.5); lane(HALF * 0.8, [10, 12], 0.22, 1.5);
     // distanze
-    c.fillStyle = 'rgba(255,255,255,.45)'; c.font = '11px system-ui'; c.textAlign = 'left';
+    c.fillStyle = `rgba(${ink},${th0 === 'day' ? 0.85 : 0.6})`; c.font = '11px system-ui'; c.textAlign = 'left';
     for (const d of [0.25, 0.5, 1, 2]) {
       const [x, y] = P(d * NM, LANE * 1.3); c.fillText(`${d} NM`, x + 4, y + 3);
       const [xa, ya] = P(d * NM, -LANE), [xb] = P(d * NM, LANE);
-      c.strokeStyle = 'rgba(255,255,255,.12)'; c.beginPath(); c.moveTo(xa, ya); c.lineTo(xb, ya); c.stroke();
+      c.strokeStyle = `rgba(${ink},${0.12 * inkK})`; c.beginPath(); c.moveTo(xa, ya); c.lineTo(xb, ya); c.stroke();
     }
 
     // scia: più lunga e chiara con la velocità
@@ -199,8 +205,8 @@ export function createHighway(el) {
     const use3d = !!stern && stern.ok;
     glc.style.visibility = use3d ? '' : 'hidden';
     if (use3d) {
-      const bh = Math.min(h * 0.9, w * 0.95), bw = bh * 0.62;
-      Object.assign(glc.style, { width: `${bw}px`, height: `${bh}px`, left: `${cx - bw / 2}px`, top: `${by + bh * 0.1 - bh}px` });
+      const bh = Math.min(h * 0.95, w * 0.95), bw = bh * 0.9;
+      Object.assign(glc.style, { width: `${bw}px`, height: `${bh}px`, left: `${cx - bw / 2}px`, top: `${by + bh * 0.08 - bh}px` });
       stern.set({ rollRad: boatInfo?.roll, awaRad: boatInfo?.awa });
       stern.render();
     }

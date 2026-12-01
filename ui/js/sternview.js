@@ -23,9 +23,9 @@ export function createSternView(canvas) {
   m.cover.visible = m.furled.visible = false; // vele alzate: niente copriranda né fiocco avvolto
   scene.add(m.boat);
   // Da dietro e un po' dall'alto: specchio di poppa in primo piano, prua lontana.
-  const camera = new THREE.PerspectiveCamera(29, 1, 0.5, 200);
-  camera.position.set(0, 5.2, 33);
-  camera.lookAt(0, 6.2, -3);
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.5, 200);
+  camera.position.set(0, 5.6, 37);
+  camera.lookAt(0, 7.2, -3);
 
   let roll = 0, boom = 0, jib = 0, belly = 0.15, theme = '', w = 0, h = 0, last = '', lost = false;
   // La GPU può perdere il contesto: intanto si usa il disegno 2D, poi si ridisegna.
@@ -73,6 +73,8 @@ export function createSternView(canvas) {
       sun.intensity = day ? 1.9 : red ? 0.15 : 1.3;
       hemi.color.set(red ? 0xff6a50 : 0xdfefff);
       sun.color.set(red ? 0xff5040 : 0xffffff);
+      // sartiame: rosso di notte rossa
+      m.boat.traverse((o) => { if (o.isLine) o.material.color.set(red ? 0x8a2a20 : 0x8796a6); });
     },
     get ok() { return !lost; },
     render,
