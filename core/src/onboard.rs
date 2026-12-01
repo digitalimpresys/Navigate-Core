@@ -638,7 +638,9 @@ impl LogState {
                 // Il core accetta scelte solo su pressioni aperte: una scelta scritta dopo la
                 // chiusura della sua pressione vuol dire che quella chiusura era stata fermata
                 // (la riapertura può mancare, per un arresto): la si riapre tutta.
-                if self.closed.contains(id)
+                // Vale anche per una chiusura già riaperta per prudenza: ora è riaperta di
+                // sicuro, e non più solo per prudenza.
+                if (self.closed.contains(id) || self.prudent.contains(id))
                     && let Some((_, ids)) = self
                         .close_log
                         .iter()
@@ -647,6 +649,7 @@ impl LogState {
                 {
                     for i in ids.clone() {
                         self.closed.remove(&i);
+                        self.prudent.remove(&i);
                     }
                 }
             }
@@ -658,11 +661,16 @@ impl LogState {
                     ev["ep"].as_str().unwrap_or_default().to_string(),
                     ids.clone(),
                 ));
+                // una chiusura nuova vale più della riapertura per prudenza di una vecchia
+                for i in &ids {
+                    self.prudent.remove(i);
+                }
                 self.closed.extend(ids);
             }
             Some("reopen") => {
                 for i in ids(ev) {
                     self.closed.remove(&i);
+                    self.prudent.remove(&i);
                 }
             }
             Some("ack") => {
@@ -2789,6 +2797,22 @@ mod tests {
         assert_eq!(s2.get().unwrap().ids(), ids(&[A, B]));
         // lo schermo sa che sono riaperte per prudenza
         assert_eq!(s2.alarm()["prudentReopen"], json!([A, B]));
+        // una scelta nuova su una di loro: la riapertura è sicura, non più "per prudenza"
+        assert_eq!(s2.link(B, None, &s2.rev(), None), Ok(Linked::Done));
+        flush(&s2);
+        assert_eq!(s2.alarm()["prudentReopen"], json!([]));
+        let s3 = MobStore::new(Some(&d));
+        assert_eq!(s3.alarm()["prudentReopen"], json!([]));
+        assert_eq!(s3.get().unwrap().ids(), ids(&[A, B]));
+        // e una chiusura nuova le chiude davvero (niente "riaperta per prudenza")
+        assert!(matches!(
+            s3.close(&ids(&[A]), &s3.rev(), None),
+            Ok(Closing::Queued(_))
+        ));
+        flush(&s3);
+        let s4 = MobStore::new(Some(&d));
+        assert_eq!(s4.get().unwrap().ids(), ids(&[B]));
+        assert_eq!(s4.alarm()["prudentReopen"], json!([]));
     }
 
     #[test]

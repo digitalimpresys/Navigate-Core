@@ -539,6 +539,7 @@ export function initSafety(opts = {}) {
 
   // ---------- Pulsante MOB ----------
   // Ogni pressione ha un id: se la rete cade e si riprova, il core non crea un punto in più.
+  const justPressed = new Set();
   const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
   async function sendMob(rec) {
     if (busy.has(rec.id)) return;
@@ -588,13 +589,17 @@ export function initSafety(opts = {}) {
       if (j.closed && !wasClosed) notice('MOB già chiuso', `Il MOB premuto alle ${hms(rec.t)} era già registrato ed è stato chiuso: non è stato riaperto.`);
       // Dalle altre pagine si va alla plancia solo con la pressione già salvata (o comunque
       // salvata nel browser, dove la plancia la ritrova e la ritenta).
-      if (j.first && (j.saved === true || !notStored.has(id))) {
+      // Solo dopo un tocco su MOB in questa pagina e una volta sola per pressione:
+      // mai per i tentativi automatici o le pressioni di un'altra pagina.
+      const fresh = justPressed.has(rec.id);
+      if (fresh && j.first && (j.saved === true || !notStored.has(id))) {
         if (opts.showMob) { if (Number.isFinite(j.mob?.lat)) opts.showMob(j.mob); } else location.href = 'nav.html#mob';
       }
     } catch (err) {
       if (!dismissed.has(rec.id)) store({ ...rec, error: err.name === 'AbortError' ? 'il core non risponde' : err.message === 'Failed to fetch' ? 'core non raggiungibile' : err.message });
     } finally {
       clearTimeout(timer);
+      justPressed.delete(rec.id);
       busy.delete(rec.id);
       dismissed.delete(rec.id);
       safeRender();
@@ -619,6 +624,7 @@ export function initSafety(opts = {}) {
     if (!core) { notice('MOB non disponibile', 'Questo schermo non è collegato al core di bordo.', 'dlg-alarm'); return; }
     mine.set(rec.id, { perf, wall: t });
     local.set(rec.id, rec);
+    justPressed.add(rec.id);
     sendMob(rec);
     store(rec);
     try { audio(); tones(SOUNDS.mob.seq); } catch { /* il suono non deve fermare il MOB */ }

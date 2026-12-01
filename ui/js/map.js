@@ -73,6 +73,7 @@ export function createMap(container, opts = {}) {
   const tiles = new Map();
   let dirty = true;
   let missing = 0;      // tasselli visibili che non sono arrivati
+  let waiting = 0;      // tasselli visibili in attesa del loro turno per caricarsi
   // Si ridisegna ogni tanto anche da fermi, per riprovare i tasselli mancanti.
   setInterval(() => { if (missing) dirty = true; }, RETRY_MS / 2);
 
@@ -87,11 +88,12 @@ export function createMap(container, opts = {}) {
       // Poche immagini in caricamento alla volta, ognuna con un limite di tempo: le connessioni
       // del browser restano libere per il resto (MOB, ancora, waypoint).
       // in attesa del suo turno: non è "mancante" (niente avviso), arriverà
-      if (loadingTiles >= MAX_LOADING) return null;
+      if (loadingTiles >= MAX_LOADING) { waiting++; return null; }
       loadingTiles++;
       e = { img: new Image(), ok: false, bad: false, t: Date.now() };
       let done = false;
-      const end = () => { if (!done) { done = true; loadingTiles--; dirty = true; } };
+      // un posto libero: tutte le carte ridisegnano, così i tasselli in attesa partono
+      const end = () => { if (!done) { done = true; loadingTiles--; dirty = true; for (const m of instances) m.redraw(); } };
       e.img.onload = () => { e.ok = true; end(); };
       e.img.onerror = () => { e.bad = true; e.t = Date.now(); end(); };
       setTimeout(() => { if (!done) { e.bad = true; e.t = Date.now(); e.img.src = ''; end(); } }, 10000);
@@ -100,6 +102,7 @@ export function createMap(container, opts = {}) {
       if (tiles.size > 200) tiles.delete(tiles.keys().next().value);
     }
     if (e.bad) missing++;
+    else if (!e.ok) waiting++;
     return e.ok ? e.img : null;
   }
 
@@ -145,6 +148,7 @@ export function createMap(container, opts = {}) {
     c.fillStyle = NO_MAP;
     c.fillRect(0, 0, w, h);
     missing = 0;
+    waiting = 0;
 
     // Tasselli
     if (src !== 'none') {
@@ -274,6 +278,12 @@ export function createMap(container, opts = {}) {
       c.font = '600 14px system-ui, sans-serif';
       const tw = c.measureText(msg).width, y0 = 84;
       c.fillStyle = 'rgba(120,60,0,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
+      c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
+    } else if (waiting) {
+      const msg = 'Carta in caricamento: le zone grigie non sono mare';
+      c.font = '600 14px system-ui, sans-serif';
+      const tw = c.measureText(msg).width, y0 = 84;
+      c.fillStyle = 'rgba(40,60,90,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
       c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
     }
     if (simulated) {
