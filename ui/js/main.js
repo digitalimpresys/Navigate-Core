@@ -120,13 +120,16 @@ const tilt = (rad, pos, neg) => {
   return d === 0 ? '0°' : `${Math.abs(d)}° ${d > 0 ? pos : neg}`;
 };
 const IMU_CAL = ['da tarare', 'scarsa', 'media', 'buona'];
+// Montaggio del giroscopio (dal core): finché non è verificato con la prova lo si dice.
+let imuMount = null;
+const imuCheck = () => (imuMount?.verified ? '' : ' · montaggio da verificare');
 const INSTRUMENTS = [
   ['SOG', 'nodi', () => fmt.knots(g('nav.sog'))],
   ['STW', 'nodi', () => fmt.knots(g('nav.stw'))],
-  ['Prua', () => (Number.isFinite(g('nav.heading')) ? 'vera' : Number.isFinite(g('nav.headingMagnetic')) ? 'magnetica (manca la declinazione)' : 'vera'),
+  ['Prua', () => `${Number.isFinite(g('nav.heading')) ? 'vera' : Number.isFinite(g('nav.headingMagnetic')) ? 'magnetica (manca la declinazione)' : 'vera'}${imuCheck()}`,
     () => fmt.bearing(g('nav.heading') ?? g('nav.headingMagnetic'))],
-  ['Sbandamento', 'D = dritta · S = sinistra · montaggio da verificare', () => tilt(g('nav.roll'), 'D', 'S')],
-  ['Beccheggio', 'prua su / giù · montaggio da verificare', () => tilt(g('nav.pitch'), 'su', 'giù')],
+  ['Sbandamento', () => `D = dritta · S = sinistra${imuCheck()}`, () => tilt(g('nav.roll'), 'D', 'S')],
+  ['Beccheggio', () => `prua su / giù${imuCheck()}`, () => tilt(g('nav.pitch'), 'su', 'giù')],
   ['Accostata', '°/min · D = verso dritta', () => { const r = g('nav.rateOfTurn'); return Number.isFinite(r) ? `${Math.abs(Math.round(r * 180 / Math.PI * 60))}° ${r >= 0 ? 'D' : 'S'}` : '—'; }],
   ['Taratura giroscopio', '0 = da tarare · 3 = buona', () => { const c = g('sys.imu.calibration'); return Number.isInteger(c) && c >= 0 && c <= 3 ? `${c} · ${IMU_CAL[c]}` : '—'; }],
   ['COG', 'vera', () => fmt.bearing(g('nav.cog'))],
@@ -254,6 +257,7 @@ startDataSource(store.apply, (st) => {
     return;
   }
   coreBase = st.url.replace(/^ws/, 'http').replace(/\/api\/v1\/stream.*$/, '');
+  if (!imuMount) loadImu();
   // simulator: true, false o null (non verificato: trattato come non reale e detto).
   const real = st.simulator === false;
   chart.setDemo(st.simulator === true);
@@ -315,7 +319,25 @@ document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click'
 setInterval(() => render({ values: {} }), 2000);
 
 // ---------- Impostazioni del nodo LoRa (nome, condivisione della posizione) ----------
+async function loadImu() {
+  if (coreBase === null) return;
+  try {
+    imuMount = await (await fetch(`${coreBase}/api/v1/imu`, { cache: 'no-store' })).json();
+    const m = imuMount;
+    if (document.activeElement !== $('#imu-offset')) $('#imu-offset').value = Math.round(m.headingOffsetDeg > 180 ? m.headingOffsetDeg - 360 : m.headingOffsetDeg);
+    $('#imu-pitch').checked = !!m.invertPitch; $('#imu-roll').checked = !!m.invertRoll; $('#imu-ok').checked = !!m.verified;
+    $('#imu-state').textContent = m.verified ? 'verificato' : 'da verificare: X del sensore verso prua, Y a sinistra (+90°, beccheggio invertito)';
+  } catch { /* core non raggiungibile */ }
+}
+$('#imu-save').addEventListener('click', async () => {
+  if (coreBase === null) return;
+  const body = { headingOffsetDeg: Number($('#imu-offset').value) || 0, invertPitch: $('#imu-pitch').checked, invertRoll: $('#imu-roll').checked, verified: $('#imu-ok').checked };
+  try { await fetch(`${coreBase}/api/v1/imu`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch { /* ignorato */ }
+  loadImu();
+});
+
 async function loadNodeSettings() {
+  loadImu();
   if (coreBase === null) return;
   try {
     const c = await (await fetch(`${coreBase}/api/config`, { cache: 'no-store' })).json();

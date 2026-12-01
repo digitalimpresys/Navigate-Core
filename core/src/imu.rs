@@ -1,0 +1,153 @@
+//! Montaggio del giroscopio Esp-Now (frasi `IMU ...` dal modem Heltec): correzione di prua,
+//! beccheggio e sbandamento secondo come è montato il sensore, salvata in `<data_dir>/imu.json`.
+//!
+//! Il firmware del giroscopio (Esp-Now, giroscopio-bno08x) calcola la prua come se l'asse **Y**
+//! del BNO08x guardasse la prua, e beccheggio e rollio con le formule dell'asse **X** verso prua.
+//! Con il sensore montato **X verso prua, Y verso sinistra, Z in alto** (la barca di Gianni):
+//! - la prua esce 90° indietro: si aggiungono 90°;
+//! - il beccheggio esce positivo a prua giù: si inverte (positivo = prua su);
+//! - il rollio esce positivo sbandati a dritta: va bene così.
+//!
+//! Questi sono i valori di partenza; vanno confermati con una prova (bussola, prua su, poi
+//! sbandamento a dritta) e si cambiano da Impostazioni senza toccare il firmware.
+
+use crate::nmea0183::Updates;
+use axum::Router;
+use axum::response::{IntoResponse, Json, Response};
+use axum::routing;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mount {
+    pub heading_offset_deg: f64,
+    pub invert_pitch: bool,
+    pub invert_roll: bool,
+    /// l'utente l'ha confermato (altrimenti la plancia scrive "da verificare")
+    pub verified: bool,
+}
+
+impl Default for Mount {
+    fn default() -> Self {
+        Self {
+            heading_offset_deg: 90.0,
+            invert_pitch: true,
+            invert_roll: false,
+            verified: false,
+        }
+    }
+}
+
+impl Mount {
+    fn to_json(self) -> Value {
+        json!({
+            "headingOffsetDeg": self.heading_offset_deg, "invertPitch": self.invert_pitch,
+            "invertRoll": self.invert_roll, "verified": self.verified,
+        })
+    }
+
+    fn from_json(v: &Value, base: Mount) -> Mount {
+        Mount {
+            heading_offset_deg: v["headingOffsetDeg"]
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .map(|x| x.rem_euclid(360.0))
+                .unwrap_or(base.heading_offset_deg),
+            invert_pitch: v["invertPitch"].as_bool().unwrap_or(base.invert_pitch),
+            invert_roll: v["invertRoll"].as_bool().unwrap_or(base.invert_roll),
+            verified: v["verified"].as_bool().unwrap_or(base.verified),
+        }
+    }
+}
+
+static MOUNT: Mutex<Option<Mount>> = Mutex::new(None);
+static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+fn lk() -> std::sync::MutexGuard<'static, Option<Mount>> {
+    MOUNT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn get() -> Mount {
+    lk().unwrap_or_default()
+}
+
+/// All'avvio: legge il montaggio salvato (se c'è).
+pub fn init(data_dir: Option<&PathBuf>) {
+    let path = data_dir.map(|d| d.join("imu.json"));
+    let m = path
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .map(|v| Mount::from_json(&v, Mount::default()))
+        .unwrap_or_default();
+    *lk() = Some(m);
+    let _ = PATH.set(path);
+}
+
+/// Corregge i valori di una frase del giroscopio secondo il montaggio.
+pub fn correct(updates: &mut Updates) {
+    correct_with(updates, get());
+}
+
+fn correct_with(updates: &mut Updates, m: Mount) {
+    for (path, v) in updates.iter_mut() {
+        let Some(x) = v.as_f64() else { continue };
+        *v = match *path {
+            "nav.headingMagnetic" => {
+                json!(crate::nmea0183::norm(x + m.heading_offset_deg.to_radians()))
+            }
+            "nav.pitch" if m.invert_pitch => json!(-x),
+            "nav.roll" if m.invert_roll => json!(-x),
+            _ => continue,
+        };
+    }
+}
+
+async fn get_mount() -> Json<Value> {
+    Json(get().to_json())
+}
+
+async fn set_mount(Json(b): Json<Value>) -> Response {
+    let m = Mount::from_json(&b, get());
+    *lk() = Some(m);
+    if let Some(Some(p)) = PATH.get() {
+        crate::bgwrite::write(p.clone(), m.to_json().to_string().into_bytes());
+    }
+    Json(json!({ "ok": true, "mount": m.to_json() })).into_response()
+}
+
+pub fn router() -> Router {
+    Router::new().route("/api/v1/imu", routing::get(get_mount).post(set_mount))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn x_forward_y_port_mounting() {
+        let mut u: Updates = vec![
+            ("nav.headingMagnetic", json!(270f64.to_radians())),
+            ("nav.pitch", json!(-0.1)),
+            ("nav.roll", json!(0.2)),
+            ("nav.rateOfTurn", json!(0.01)),
+        ];
+        correct_with(&mut u, Mount::default());
+        // prua: 270° letti con la prua a nord -> 0°
+        assert!(u[0].1.as_f64().unwrap().abs() < 1e-9);
+        assert_eq!(u[1].1, json!(0.1)); // prua su
+        assert_eq!(u[2].1, json!(0.2));
+        assert_eq!(u[3].1, json!(0.01));
+    }
+
+    #[test]
+    fn settings_are_kept_and_normalised() {
+        let m = Mount::from_json(
+            &json!({ "headingOffsetDeg": -10.0, "invertPitch": false, "verified": true }),
+            Mount::default(),
+        );
+        assert_eq!(m.heading_offset_deg, 350.0);
+        assert!(!m.invert_pitch && !m.invert_roll && m.verified);
+    }
+}

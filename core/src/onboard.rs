@@ -2113,7 +2113,7 @@ pub async fn press_mob(app: &Onboard, b: Value) -> Value {
     let (state, kind, wait) = app.mob.press(point.clone(), &name, &id, dest_ok);
     publish_mob(app);
     // Un MOB ferma sempre la simulazione di rotta (la pressione resta, segnata come simulata).
-    if route_sim && crate::routesim::stop(&app.bus) {
+    if route_sim && crate::routesim::stop(&app.bus, None) {
         tracing::warn!("MOB premuto durante la simulazione di rotta: simulazione fermata");
     }
     if let Some(seq) = wait {
@@ -2312,10 +2312,11 @@ async fn anchor(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
     app.pos.poll(&app.bus);
     let cmd = match b["action"].as_str() {
         Some("drop") => {
-            if crate::routesim::active() || app.pos.sim_at(0) {
+            // Con il simulatore NMEA (modo dimostrazione) l'ancora resta provabile.
+            if crate::routesim::active() || (!app.simulated && app.pos.sim_at(0)) {
                 return err(
                     StatusCode::CONFLICT,
-                    "Simulazione di rotta accesa: la posizione è inventata. Fermala prima di calare l'ancora",
+                    "Posizione simulata (prova di rotta accesa o appena fermata): aspetta la posizione vera prima di calare l'ancora",
                 );
             }
             let Some((pos, _)) = app.pos.get().filter(|(_, age)| *age <= FRESH_MS) else {

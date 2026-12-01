@@ -83,11 +83,11 @@ impl Input {
         };
         let text = text.trim();
         let lora = self.lora.as_ref();
-        if let Some(nmea) = text
-            .strip_prefix("GPS ")
-            .or_else(|| text.strip_prefix("IMU "))
-        {
+        if let Some(nmea) = text.strip_prefix("GPS ") {
             self.line(nmea.as_bytes());
+        } else if let Some(nmea) = text.strip_prefix("IMU ") {
+            // giroscopio Esp-Now: corretto secondo il montaggio
+            self.parse_and_publish(nmea.as_bytes(), true);
         } else if text.starts_with("READY") {
             info!("{}: {text}", self.source.name);
             *self.stats.device_info.lock().unwrap() = Some(text.to_string());
@@ -134,6 +134,10 @@ impl Input {
 
     /// Gestisce una riga NMEA ricevuta: parsing e pubblicazione sul bus.
     pub fn line(&self, raw: &[u8]) {
+        self.parse_and_publish(raw, false);
+    }
+
+    fn parse_and_publish(&self, raw: &[u8], imu: bool) {
         let Ok(text) = std::str::from_utf8(raw) else {
             self.stats.errors.fetch_add(1, Ordering::Relaxed);
             return;
@@ -142,7 +146,10 @@ impl Input {
             return;
         }
         match nmea0183::parse(text) {
-            Ok(updates) => {
+            Ok(mut updates) => {
+                if imu {
+                    crate::imu::correct(&mut updates);
+                }
                 self.stats.sentences.fetch_add(1, Ordering::Relaxed);
                 self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
                 if !updates.is_empty() {

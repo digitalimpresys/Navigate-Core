@@ -49,11 +49,12 @@ pub fn spawn_node_task(bus: Arc<Bus>, node: Arc<Mutex<Node>>) {
                         (pos.value["lat"].as_f64(), pos.value["lon"].as_f64())
                 {
                     last_fix_ts = pos.ts;
-                    // Velocità e rotta solo dalla stessa sorgente della posizione (mai una
-                    // posizione vera con velocità inventata, o il contrario).
+                    // Mai una posizione vera con velocità o rotta inventate, o il contrario
+                    // (sorgenti vere diverse vanno bene).
+                    let pos_sim = crate::routesim::is_sim_source(&pos.src);
                     let same = |p: &str| {
                         fresh(p)
-                            .filter(|e| e.src == pos.src)
+                            .filter(|e| crate::routesim::is_sim_source(&e.src) == pos_sim)
                             .and_then(|e| e.value.as_f64())
                     };
                     let sog = same("nav.sog").map(|v| v / KN).unwrap_or(0.0);

@@ -197,7 +197,7 @@ export function initSafety(opts = {}) {
         if (i === 0 && !mob.noDisk && (mob.diskStalled || mob.writeError)) {
           text = `<b>IL DISCO DEL CORE ${mob.diskStalled ? 'NON RISPONDE' : 'DÀ ERRORE'}: scelte e chiusure non si salvano, l'allarme resta</b> · ${text}`;
         }
-        if (x.sim) text = `<b>DATI SIMULATI: posizione inventata</b> · ${text}`;
+        if (x.sim) text = `<b>POSIZIONE SIMULATA O DUBBIA (prova al tavolo o simulatore): non usarla senza conferma</b> · ${text}`;
         text += pointText(x);
         if (x.ids.length > 1) text += ` · ${x.ids.length} pressioni per questa persona`;
         if (x.ids.some((id) => reopening.has(id))) text += reopenText;
@@ -250,6 +250,9 @@ export function initSafety(opts = {}) {
       out.push({ id: 'routesim', level: 'info', title: 'SIMULAZIONE DI ROTTA',
         text: `posizione <b>inventata</b> per le prove al tavolo: non usarla per navigare, e il controllo collisioni non vale${sr.note ? ` · ferma: ${esc(sr.note)}` : sr.arrived ? ' · arrivata all\'ultimo waypoint' : sr.paused ? ' · in pausa' : ` · ${sr.speedKn} nodi${sr.timeScale > 1 ? `, ${sr.timeScale}× più veloce` : ''}`}`,
         btns: [['routesim-stop', 'Ferma simulazione']] });
+    } else if (sr && !sr.active && sr.stopped && ageMs('sim.route') < 60000) {
+      // Fermata da sola (barca in movimento, MOB, ancora): il motivo per un minuto.
+      out.push({ id: 'routesim-stopped', level: 'info', title: 'PROVA DI ROTTA FERMATA', text: esc(sr.stopped), btns: [] });
     }
     return out;
   }
@@ -305,7 +308,9 @@ export function initSafety(opts = {}) {
   }
   function store(full) {
     const { id, t, lat, lon, fixAgeMs, fixId, state, error } = full;
-    const rec = { id, t, lat, lon, fixAgeMs, fixId, state, error };
+    // "posizione simulata" una volta vera resta vera (anche dopo un ricaricamento della pagina).
+    const posSim = full.posSim === true || local.get(id)?.posSim === true || undefined;
+    const rec = { id, t, lat, lon, fixAgeMs, fixId, posSim, state, error };
     if (local.has(id)) local.set(id, rec);
     if (lsSet(PFX + id, JSON.stringify(rec))) notStored.delete(id); else notStored.add(id);
   }

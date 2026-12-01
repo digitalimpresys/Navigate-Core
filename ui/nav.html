@@ -208,6 +208,16 @@
             <div class="seg" id="set-share"><button data-v="1">Sì</button><button data-v="0">No</button></div>
           </div>
           <div class="set-row">
+            <span>Giroscopio: montaggio<br><span class="muted" id="imu-state">—</span></span>
+            <div class="imu-set">
+              <label>Correzione prua (°) <input class="set-input imu-num" id="imu-offset" type="number" step="1" min="-180" max="360"></label>
+              <label><input type="checkbox" id="imu-pitch"> Inverti beccheggio</label>
+              <label><input type="checkbox" id="imu-roll"> Inverti sbandamento</label>
+              <label><input type="checkbox" id="imu-ok"> Verificato con la prova (bussola, prua su, sbandata a dritta)</label>
+              <button class="set-btn" id="imu-save" type="button">Salva</button>
+            </div>
+          </div>
+          <div class="set-row">
             <span>Sensori<br><span class="muted">configurazione: /etc/navigate/core.toml</span></span>
             <div class="src-list" id="set-sensors"><span class="muted">—</span></div>
           </div>

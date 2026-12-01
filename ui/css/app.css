@@ -660,3 +660,5 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .rt-sim-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0; font-size: 14px; }
 .rt-sim-row label { display: flex; flex-direction: column; gap: 4px; color: var(--muted, inherit); }
 .rt-select { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); min-height: 40px; }
+.imu-set { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; font-size: 14px; }
+.imu-set .imu-num { width: 90px; }

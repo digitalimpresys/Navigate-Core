@@ -8,6 +8,7 @@ mod bgwrite;
 mod bus;
 mod config;
 mod derived;
+mod imu;
 mod lora;
 mod navplotter_api;
 mod nmea0183;
@@ -125,6 +126,7 @@ async fn main() {
         lora::mono(),
     )));
     lora::spawn_node_task(bus.clone(), node.clone());
+    imu::init(data_dir.as_ref());
     let userdata = waypoints::UserStore::new(data_dir.as_ref());
     waypoints::spawn(bus.clone(), userdata.clone());
     let onboard_app = onboard::Onboard {
@@ -195,6 +197,7 @@ async fn main() {
     let router = api::router(app, cfg.server.ui_dir.clone())
         .merge(navplotter_api::router(nav, tiles_dir))
         .merge(routesim::router(onboard_app.clone()))
+        .merge(imu::router())
         .merge(onboard::router(onboard_app));
 
     let listener = match tokio::net::TcpListener::bind(&cfg.server.listen).await {

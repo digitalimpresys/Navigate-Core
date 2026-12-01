@@ -27,7 +27,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
 use serde_json::{Value, json};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 pub const SOURCE_NAME: &str = "simulazione rotta";
@@ -47,7 +47,18 @@ pub const SPEED_MAX_KN: f64 = 12.0;
 /// navigazione del core (che guarda ogni secondo) vede sempre l'arrivo al waypoint.
 pub const SCALE_MAX: f64 = 10.0;
 
+/// Movimento vero continuo per almeno questo tempo prima di fermare la prova (un dato isolato
+/// del GPS al chiuso non basta); dopo un movimento vero la prova resta vietata per un minuto.
+const MOVING_FOR_MS: u64 = 3_000;
+const MOVED_RECENTLY_MS: u64 = 60_000;
+const STATUS_SOURCE: &str = "simulazione rotta (stato)";
+
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Numero della prova (cambia a ogni avvio): la navigazione riparte dai dati salvati.
+static SESSION: AtomicU64 = AtomicU64::new(0);
+/// Da quando il GPS vero dice "in movimento" (0 = fermo), e l'ultima volta che lo è stato a lungo.
+static MOVING_SINCE: AtomicU64 = AtomicU64::new(0);
+static MOVED_AT: AtomicU64 = AtomicU64::new(0);
 static STATE: Mutex<Option<Sim>> = Mutex::new(None);
 
 #[derive(Clone, Debug)]
@@ -64,10 +75,17 @@ struct Sim {
     last: bool,
     /// perché è ferma (senza destinazione, ...)
     note: Option<&'static str>,
+    /// quando è partita (ms): i dati di navigazione di prima non valgono
+    started_ms: u64,
 }
 
 fn lk() -> std::sync::MutexGuard<'static, Option<Sim>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Numero della prova in corso (o dell'ultima).
+pub fn session() -> u64 {
+    SESSION.load(Ordering::Relaxed)
 }
 
 /// La simulazione di rotta è accesa (anche in pausa)?
@@ -137,8 +155,8 @@ fn step(s: &mut Sim, dt: f64) {
 
 /// Il punto da raggiungere secondo la navigazione del core (calcolato sulla posizione della
 /// prova), e se è l'ultimo. `Some(None)`: la navigazione dice che non c'è destinazione.
-fn bus_target(bus: &Bus) -> Option<Option<(LatLon, bool)>> {
-    let e = fresh(bus, "route.nextWp")?;
+fn bus_target(bus: &Bus, since_ms: u64) -> Option<Option<(LatLon, bool)>> {
+    let e = fresh(bus, "route.nextWp").filter(|e| e.ts >= since_ms)?;
     if e.value.is_null() {
         return Some(None);
     }
@@ -164,6 +182,37 @@ fn real_moving(bus: &Bus) -> bool {
     bus.get("nav.sog").is_some_and(moving) || bus.outranked("nav.sog").is_some_and(moving)
 }
 
+/// Il GPS vero dà una velocità recente (anche se coperta dalla prova)?
+fn real_speed_known(bus: &Bus) -> bool {
+    let now = now_ms();
+    let ok = |e: crate::bus::Entry| {
+        !is_sim_source(&e.src) && now.saturating_sub(e.ts) <= FRESH_MS && e.value.is_number()
+    };
+    bus.get("nav.sog").is_some_and(ok) || bus.outranked("nav.sog").is_some_and(ok)
+}
+
+/// Aggiorna da quanto la barca si muove davvero (a ogni giro, anche a prova spenta). Vero se si
+/// muove da almeno `MOVING_FOR_MS` o si è mossa così nell'ultimo minuto.
+fn note_motion(bus: &Bus) -> bool {
+    let now = now_ms();
+    if real_moving(bus) {
+        let since = match MOVING_SINCE.load(Ordering::Relaxed) {
+            0 => {
+                MOVING_SINCE.store(now, Ordering::Relaxed);
+                now
+            }
+            t => t,
+        };
+        if now.saturating_sub(since) >= MOVING_FOR_MS {
+            MOVED_AT.store(now, Ordering::Relaxed);
+        }
+    } else {
+        MOVING_SINCE.store(0, Ordering::Relaxed);
+    }
+    let at = MOVED_AT.load(Ordering::Relaxed);
+    at != 0 && now.saturating_sub(at) <= MOVED_RECENTLY_MS
+}
+
 /// Perché la prova non può andare avanti (ancora, MOB, barca in movimento), se c'è un motivo.
 fn blocked(app: &Onboard) -> Option<&'static str> {
     if app.anchor.get().is_some() || app.anchor.unknown() || app.anchor.saving() {
@@ -174,8 +223,10 @@ fn blocked(app: &Onboard) -> Option<&'static str> {
     if app.mob.any_open() || app.mob.unknown() {
         return Some("C'è un MOB aperto (o da verificare): chiudilo prima di simulare");
     }
-    if real_moving(&app.bus) {
-        return Some("Il GPS vero dice che la barca si muove: la prova è solo per la barca ferma");
+    if note_motion(&app.bus) {
+        return Some(
+            "Il GPS vero dice che la barca si muove (o si è mossa nell'ultimo minuto): la prova è solo per la barca ferma",
+        );
     }
     None
 }
@@ -187,17 +238,18 @@ pub fn spawn(app: Onboard) {
         loop {
             tick.tick().await;
             if !active() {
+                note_motion(&app.bus);
                 continue;
             }
             if let Some(why) = blocked(&app) {
                 tracing::warn!("simulazione di rotta fermata: {why}");
-                stop(&app.bus);
+                stop(&app.bus, Some(why));
                 continue;
             }
-            let tgt = bus_target(&app.bus);
             // Tutto sotto il blocco: uno stop non può arrivare fra il calcolo e la pubblicazione.
             let mut g = lk();
             let Some(s) = g.as_mut() else { continue };
+            let tgt = bus_target(&app.bus, s.started_ms);
             match tgt {
                 Some(Some((to, last))) => {
                     if dist_brg(to, s.to).0 > 1.0 || last != s.last {
@@ -235,8 +287,9 @@ pub fn spawn(app: Onboard) {
 }
 
 /// Ferma la simulazione: posizione, fix, velocità e rotta della prova si svuotano e spariscono
-/// dal bus (torna il primo dato vero). Restituisce se era accesa.
-pub fn stop(bus: &Bus) -> bool {
+/// dal bus (torna il primo dato vero). `why`: perché si è fermata da sola (si mostra sugli
+/// schermi). Restituisce se era accesa.
+pub fn stop(bus: &Bus, why: Option<&str>) -> bool {
     let mut g = lk();
     let was = ACTIVE.swap(false, Ordering::Relaxed);
     *g = None;
@@ -248,10 +301,17 @@ pub fn stop(bus: &Bus) -> bool {
                 ("nav.fix", Value::Null),
                 ("nav.sog", Value::Null),
                 ("nav.cog", Value::Null),
-                ("sim.route", json!({ "active": false })),
             ],
         );
         bus.release(SOURCE_NAME);
+        // Lo stato con il motivo resta (da un'altra sorgente, che non si toglie).
+        bus.publish(
+            &Source::new(STATUS_SOURCE, PRIORITY),
+            [(
+                "sim.route",
+                json!({ "active": false, "stopped": why, "at": now_ms() }),
+            )],
+        );
         tracing::info!("simulazione di rotta fermata");
     }
     was
@@ -284,17 +344,28 @@ fn plan(
         .then(|| wp(dest))
         .flatten()
         .ok_or("Nessuna destinazione: scegli una rotta da seguire (o un waypoint con Vai)")?;
-    let route: Vec<LatLon> = ud["routes"]
+    // Stessa regola della navigazione: `leg` vale solo se è proprio la tappa verso `dest`,
+    // altrimenti la prima tappa verso `dest`.
+    let legs: Vec<(Value, LatLon)> = ud["routes"]
         .as_array()
         .and_then(|rs| {
             rs.iter()
                 .find(|r| !ud["route"].is_null() && r["id"] == ud["route"])
         })
         .and_then(|r| r["wps"].as_array())
-        .map(|ids| ids.iter().filter_map(wp).collect())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|id| wp(id).map(|p| (id.clone(), p)))
+                .collect()
+        })
         .unwrap_or_default();
-    let leg = ud["leg"].as_u64().map(|l| l as usize);
-    let last = route.is_empty() || leg.is_some_and(|l| l + 1 >= route.len());
+    let route: Vec<LatLon> = legs.iter().map(|(_, p)| *p).collect();
+    let leg = ud["leg"]
+        .as_u64()
+        .map(|l| l as usize)
+        .filter(|&l| legs.get(l).is_some_and(|(id, _)| id == dest))
+        .or_else(|| legs.iter().position(|(id, _)| id == dest));
+    let last = leg.is_none_or(|l| l + 1 >= route.len());
     let start = if from_boat {
         real.ok_or(
             "Nessuna posizione vera della barca: scegli la partenza dall'inizio della tappa",
@@ -306,6 +377,12 @@ fn plan(
             _ => real.unwrap_or(to),
         }
     };
+    // Partire sul punto finale vuol dire essere già arrivati: senza GPS serve una tappa prima.
+    if last && dist_brg(start, to).0 <= STOP_M {
+        return Err(
+            "Senza la posizione della barca serve una rotta con almeno una tappa prima di questa",
+        );
+    }
     Ok((start, to, last))
 }
 
@@ -332,6 +409,13 @@ async fn command(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
             let real = fresh(&app.bus, "nav.position")
                 .filter(|e| !is_sim_source(&e.src) && e.value["sim"] != true)
                 .and_then(|e| latlon(&e.value));
+            // Con il GPS vero acceso serve anche la sua velocità: senza non si sa se si è fermi.
+            if real.is_some() && !real_speed_known(&app.bus) {
+                return err(
+                    StatusCode::CONFLICT,
+                    "Il GPS non dà la velocità: non si può verificare che la barca sia ferma",
+                );
+            }
             let (start, to, last) = match plan(&ud, real, b["from"] == "boat") {
                 Ok(p) => p,
                 Err(e) => return err(StatusCode::CONFLICT, e),
@@ -344,7 +428,9 @@ async fn command(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
             if let Some(why) = blocked(&app) {
                 return err(StatusCode::CONFLICT, why);
             }
+            SESSION.fetch_add(1, Ordering::Relaxed);
             *g = Some(Sim {
+                started_ms: now_ms(),
                 pos: start,
                 cog: dist_brg(start, to).1,
                 speed_kn: speed.unwrap_or(5.0),
@@ -360,7 +446,7 @@ async fn command(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
             tracing::warn!("simulazione di rotta ACCESA (prove al tavolo)");
         }
         Some("stop") => {
-            stop(&app.bus);
+            stop(&app.bus, None);
         }
         Some(a @ ("pause" | "resume" | "set")) => {
             let mut g = lk();
@@ -413,6 +499,7 @@ mod tests {
             to,
             last,
             note: None,
+            started_ms: 0,
         }
     }
 
@@ -507,6 +594,21 @@ mod tests {
         u["dest"] = json!(3);
         u["leg"] = json!(2);
         assert!(plan(&u, None, false).unwrap().2);
+        // tappa salvata che non corrisponde alla destinazione: vale la prima tappa verso di lei
+        let mut u = ud.clone();
+        u["leg"] = json!(0);
+        let (start, _, _) = plan(&u, None, false).unwrap();
+        assert_eq!(start.lon, 10.0); // da A, non dal punto sbagliato
+        // "Vai" senza GPS: partirebbe già arrivata, rifiutata; con il GPS va
+        let mut u = ud.clone();
+        u["route"] = Value::Null;
+        u["leg"] = Value::Null;
+        assert!(plan(&u, None, false).is_err());
+        let boat = LatLon {
+            lat: 42.99,
+            lon: 10.0,
+        };
+        assert!(plan(&u, Some(boat), false).is_ok());
         // senza destinazione
         let mut u = ud.clone();
         u["dest"] = Value::Null;
@@ -532,15 +634,16 @@ mod tests {
             bus.publish(&gps, [("nav.position", json!({ "lat": 5.0, "lon": 6.0 }))]),
             0
         );
-        assert!(stop(&bus));
+        assert!(stop(&bus, None));
         assert!(!active() && lk().is_none());
         assert!(bus.get("nav.position").is_none());
+        assert_eq!(bus.get("sim.route").unwrap().value["active"], false);
         // il primo dato vero passa subito
         assert_eq!(
             bus.publish(&gps, [("nav.position", json!({ "lat": 5.0, "lon": 6.0 }))]),
             1
         );
-        assert!(!stop(&bus));
+        assert!(!stop(&bus, None));
     }
 
     #[test]

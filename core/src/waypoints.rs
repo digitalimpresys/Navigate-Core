@@ -254,6 +254,10 @@ pub fn compute(ud: &Value, pos: LatLon) -> (Vec<(&'static str, Value)>, Option<V
     (out, None)
 }
 
+/// Avanzamento della prova di rotta in memoria: (prova, scelta salvata (dest, route, leg),
+/// dest e leg raggiunti nella prova).
+type SimNav = (u64, (Value, Value, Value), Value, Value);
+
 /// Ogni secondo: posizione fresca dal bus → valori di navigazione sul bus.
 pub fn spawn(bus: Arc<Bus>, store: Arc<UserStore>) {
     // Un processo a parte: legge e scrive il file dei waypoint, che può essere lento, senza
@@ -278,9 +282,13 @@ fn nav_loop(bus: &Arc<Bus>, store: &Arc<UserStore>) {
         let src = Source::new("navigazione", 20);
         // Prova di rotta al tavolo: l'avanzamento delle tappe resta in memoria e non tocca i dati
         // salvati. (dest, route, leg) salvati al momento + (dest, leg) raggiunti nella prova.
-        let mut sim_nav: Option<((Value, Value, Value), Value, Value)> = None;
+        let mut sim_nav: Option<SimNav> = None;
         loop {
             std::thread::sleep(Duration::from_secs(1));
+            // Prova finita (anche senza posizione dopo): la prossima riparte dai dati salvati.
+            if !crate::routesim::active() {
+                sim_nav = None;
+            }
             let Some(ud) = store
                 .load()
                 .ok()
@@ -300,11 +308,15 @@ fn nav_loop(bus: &Arc<Bus>, store: &Arc<UserStore>) {
             };
             if crate::routesim::is_sim_source(&pos.src) {
                 let key = (ud["dest"].clone(), ud["route"].clone(), ud["leg"].clone());
-                // Scelta cambiata a bordo durante la prova: si riparte da quella.
-                if sim_nav.as_ref().is_none_or(|(k, _, _)| *k != key) {
-                    sim_nav = Some((key, ud["dest"].clone(), ud["leg"].clone()));
+                let session = crate::routesim::session();
+                // Prova nuova, o scelta cambiata a bordo durante la prova: si riparte da quella.
+                if sim_nav
+                    .as_ref()
+                    .is_none_or(|(n, k, _, _)| *n != session || *k != key)
+                {
+                    sim_nav = Some((session, key, ud["dest"].clone(), ud["leg"].clone()));
                 }
-                let Some((_, dest, leg)) = sim_nav.as_mut() else {
+                let Some((_, _, dest, leg)) = sim_nav.as_mut() else {
                     continue;
                 };
                 let mut u = ud.clone();
