@@ -225,7 +225,7 @@ function render(msg) {
     });
   }
 
-  setSimulated(g('sim.route')?.active ? 'sim' : baseSim);
+  setSimulated(g('sim.route')?.active || g('nav.position')?.sim === true ? 'sim' : baseSim);
   instEls.forEach((el, i) => { el.textContent = INSTRUMENTS[i][2](); });
   instUnits.forEach((el, i) => { if (typeof INSTRUMENTS[i][1] === 'function') el.textContent = INSTRUMENTS[i][1](); });
 
@@ -262,7 +262,7 @@ startDataSource(store.apply, (st) => {
   const real = st.simulator === false;
   chart.setDemo(st.simulator === true);
   baseSim = st.simulator === true ? 'sim' : real ? false : 'unknown';
-  setSimulated(g('sim.route')?.active ? 'sim' : baseSim);
+  setSimulated(g('sim.route')?.active || g('nav.position')?.sim === true ? 'sim' : baseSim);
   // La carta inventata solo con il simulatore certo; se non si sa, carta vera con l'avviso.
   if (st.live) useRealMap(st.simulator !== true);
   if (st.live && !routesView) {
@@ -319,20 +319,34 @@ document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click'
 setInterval(() => render({ values: {} }), 2000);
 
 // ---------- Impostazioni del nodo LoRa (nome, condivisione della posizione) ----------
-async function loadImu() {
+// `form`: aggiorna anche i campi di Impostazioni (no nel giro periodico: si starebbe scrivendo).
+async function loadImu(form = true) {
   if (coreBase === null) return;
   try {
     imuMount = await (await fetch(`${coreBase}/api/v1/imu`, { cache: 'no-store' })).json();
+    if (!form) return;
     const m = imuMount;
     if (document.activeElement !== $('#imu-offset')) $('#imu-offset').value = Math.round(m.headingOffsetDeg > 180 ? m.headingOffsetDeg - 360 : m.headingOffsetDeg);
     $('#imu-pitch').checked = !!m.invertPitch; $('#imu-roll').checked = !!m.invertRoll; $('#imu-ok').checked = !!m.verified;
     $('#imu-state').textContent = m.verified ? 'verificato' : 'da verificare: X del sensore verso prua, Y a sinistra (+90°, beccheggio invertito)';
   } catch { /* core non raggiungibile */ }
 }
+// Cambiare offset o segni toglie la conferma: va rifatta la prova con i valori nuovi.
+['#imu-offset', '#imu-pitch', '#imu-roll'].forEach((s) => $(s).addEventListener('input', () => { $('#imu-ok').checked = false; }));
+// Montaggio cambiato da un altro schermo: le scritte "da verificare" si aggiornano.
+setInterval(() => loadImu(false), 60000);
 $('#imu-save').addEventListener('click', async () => {
   if (coreBase === null) return;
-  const body = { headingOffsetDeg: Number($('#imu-offset').value) || 0, invertPitch: $('#imu-pitch').checked, invertRoll: $('#imu-roll').checked, verified: $('#imu-ok').checked };
-  try { await fetch(`${coreBase}/api/v1/imu`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch { /* ignorato */ }
+  const raw = $('#imu-offset').value.trim();
+  const off = Number(raw);
+  if (raw === '' || !Number.isFinite(off)) { $('#imu-state').textContent = 'Correzione prua non valida: scrivi i gradi (es. 90). Non salvato.'; return; }
+  const body = { headingOffsetDeg: off, invertPitch: $('#imu-pitch').checked, invertRoll: $('#imu-roll').checked, verified: $('#imu-ok').checked };
+  let ok = false;
+  try {
+    const r = await fetch(`${coreBase}/api/v1/imu`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+    ok = r.ok;
+  } catch { /* sotto */ }
+  if (!ok) { $('#imu-state').textContent = 'NON SALVATO: il core non ha risposto, riprova'; return; }
   loadImu();
 });
 

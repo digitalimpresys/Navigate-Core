@@ -108,9 +108,37 @@ async fn get_mount() -> Json<Value> {
     Json(get().to_json())
 }
 
+/// Nuovo montaggio da una richiesta: correzione di prua non valida -> errore. Se offset o segni
+/// cambiano, la conferma vale solo se la richiesta la ridà (è per quei valori).
+fn update(cur: Mount, b: &Value) -> Result<Mount, &'static str> {
+    let off = &b["headingOffsetDeg"];
+    if !off.is_null() && !off.as_f64().is_some_and(f64::is_finite) {
+        return Err("Correzione di prua non valida: servono i gradi");
+    }
+    let mut m = Mount::from_json(b, cur);
+    let changed = (m.heading_offset_deg - cur.heading_offset_deg).abs() > 1e-9
+        || m.invert_pitch != cur.invert_pitch
+        || m.invert_roll != cur.invert_roll;
+    if changed && b["verified"] != true {
+        m.verified = false;
+    }
+    Ok(m)
+}
+
 async fn set_mount(Json(b): Json<Value>) -> Response {
-    let m = Mount::from_json(&b, get());
-    *lk() = Some(m);
+    let mut g = lk();
+    let m = match update(g.unwrap_or_default(), &b) {
+        Ok(m) => m,
+        Err(e) => {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": e })),
+            )
+                .into_response();
+        }
+    };
+    *g = Some(m);
+    drop(g);
     if let Some(Some(p)) = PATH.get() {
         crate::bgwrite::write(p.clone(), m.to_json().to_string().into_bytes());
     }
@@ -139,6 +167,34 @@ mod tests {
         assert_eq!(u[1].1, json!(0.1)); // prua su
         assert_eq!(u[2].1, json!(0.2));
         assert_eq!(u[3].1, json!(0.01));
+    }
+
+    #[test]
+    fn changing_the_mount_drops_the_confirmation() {
+        let ok = Mount {
+            verified: true,
+            ..Mount::default()
+        };
+        // stessi valori, conferma tenuta
+        assert!(
+            update(ok, &json!({ "headingOffsetDeg": 90.0 }))
+                .unwrap()
+                .verified
+        );
+        // valori nuovi senza conferma: da verificare
+        assert!(
+            !update(ok, &json!({ "invertPitch": false }))
+                .unwrap()
+                .verified
+        );
+        // valori nuovi confermati insieme
+        assert!(
+            update(ok, &json!({ "headingOffsetDeg": 0.0, "verified": true }))
+                .unwrap()
+                .verified
+        );
+        // offset vuoto o testo: rifiutato
+        assert!(update(ok, &json!({ "headingOffsetDeg": "" })).is_err());
     }
 
     #[test]

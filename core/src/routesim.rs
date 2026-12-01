@@ -28,7 +28,7 @@ use axum::routing::get;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const SOURCE_NAME: &str = "simulazione rotta";
 /// Più preferita di qualunque sensore (le sorgenti configurate hanno almeno 1).
@@ -47,18 +47,35 @@ pub const SPEED_MAX_KN: f64 = 12.0;
 /// navigazione del core (che guarda ogni secondo) vede sempre l'arrivo al waypoint.
 pub const SCALE_MAX: f64 = 10.0;
 
-/// Movimento vero continuo per almeno questo tempo prima di fermare la prova (un dato isolato
-/// del GPS al chiuso non basta); dopo un movimento vero la prova resta vietata per un minuto.
-const MOVING_FOR_MS: u64 = 3_000;
-const MOVED_RECENTLY_MS: u64 = 60_000;
+/// Movimento vero: almeno `MOVING_READINGS` letture GPS **nuove** e consecutive sopra la soglia,
+/// per almeno `MOVING_FOR` (al tavolo il GPS dà picchi fino a ~1,2 m/s per 1-3 s). Dopo un
+/// movimento vero la prova resta vietata per un minuto.
+const MOVING_READINGS: u32 = 5;
+const MOVING_FOR: Duration = Duration::from_secs(5);
+const MOVED_RECENTLY: Duration = Duration::from_secs(60);
+/// Lo stato "fermata" resta con il motivo, ma con priorità più bassa della prova: una prova
+/// rilanciata subito dopo pubblica il suo stato senza aspettare.
 const STATUS_SOURCE: &str = "simulazione rotta (stato)";
+const STATUS_PRIORITY: u8 = 1;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Numero della prova (cambia a ogni avvio): la navigazione riparte dai dati salvati.
 static SESSION: AtomicU64 = AtomicU64::new(0);
-/// Da quando il GPS vero dice "in movimento" (0 = fermo), e l'ultima volta che lo è stato a lungo.
-static MOVING_SINCE: AtomicU64 = AtomicU64::new(0);
-static MOVED_AT: AtomicU64 = AtomicU64::new(0);
+static MOTION: Mutex<Motion> = Mutex::new(Motion {
+    last_ts: 0,
+    count: 0,
+    first_at: None,
+    moved_at: None,
+});
+
+/// Letture del GPS vero sopra la soglia (orologio monotono: un cambio d'ora non conta).
+struct Motion {
+    /// ora (del bus) dell'ultima lettura contata: la stessa lettura non si conta due volte
+    last_ts: u64,
+    count: u32,
+    first_at: Option<Instant>,
+    moved_at: Option<Instant>,
+}
 static STATE: Mutex<Option<Sim>> = Mutex::new(None);
 
 #[derive(Clone, Debug)]
@@ -76,7 +93,8 @@ struct Sim {
     /// perché è ferma (senza destinazione, ...)
     note: Option<&'static str>,
     /// quando è partita (ms): i dati di navigazione di prima non valgono
-    started_ms: u64,
+    /// `route.nextWp` già sul bus all'avvio (calcolato prima della prova): non vale.
+    stale_wp: Option<u64>,
 }
 
 fn lk() -> std::sync::MutexGuard<'static, Option<Sim>> {
@@ -155,8 +173,8 @@ fn step(s: &mut Sim, dt: f64) {
 
 /// Il punto da raggiungere secondo la navigazione del core (calcolato sulla posizione della
 /// prova), e se è l'ultimo. `Some(None)`: la navigazione dice che non c'è destinazione.
-fn bus_target(bus: &Bus, since_ms: u64) -> Option<Option<(LatLon, bool)>> {
-    let e = fresh(bus, "route.nextWp").filter(|e| e.ts >= since_ms)?;
+fn bus_target(bus: &Bus, stale: Option<u64>) -> Option<Option<(LatLon, bool)>> {
+    let e = fresh(bus, "route.nextWp").filter(|e| Some(e.ts) != stale)?;
     if e.value.is_null() {
         return Some(None);
     }
@@ -171,15 +189,14 @@ fn bus_target(bus: &Bus, since_ms: u64) -> Option<Option<(LatLon, bool)>> {
     Some(Some((to, last)))
 }
 
-/// Il GPS vero (anche se coperto dalla prova) dice che la barca si muove?
-fn real_moving(bus: &Bus) -> bool {
+/// L'ultima velocità del GPS vero (anche se coperta dalla prova), se recente: (ora, m/s).
+fn real_sog(bus: &Bus) -> Option<(u64, f64)> {
     let now = now_ms();
-    let moving = |e: crate::bus::Entry| {
-        !is_sim_source(&e.src)
-            && now.saturating_sub(e.ts) <= FRESH_MS
-            && e.value.as_f64().is_some_and(|v| v > REAL_MOVING_MS)
-    };
-    bus.get("nav.sog").is_some_and(moving) || bus.outranked("nav.sog").is_some_and(moving)
+    [bus.get("nav.sog"), bus.outranked("nav.sog")]
+        .into_iter()
+        .flatten()
+        .find(|e| !is_sim_source(&e.src) && now.saturating_sub(e.ts) <= FRESH_MS)
+        .and_then(|e| Some((e.ts, e.value.as_f64()?)))
 }
 
 /// Il GPS vero dà una velocità recente (anche se coperta dalla prova)?
@@ -191,26 +208,37 @@ fn real_speed_known(bus: &Bus) -> bool {
     bus.get("nav.sog").is_some_and(ok) || bus.outranked("nav.sog").is_some_and(ok)
 }
 
-/// Aggiorna da quanto la barca si muove davvero (a ogni giro, anche a prova spenta). Vero se si
-/// muove da almeno `MOVING_FOR_MS` o si è mossa così nell'ultimo minuto.
+/// Aggiorna il conteggio del movimento vero (a ogni giro, anche a prova spenta). Vero se la
+/// barca si muove davvero o si è mossa così nell'ultimo minuto.
 fn note_motion(bus: &Bus) -> bool {
-    let now = now_ms();
-    if real_moving(bus) {
-        let since = match MOVING_SINCE.load(Ordering::Relaxed) {
-            0 => {
-                MOVING_SINCE.store(now, Ordering::Relaxed);
-                now
+    motion_at(bus, Instant::now())
+}
+
+fn motion_at(bus: &Bus, now: Instant) -> bool {
+    let mut m = MOTION.lock().unwrap_or_else(|e| e.into_inner());
+    match real_sog(bus) {
+        None => (m.count, m.first_at) = (0, None),
+        Some((ts, v)) if ts != m.last_ts => {
+            m.last_ts = ts;
+            if v > REAL_MOVING_MS {
+                if m.count == 0 {
+                    m.first_at = Some(now);
+                }
+                m.count += 1;
+            } else {
+                (m.count, m.first_at) = (0, None);
             }
-            t => t,
-        };
-        if now.saturating_sub(since) >= MOVING_FOR_MS {
-            MOVED_AT.store(now, Ordering::Relaxed);
         }
-    } else {
-        MOVING_SINCE.store(0, Ordering::Relaxed);
+        Some(_) => {} // nessuna lettura nuova
     }
-    let at = MOVED_AT.load(Ordering::Relaxed);
-    at != 0 && now.saturating_sub(at) <= MOVED_RECENTLY_MS
+    if m.count >= MOVING_READINGS
+        && m.first_at
+            .is_some_and(|t| now.saturating_duration_since(t) >= MOVING_FOR)
+    {
+        m.moved_at = Some(now);
+    }
+    m.moved_at
+        .is_some_and(|t| now.saturating_duration_since(t) <= MOVED_RECENTLY)
 }
 
 /// Perché la prova non può andare avanti (ancora, MOB, barca in movimento), se c'è un motivo.
@@ -249,7 +277,7 @@ pub fn spawn(app: Onboard) {
             // Tutto sotto il blocco: uno stop non può arrivare fra il calcolo e la pubblicazione.
             let mut g = lk();
             let Some(s) = g.as_mut() else { continue };
-            let tgt = bus_target(&app.bus, s.started_ms);
+            let tgt = bus_target(&app.bus, s.stale_wp);
             match tgt {
                 Some(Some((to, last))) => {
                     if dist_brg(to, s.to).0 > 1.0 || last != s.last {
@@ -306,7 +334,7 @@ pub fn stop(bus: &Bus, why: Option<&str>) -> bool {
         bus.release(SOURCE_NAME);
         // Lo stato con il motivo resta (da un'altra sorgente, che non si toglie).
         bus.publish(
-            &Source::new(STATUS_SOURCE, PRIORITY),
+            &Source::new(STATUS_SOURCE, STATUS_PRIORITY),
             [(
                 "sim.route",
                 json!({ "active": false, "stopped": why, "at": now_ms() }),
@@ -377,11 +405,13 @@ fn plan(
             _ => real.unwrap_or(to),
         }
     };
-    // Partire sul punto finale vuol dire essere già arrivati: senza GPS serve una tappa prima.
+    // Partire sul punto finale vuol dire essere già arrivati.
     if last && dist_brg(start, to).0 <= STOP_M {
-        return Err(
-            "Senza la posizione della barca serve una rotta con almeno una tappa prima di questa",
-        );
+        return Err(if real.is_some() {
+            "La barca è già sulla destinazione (meno di 25 m): scegli un'altra destinazione"
+        } else {
+            "Senza la posizione della barca serve una rotta con almeno una tappa prima di questa"
+        });
     }
     Ok((start, to, last))
 }
@@ -430,7 +460,7 @@ async fn command(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
             }
             SESSION.fetch_add(1, Ordering::Relaxed);
             *g = Some(Sim {
-                started_ms: now_ms(),
+                stale_wp: app.bus.get("route.nextWp").map(|e| e.ts),
                 pos: start,
                 cog: dist_brg(start, to).1,
                 speed_kn: speed.unwrap_or(5.0),
@@ -499,7 +529,7 @@ mod tests {
             to,
             last,
             note: None,
-            started_ms: 0,
+            stale_wp: None,
         }
     }
 
@@ -651,9 +681,67 @@ mod tests {
         let bus = Bus::new(Default::default());
         let src = Source::new(SOURCE_NAME, PRIORITY);
         bus.publish(&src, [("nav.sog", json!(0.0))]);
-        assert!(!real_moving(&bus));
+        assert!(real_sog(&bus).is_none());
         bus.publish(&Source::new("gps", 1), [("nav.sog", json!(2.0))]);
-        assert!(real_moving(&bus));
+        assert_eq!(real_sog(&bus).map(|r| r.1), Some(2.0));
+    }
+
+    /// Un solo test tocca il conteggio globale del movimento.
+    #[test]
+    fn only_sustained_new_readings_count_as_motion() {
+        let bus = Bus::new(Default::default());
+        let gps = Source::new("gps", 1);
+        let t0 = Instant::now();
+        let at = |s: f64| t0 + Duration::from_secs_f64(s);
+        // Un picco da 1,2 m/s seguito da silenzio: la stessa lettura non si conta più volte.
+        bus.publish(&gps, [("nav.sog", json!(1.2))]);
+        for i in 0..20 {
+            assert!(!motion_at(&bus, at(i as f64 * 0.25)));
+        }
+        // Tre secondi di picchi, poi una lettura bassa: niente.
+        for i in 0..3 {
+            std::thread::sleep(Duration::from_millis(2));
+            bus.publish(&gps, [("nav.sog", json!(1.0))]);
+            assert!(!motion_at(&bus, at(10.0 + i as f64)));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        bus.publish(&gps, [("nav.sog", json!(0.1))]);
+        assert!(!motion_at(&bus, at(13.0)));
+        // Movimento vero: letture nuove ogni secondo per oltre 5 s.
+        let mut moved = false;
+        for i in 0..7 {
+            std::thread::sleep(Duration::from_millis(2));
+            bus.publish(&gps, [("nav.sog", json!(1.5))]);
+            moved = motion_at(&bus, at(20.0 + i as f64));
+            assert_eq!(moved, i >= 5, "lettura {i}");
+        }
+        assert!(moved);
+        // Resta vietata per un minuto, poi si sblocca.
+        std::thread::sleep(Duration::from_millis(2));
+        bus.publish(&gps, [("nav.sog", json!(0.0))]);
+        assert!(motion_at(&bus, at(70.0)));
+        assert!(!motion_at(&bus, at(90.0)));
+    }
+
+    #[test]
+    fn a_restart_right_after_stop_shows_its_state() {
+        let bus = Bus::new(Default::default());
+        bus.publish(
+            &Source::new(STATUS_SOURCE, STATUS_PRIORITY),
+            [("sim.route", json!({ "active": false, "stopped": null }))],
+        );
+        let n = bus.publish(
+            &Source::new(SOURCE_NAME, PRIORITY),
+            [
+                (
+                    "nav.position",
+                    json!({ "lat": 1.0, "lon": 2.0, "sim": true }),
+                ),
+                ("sim.route", json!({ "active": true })),
+            ],
+        );
+        assert_eq!(n, 2);
+        assert_eq!(bus.get("sim.route").unwrap().value["active"], true);
     }
 
     #[test]

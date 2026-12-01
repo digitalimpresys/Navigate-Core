@@ -246,9 +246,11 @@ export function initSafety(opts = {}) {
     if (col) out.push({ id: 'collision', level: 'bad', title: 'RISCHIO COLLISIONE', text: esc(col), btns: [['mute', 'Silenzia']] });
     // Simulazione di rotta accesa: su ogni schermo, finché il core la pubblica.
     const sr = vals['sim.route'];
-    if (sr?.active && ageMs('sim.route') < 5000) {
+    // Anche dalla sola posizione segnata dalla prova (lo stato può arrivare un attimo dopo).
+    const posSimNow = vals['nav.position']?.sim === true && ageMs('nav.position') < 5000;
+    if ((sr?.active && ageMs('sim.route') < 5000) || posSimNow) {
       out.push({ id: 'routesim', level: 'info', title: 'SIMULAZIONE DI ROTTA',
-        text: `posizione <b>inventata</b> per le prove al tavolo: non usarla per navigare, e il controllo collisioni non vale${sr.note ? ` · ferma: ${esc(sr.note)}` : sr.arrived ? ' · arrivata all\'ultimo waypoint' : sr.paused ? ' · in pausa' : ` · ${sr.speedKn} nodi${sr.timeScale > 1 ? `, ${sr.timeScale}× più veloce` : ''}`}`,
+        text: `posizione <b>inventata</b> per le prove al tavolo: non usarla per navigare, e il controllo collisioni non vale${!sr?.active ? '' : sr.note ? ` · ferma: ${esc(sr.note)}` : sr.arrived ? ' · arrivata all\'ultimo waypoint' : sr.paused ? ' · in pausa' : ` · ${sr.speedKn} nodi${sr.timeScale > 1 ? `, ${sr.timeScale}× più veloce` : ''}`}`,
         btns: [['routesim-stop', 'Ferma simulazione']] });
     } else if (sr && !sr.active && sr.stopped && ageMs('sim.route') < 60000) {
       // Fermata da sola (barca in movimento, MOB, ancora): il motivo per un minuto.

@@ -285,10 +285,6 @@ fn nav_loop(bus: &Arc<Bus>, store: &Arc<UserStore>) {
         let mut sim_nav: Option<SimNav> = None;
         loop {
             std::thread::sleep(Duration::from_secs(1));
-            // Prova finita (anche senza posizione dopo): la prossima riparte dai dati salvati.
-            if !crate::routesim::active() {
-                sim_nav = None;
-            }
             let Some(ud) = store
                 .load()
                 .ok()
@@ -308,7 +304,13 @@ fn nav_loop(bus: &Arc<Bus>, store: &Arc<UserStore>) {
             };
             if crate::routesim::is_sim_source(&pos.src) {
                 let key = (ud["dest"].clone(), ud["route"].clone(), ud["leg"].clone());
-                let session = crate::routesim::session();
+                // Ogni prova di rotta ha il suo numero (da 1); il simulatore NMEA usa 0. Una prova
+                // nuova (o il passaggio dall'uno all'altro) riparte dai dati salvati.
+                let session = if pos.src.as_ref() == crate::routesim::SOURCE_NAME {
+                    crate::routesim::session()
+                } else {
+                    0
+                };
                 // Prova nuova, o scelta cambiata a bordo durante la prova: si riparte da quella.
                 if sim_nav
                     .as_ref()
