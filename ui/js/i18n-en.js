@@ -612,6 +612,8 @@ export const EN = {
 const tr = (s) => EN[s] ?? s;
 const SRC = { 'del core': 'from the core', 'dello schermo': 'from the screen', nota: 'known' };
 export const PATTERNS = [
+  [/^Spostare (.+)\? È la destinazione: distanza e rotta da seguire cambiano\.$/, 'Move $1? It is the destination: distance and course to steer change.'],
+  [/^Spostare (.+)\? Fa parte della rotta seguita \((.+)\): distanza e rotta da seguire cambiano\.$/, 'Move $1? It is part of the route being followed ($2): distance and course to steer change.'],
   [/^Canale (\S+) \(libero\)$/, 'Channel $1 (free)'],
   [/^mancano (.+) NM$/, '$1 NM to go'],
   [/^1 waypoint$/, '1 waypoint'],

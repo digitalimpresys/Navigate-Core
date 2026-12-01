@@ -1,6 +1,6 @@
 // Avvio dell'interfaccia: sceglie la sorgente dati, collega store, barca, carta e app.
 
-import { LOCALE, lang, setLang, t, T } from './i18n.js';
+import { LOCALE, lang, setLang, t, T, keep } from './i18n.js';
 import * as store from './store.js';
 import { fmt } from './units.js';
 import { createBoat } from './boat.js';
@@ -361,7 +361,7 @@ async function refreshSensors() {
     const fresh = s.last_age_ms !== null && s.last_age_ms < 5000;
     const state = !s.connected ? (s.last_error ?? 'non collegato')
       : fresh ? `${s.sentences} frasi` : 'collegato, nessun dato';
-    return `<div class="src-item ${fresh ? 'ok' : 'err'}"><span class="dot"></span><b>${esc(s.name)}</b> · ${esc(s.kind)} · ${esc(state)}</div>`;
+    return `<div class="src-item ${fresh ? 'ok' : 'err'}"><span class="dot"></span><b>${keep(s.name)}</b> · ${esc(s.kind)} · ${esc(state)}</div>`;
   }).join('');
 }
 setInterval(refreshSensors, 2000);

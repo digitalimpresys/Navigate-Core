@@ -81,14 +81,14 @@ export function createChart(container, { onFollowChange } = {}) {
       ROUTE.waypoints.forEach((wp, i) => {
         const [px, py] = toScreen(wp.x, wp.y);
         s += `<circle class="wp${i === nextWp ? ' next' : ''}" cx="${px}" cy="${py}" r="${i === nextWp ? 8 : 6}"/>`;
-        s += `<text class="wp-label" x="${px + 12}" y="${py - 10}">${wp.name}</text>`;
+        s += `<text class="wp-label" data-i18n-skip x="${px + 12}" y="${py - 10}">${esc(wp.name)}</text>`;
       });
     } else if (nextWpReal && Number.isFinite(nextWpReal.lat)) {
       // Waypoint attivo inviato dal plotter (frase RMB).
       const q = toXY(nextWpReal.lat, nextWpReal.lon);
       const [px, py] = toScreen(q.x, q.y);
       s += `<circle class="wp next" cx="${px}" cy="${py}" r="8"/>`;
-      s += `<text class="wp-label" x="${px + 12}" y="${py - 10}">${esc(nextWpReal.name ?? '')}</text>`;
+      s += `<text class="wp-label" data-i18n-skip x="${px + 12}" y="${py - 10}">${esc(nextWpReal.name ?? '')}</text>`;
     }
 
     // Bersagli AIS.
@@ -99,7 +99,7 @@ export function createChart(container, { onFollowChange } = {}) {
       s += `<g transform="translate(${px} ${py}) rotate(${deg(a.cog)})">
         <line class="ais-vec" x1="0" y1="0" x2="0" y2="${-len}"/>
         <path class="ais" d="M0,-10 L6,8 L0,4 L-6,8 Z"/></g>
-        <text class="ais-label" x="${px + 10}" y="${py + 16}">${a.name}</text>`;
+        <text class="ais-label" data-i18n-skip x="${px + 10}" y="${py + 16}">${esc(a.name ?? '')}</text>`;
     }
 
     // Barca: vettore COG 10 minuti (solo con COG e SOG validi), sagoma orientata secondo la prua
