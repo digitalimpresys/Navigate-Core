@@ -672,6 +672,11 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .left-pager .lp-page > .boat-stage { container-type: size; }
 .left-pager .boat-stage svg.scene { height: min(116cqh, 100cqw); max-width: none; margin-bottom: 14cqh; }
 .lp-canvas { width: 100%; height: 100%; min-height: 0; display: block; border-radius: 18px; }
+.hw-stack { position: relative; min-height: 0; overflow: hidden; border-radius: 18px; }
+.hw-stack > canvas { position: absolute; inset: 0; }
+.hw-stack > .hw-boat { inset: auto; pointer-events: none; }
+.hw-stack > .hw-boat[hidden] { display: none; }
+.hw-stack > .hw-top { background: transparent; }
 .lp-note { padding: 4px 8px 0; font-size: 12px; line-height: 1.35; color: var(--text-2); text-align: center; min-width: 0; }
 .lp-note > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lp-note .lp-warn { color: var(--text-3); font-size: 11px; }

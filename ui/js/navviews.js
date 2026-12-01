@@ -107,9 +107,18 @@ export function createHeel(el) {
 
 // ---------- Strada (prospettiva in avanti) ----------
 export function createHighway(el) {
-  el.innerHTML = `<canvas class="lp-canvas"></canvas>
+  el.innerHTML = `<div class="hw-stack"><canvas class="lp-canvas hw-base"></canvas><canvas class="hw-boat" hidden></canvas><canvas class="lp-canvas hw-top"></canvas></div>
     <div class="lp-note" id="hw-note"></div>`;
-  const cv = el.querySelector('canvas'), note = el.querySelector('#hw-note');
+  const cv = el.querySelector('.hw-base'), cvTop = el.querySelector('.hw-top'), glc = el.querySelector('.hw-boat'), note = el.querySelector('#hw-note');
+  // La nostra barca in 3D (stesso modello della Home), caricata la prima volta che si apre la Strada.
+  // Se il WebGL non c'è resta il disegno semplice.
+  let stern = null, sternLoading = false, boatInfo = null;
+  function loadStern() {
+    if (stern || sternLoading) return;
+    sternLoading = true;
+    import('./sternview.js').then((m) => { stern = m.createSternView(glc); glc.hidden = false; p.request(); })
+      .catch(() => { stern = false; });
+  }
   const AHEAD = 2 * NM;  // quanto si vede davanti
   const CAM = 0.35 * NM; // la "macchina fotografica" sta dietro la barca
   const HALF = 0.3 * NM; // metà larghezza della strada vicino a noi
@@ -117,8 +126,10 @@ export function createHighway(el) {
   let data = null;
 
   function draw() {
-    const { c, w, h } = fitCanvas(cv);
+    let { c, w, h } = fitCanvas(cv);
     c.clearRect(0, 0, w, h);
+    const top = fitCanvas(cvTop);
+    top.c.clearRect(0, 0, top.w, top.h);
     if (w < 40 || h < 40) return;
     const hz = h * 0.1, by = h * 0.86, cx = w / 2;
     const scale = (f) => CAM / (Math.max(f, -CAM * 0.9) + CAM);
@@ -152,7 +163,30 @@ export function createHighway(el) {
       c.strokeStyle = 'rgba(255,255,255,.12)'; c.beginPath(); c.moveTo(xa, ya); c.lineTo(xb, ya); c.stroke();
     }
 
-    if (!data) { note.innerHTML = noteHtml('', 'nessuna posizione o direzione della barca'); return; }
+    // scia: più lunga e chiara con la velocità
+    const sogKn = Number.isFinite(boatInfo?.sog) ? boatInfo.sog / 0.514444 : 0;
+    if (sogKn > 0.3) {
+      const a = Math.min(0.35, 0.08 + sogKn * 0.03), spread = Math.min(0.09, 0.03 + sogKn * 0.008);
+      const wg = c.createLinearGradient(0, by - 6, 0, h);
+      wg.addColorStop(0, `rgba(225,242,255,${a})`); wg.addColorStop(1, 'rgba(225,242,255,0)');
+      c.fillStyle = wg;
+      c.beginPath(); c.moveTo(cx - w * 0.035, by - 6);
+      c.quadraticCurveTo(cx - w * spread, by + (h - by) * 0.6, cx - w * (spread + 0.03), h);
+      c.lineTo(cx + w * (spread + 0.03), h);
+      c.quadraticCurveTo(cx + w * spread, by + (h - by) * 0.6, cx + w * 0.035, by - 6);
+      c.closePath(); c.fill();
+    }
+    // barca 3D: posizione e dimensione sullo schermo, poi disegno solo se è cambiato qualcosa
+    const use3d = !!stern;
+    if (use3d) {
+      const bh = Math.min(h * 0.9, w * 0.95), bw = bh * 0.62;
+      Object.assign(glc.style, { width: `${bw}px`, height: `${bh}px`, left: `${cx - bw / 2}px`, top: `${by + bh * 0.1 - bh}px` });
+      stern.set({ rollRad: boatInfo?.roll, awaRad: boatInfo?.awa });
+      stern.render();
+    }
+    // barche e scritte sul livello sopra la nostra barca, così non le nascondono le vele
+    c = top.c;
+    if (!data) { note.innerHTML = noteHtml('', 'nessuna posizione o direzione della barca'); if (!use3d) drawOwn2d(); return; }
     const { own, hdg, targets } = data;
     // Ogni barca si conta: davanti e visibile, oltre 2 NM, dietro, oppure fuori dai lati (freccia sul bordo).
     let behind = 0, far = 0, side = 0;
@@ -218,7 +252,13 @@ export function createHighway(el) {
       c.fillStyle = th.col; c.font = '11px system-ui';
       c.fillText(`${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, ex + dir * 18, y + 12);
     }
-    // la nostra barca, vista da poppa
+    if (!use3d) drawOwn2d();
+    const info = [list.length || edges.length ? '' : 'nessuna barca davanti entro 2 NM', side ? `${side} ai lati` : '', behind ? `${behind} dietro` : '', far ? `${far} oltre 2 NM` : ''].filter(Boolean).join(' · ');
+    note.innerHTML = (alarmsOut.length ? `<div class="lp-alarm">ALLARME fuori vista: ${esc(alarmsOut.join(', '))}</div>` : '') + noteHtml(data.label, info);
+    return;
+
+    // la nostra barca, vista da poppa (disegno semplice, se manca il 3D)
+    function drawOwn2d() {
     const ox = cx, oy = by + 2, s = Math.min(70, w * 0.14);
     c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(ox, oy + 8, s * 0.6, s * 0.14, 0, 0, Math.PI * 2); c.fill();
     c.fillStyle = css('--accent', '#3ea6ff');
@@ -227,14 +267,13 @@ export function createHighway(el) {
     c.lineTo(ox + s * 0.3, oy + s * 0.06); c.quadraticCurveTo(ox, oy + s * 0.16, ox - s * 0.3, oy + s * 0.06); c.closePath(); c.fill();
     c.strokeStyle = css('--accent', '#3ea6ff'); c.lineWidth = 3;
     c.beginPath(); c.moveTo(ox, oy - s * 0.1); c.lineTo(ox, oy - s * 0.9); c.stroke();
-    const info = [list.length || edges.length ? '' : 'nessuna barca davanti entro 2 NM', side ? `${side} ai lati` : '', behind ? `${behind} dietro` : '', far ? `${far} oltre 2 NM` : ''].filter(Boolean).join(' · ');
-    note.innerHTML = (alarmsOut.length ? `<div class="lp-alarm">ALLARME fuori vista: ${esc(alarmsOut.join(', '))}</div>` : '') + noteHtml(data.label, info);
+    }
   }
   const p = painter(el, draw);
   new ResizeObserver(() => p.request()).observe(cv);
   return {
-    update(d) { data = d; p.request(); },
-    setVisible(v) { p.visible = v; },
+    update(d) { data = d?.none ? null : d; boatInfo = d?.boat ?? null; p.request(); },
+    setVisible(v) { p.visible = v; if (v) loadStern(); },
   };
 }
 

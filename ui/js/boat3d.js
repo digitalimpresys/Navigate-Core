@@ -177,41 +177,10 @@ function glowTexture() {
 }
 
 // ---------- Scena ----------
-export function createBoat3D(container, { onView, viewShift = 0.16 } = {}) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  container.appendChild(renderer.domElement);
-
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
-  camera.position.set(31, 14, -30);
-
-  const controls = new OrbitControls(camera, renderer.domElement);
-  controls.target.set(0, 6.4, 0);
-  controls.enableDamping = true;
-  controls.dampingFactor = 0.08;
-  controls.enablePan = false;
-  controls.minDistance = 16;
-  controls.maxDistance = 70;
-  controls.minPolarAngle = 0.15;
-  controls.maxPolarAngle = Math.PI / 2 - 0.04;
-  controls.autoRotate = true;
-  controls.autoRotateSpeed = 0.55;
-
-  let idleTimer;
-  controls.addEventListener('start', () => { controls.autoRotate = false; clearTimeout(idleTimer); });
-  controls.addEventListener('end', () => { idleTimer = setTimeout(() => { controls.autoRotate = true; }, 8000); });
-
-  // Illuminazione d'ambiente: cambia con il tema (giorno/notte).
-  const hemi = new THREE.HemisphereLight(0xdfefff, 0x1a2633, 1.1);
-  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-  sun.position.set(-12, 30, 14);
-  scene.add(hemi, sun);
-
+/** Il modello della barca (scafo, coperta, tuga, armo, vele, deriva), senza luci, acqua e camera.
+ *  Usato dalla schermata Home e dalla Strada della Navigazione (vista di poppa). */
+export function buildSailboat() {
   const boat = new THREE.Group();
-  scene.add(boat);
 
   const hullMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.05, side: THREE.DoubleSide });
   boat.add(new THREE.Mesh(hullGeometry(), hullMat));
@@ -324,6 +293,45 @@ export function createBoat3D(container, { onView, viewShift = 0.16 } = {}) {
   const rudder = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.4, 0.55), keelMat);
   rudder.position.set(0, -0.75, 4.3);
   boat.add(keel, bulb, rudder);
+
+  return { boat, boomPivot, jibPivot, main, jib, cover, furled };
+}
+
+export function createBoat3D(container, { onView, viewShift = 0.16 } = {}) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  container.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
+  camera.position.set(31, 14, -30);
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.set(0, 6.4, 0);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.enablePan = false;
+  controls.minDistance = 16;
+  controls.maxDistance = 70;
+  controls.minPolarAngle = 0.15;
+  controls.maxPolarAngle = Math.PI / 2 - 0.04;
+  controls.autoRotate = true;
+  controls.autoRotateSpeed = 0.55;
+
+  let idleTimer;
+  controls.addEventListener('start', () => { controls.autoRotate = false; clearTimeout(idleTimer); });
+  controls.addEventListener('end', () => { idleTimer = setTimeout(() => { controls.autoRotate = true; }, 8000); });
+
+  // Illuminazione d'ambiente: cambia con il tema (giorno/notte).
+  const hemi = new THREE.HemisphereLight(0xdfefff, 0x1a2633, 1.1);
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(-12, 30, 14);
+  scene.add(hemi, sun);
+
+  const { boat, main, jib, cover, furled } = buildSailboat();
+  scene.add(boat);
 
   // ---------- Acqua e settori luci ----------
   const water = new THREE.Mesh(
