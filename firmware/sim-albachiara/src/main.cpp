@@ -15,6 +15,10 @@
 #define SIM_BOAT_NAME "Albachiara"   // nome mostrato sul plotter (massimo 11 caratteri)
 #define SIM_TX_POWER_DBM 22       // massimo della radio; per le prove sul tavolo bastano 2 dBm
 #define SIM_TX_INTERVAL_MS 10000UL
+// Senza GPS il centro dei giri è UN solo nodo vero: quello con questo nome, oppure (vuoto) il
+// primo sentito. Se tace per 10 minuti si accetta un altro nodo.
+#define SIM_REF_NAME ""
+#define SIM_REF_TIMEOUT_MS 600000UL
 
 // ---- Pin della Heltec WiFi LoRa 32 V3 ----
 #define PIN_LORA_NSS 8
@@ -82,6 +86,7 @@ double plotterLat = 0, plotterLon = 0;
 char plotterName[BOAT_NAME_LEN] = "";
 float plotterRssi = 0;
 unsigned long plotterSeen = 0;
+uint32_t refNodeId = 0;  // nodo vero usato come centro (0 = nessuno ancora)
 
 // Barca simulata
 int scenario = 0;
@@ -273,6 +278,17 @@ void handleRadio() {
           radio.startReceive();
           return;
         }
+        // Un solo nodo come riferimento: gli altri si sentono ma non spostano il centro.
+        bool refFree = refNodeId == 0 || millis() - plotterSeen > SIM_REF_TIMEOUT_MS;
+        bool nameOk = SIM_REF_NAME[0] == 0 || strncmp(pkt.name, SIM_REF_NAME, BOAT_NAME_LEN) == 0;
+        if(pkt.id != refNodeId && !(refFree && nameOk)) {
+          Serial.printf("RX %lu da %.*s: non è il riferimento, ignorato per il centro\n", (unsigned long)rxCount,
+            BOAT_NAME_LEN, pkt.name);
+          radio.startReceive();
+          return;
+        }
+        if(pkt.id != refNodeId) Serial.printf("Riferimento: nodo %08lX (%.*s)\n", (unsigned long)pkt.id, BOAT_NAME_LEN, pkt.name);
+        refNodeId = pkt.id;
         plotterLat = pkt.lat / 1e7;
         plotterLon = pkt.lon / 1e7;
         strncpy(plotterName, pkt.name, BOAT_NAME_LEN - 1);
@@ -302,7 +318,12 @@ void handleRadio() {
     radio.startReceive();
   }
 
-  if(simStarted && !transmitting && (long)(millis() - nextTx) >= 0) sendPosition();
+  // GPS REALE senza fix proprio: non si trasmette niente (sarebbe la posizione di un altro nodo).
+  bool realNoFix = scenario == SCENARIO_REAL_GPS && !(gps.location.isValid() && gps.location.age() < 5000);
+  if(simStarted && !transmitting && (long)(millis() - nextTx) >= 0) {
+    if(realNoFix) nextTx = millis() + SIM_TX_INTERVAL_MS;
+    else sendPosition();
+  }
 
   // Mesh: ritrasmette i pacchetti delle altre barche che hanno ancora ttl
   TrafficPacket relay;
