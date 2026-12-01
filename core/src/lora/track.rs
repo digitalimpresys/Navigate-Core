@@ -83,12 +83,11 @@ impl Track {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let tmp = path.with_extension("json.tmp");
         let body = serde_json::to_string(
             &json!({ "id": self.id, "dropped": self.dropped, "points": self.points }),
         )?;
-        std::fs::write(&tmp, body)?;
-        std::fs::rename(&tmp, path)?;
+        // Il disco in un processo a parte: chi tiene il blocco del nodo non lo aspetta.
+        crate::bgwrite::write(path.clone(), body.into_bytes());
         self.dirty = false;
         Ok(())
     }

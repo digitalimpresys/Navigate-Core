@@ -147,13 +147,36 @@ export function initSafety(opts = {}) {
       const many = mob.persons.length > 1 || mob.pending > 0;
       const closing = new Set(mob.closing || []);
       const linking = new Set(mob.linking || []);
-      const saving = ' · <b>scelta "stessa persona" in salvataggio</b>: vale quando il core l\'ha salvata su disco';
+      const reopening = new Set(mob.reopening || []);
+      const personOf = (id) => mob.persons.find((x) => (x.ids || []).includes(id));
+      // La scelta davvero in attesa: "altra persona" o "stessa persona" (di quale).
+      const saving = (id) => {
+        const to = mob.linkingTo?.[id];
+        const what = !to ? 'scelta' : to === 'other' ? 'scelta "altra persona"' : `scelta "stessa persona${personOf(to) ? ` della persona ${personOf(to).n}` : ''}"`;
+        return ` · <b>${what} in salvataggio</b>: vale quando il core l'ha salvata su disco; fino ad allora conta come persona possibile`;
+      };
+      const reopenText = ' · <b>chiusura fermata, riapertura in salvataggio</b>: se il core si riavvia prima che sia salvata, questa pressione potrebbe risultare chiusa: in caso di dubbio premi di nuovo MOB';
       const where = (lat, lon) => {
         if (!Number.isFinite(lat)) return null;
         const d = p ? distBrg(p, { lat, lon }) : null;
         return d ? `<b>${fmtDist(d.m)}</b> · rotta <b>${String(Math.round(d.brg) % 360).padStart(3, '0')}°</b>` : 'distanza e rotta non disponibili (posizione barca non aggiornata)';
       };
       const src = (s) => (s === 'core' ? 'del core' : s === 'schermo' ? 'dello schermo' : 'nota');
+      // Posizione, distanza e rotta di un punto (persona o pressione), con la seconda posizione.
+      const pointText = (x) => {
+        let t = '';
+        if (!Number.isFinite(x.lat)) t += ' · <b>POSIZIONE NON DISPONIBILE</b>: annota l\'ora e non perdere di vista la persona';
+        else {
+          t += ` · ${where(x.lat, x.lon)}`;
+          if (x.fixAgeMs > 10000) t += ` · <b>posizione ${src(x.src)} di ${fmtAge(x.fixAgeMs)} prima della pressione</b>`;
+        }
+        if (Number.isFinite(x.altLat)) {
+          t += ` · <b>altra posizione ${src(x.altSrc)}</b>${Number.isFinite(x.altAgeMs) ? ` (di ${fmtAge(x.altAgeMs)} prima)` : ''}: ${where(x.altLat, x.altLon)}`;
+        }
+        if (x.uncertain) t += ' · <b>ora, età o posizione non verificate</b>: non impostato come destinazione, guarda entrambi i punti sulla carta';
+        else if (x.delayMs > 5000) t += ` · inviato ${fmtAge(x.delayMs)} dopo la pressione, con la posizione del momento della pressione`;
+        return t;
+      };
       mob.persons.forEach((x, i) => {
         const hasPt = Number.isFinite(x.lat);
         const min = Math.max(0, Math.floor((Date.now() - x.t) / 60000));
@@ -164,21 +187,12 @@ export function initSafety(opts = {}) {
           text = `<b>IL DISCO DEL CORE ${mob.diskStalled ? 'NON RISPONDE' : 'DÀ ERRORE'}: scelte e chiusure non si salvano, l'allarme resta</b> · ${text}`;
         }
         if (x.sim) text = `<b>DATI SIMULATI: posizione inventata</b> · ${text}`;
-        if (!hasPt) text += ' · <b>POSIZIONE NON DISPONIBILE</b>: annota l\'ora e non perdere di vista la persona';
-        else {
-          text += ` · ${where(x.lat, x.lon)}`;
-          if (x.fixAgeMs > 10000) text += ` · <b>posizione ${src(x.src)} di ${fmtAge(x.fixAgeMs)} prima della pressione</b>`;
-        }
-        if (Number.isFinite(x.altLat)) {
-          text += ` · <b>altra posizione ${src(x.altSrc)}</b>${Number.isFinite(x.altAgeMs) ? ` (di ${fmtAge(x.altAgeMs)} prima)` : ''}: ${where(x.altLat, x.altLon)}`;
-        }
-        if (x.uncertain) text += ' · <b>ora, età o posizione non verificate</b>: non impostato come destinazione, guarda entrambi i punti sulla carta';
-        else if (x.delayMs > 5000) text += ` · inviato ${fmtAge(x.delayMs)} dopo la pressione, con la posizione del momento della pressione`;
+        text += pointText(x);
         if (x.ids.length > 1) text += ` · ${x.ids.length} pressioni per questa persona`;
-        if (linking.has(x.id)) text += saving;
+        if (x.ids.some((id) => reopening.has(id))) text += reopenText;
         const isClosing = x.ids.every((id) => closing.has(id));
         if (isClosing) text += ' · <b>chiusura in corso</b> (non ancora salvata: l\'allarme resta finché non lo è)';
-        out.push({ id: i === 0 ? 'mob' : `mobx-${x.id}`, sound: 'mob', level: 'mob',
+        out.push({ id: i === 0 ? 'mob' : `mobx-${x.id}`, pid: x.id, sound: 'mob', level: 'mob',
           title: many ? `UOMO A MARE · PERSONA ${x.n}` : 'UOMO A MARE', text, person: x,
           btns: [hasPt ? ['show', 'Mostra'] : null, ['mute', 'Silenzia'], i > 0 ? ['mob-same', 'Era la stessa persona'] : null,
             isClosing ? null : ['mob-clear', many ? 'Persona a bordo' : 'Chiudi MOB']].filter(Boolean) });
@@ -186,14 +200,20 @@ export function initSafety(opts = {}) {
       // Pressioni successive: ognuna è già registrata nel core (non si perde). Da decidere, o
       // segnate come stessa persona (si può correggere).
       for (const o of mob.others || []) {
+        // La posizione si mostra sempre, anche da decidere o con una scelta in salvataggio.
+        const hasPt = Number.isFinite(o.lat);
         if (o.person === 'pending') {
-          out.push({ id: `mobq-${o.id}`, sound: 'mob', level: 'mob', title: 'NUOVA PRESSIONE MOB',
-            text: linking.has(o.id) ? `alle ${hms(o.t)}${saving}; fino ad allora conta come possibile persona`
-              : `alle ${hms(o.t)} · è <b>un'altra persona</b> in acqua? Finché non lo decidi conta come possibile persona e il MOB non si può chiudere`,
-            btns: [['mob-other', 'Altra persona'], ['mob-same', 'Stessa persona'], ['mute', 'Silenzia']] });
+          let text = `alle ${hms(o.t)}${pointText(o)}`;
+          text += linking.has(o.id) ? saving(o.id)
+            : ' · è <b>un\'altra persona</b> in acqua? Finché non lo decidi conta come possibile persona e il MOB non si può chiudere';
+          if (reopening.has(o.id)) text += reopenText;
+          out.push({ id: `mobq-${o.id}`, pid: o.id, point: o, sound: 'mob', level: 'mob', title: 'PRESSIONE MOB DA DECIDERE', text,
+            btns: [hasPt ? ['show', 'Mostra'] : null, ['mob-other', 'Altra persona'], ['mob-same', 'Stessa persona'], ['mute', 'Silenzia']].filter(Boolean) });
         } else if (o.person === 'same') {
-          out.push({ id: `mobs-${o.id}`, level: 'info', title: 'PRESSIONE MOB',
-            text: `alle ${hms(o.t)} · segnata come stessa persona`, btns: [['mob-other', 'Era un\'altra persona']] });
+          const of = personOf(o.same);
+          out.push({ id: `mobs-${o.id}`, pid: o.id, point: o, level: 'info', title: 'PRESSIONE MOB',
+            text: `alle ${hms(o.t)} · segnata come stessa persona${of ? ` della persona ${of.n}` : ''}${pointText(o)}${reopening.has(o.id) ? reopenText : ''}`,
+            btns: [hasPt ? ['show', 'Mostra'] : null, ['mob-other', 'Era un\'altra persona']].filter(Boolean) });
         }
       }
     }
@@ -334,6 +354,10 @@ export function initSafety(opts = {}) {
     // Righe aggiornate al loro posto, senza ricrearle: un pulsante che si sta toccando resta lo
     // stesso elemento (il tocco non si perde) e lo scorrimento della barra non salta.
     const rows = new Map([...bar.children].map((el) => [el.dataset.id, el]));
+    // Prima si tolgono le righe sparite: quelle che restano non si spostano (un tocco in corso
+    // su una di loro non si perde).
+    const keep = new Set(list.map((a) => a.id));
+    for (const [id, el] of rows) if (!keep.has(id)) { el.remove(); rows.delete(id); }
     let prev = null;
     for (const a of list) {
       const muted = silenced[a.id] > now;
@@ -349,13 +373,13 @@ export function initSafety(opts = {}) {
         el.innerHTML = '<div class="alarm-text"></div><div class="alarm-btns"></div>';
       }
       if (el.className !== cls) el.className = cls;
+      if ((el.dataset.pid || '') !== (a.pid || '')) el.dataset.pid = a.pid || '';
       if (el._text !== text) { el.firstElementChild.innerHTML = text; el._text = text; }
       if (el._btns !== btns) { el.lastElementChild.innerHTML = btns; el._btns = btns; }
       const want = prev ? prev.nextElementSibling : bar.firstElementChild;
       if (want !== el) bar.insertBefore(el, want);
       prev = el;
     }
-    for (const el of rows.values()) el.remove();
     document.body.classList.toggle('mob-active', list.some((a) => a.id === 'mob'));
     for (const a of list) {
       const s = SOUNDS[a.sound || a.id];
@@ -377,9 +401,12 @@ export function initSafety(opts = {}) {
     if (k === 'mute') silenced[id] = Date.now() + SILENCE_MS;
     if (k === 'sound') audio();
     const mob = vals['alarm.mob'];
-    const pid = /^mob[xqs]-/.test(id) ? id.slice(5) : null;
-    const person = id === 'mob' ? mob?.persons?.[0] : mob?.persons?.find((x) => x.id === pid);
-    if (k === 'show') { if (opts.showMob) opts.showMob(person || mob); else location.href = 'nav.html#mob'; }
+    // La pressione della riga: quella mostrata quando la riga è stata disegnata (non "la prima
+    // persona di adesso", che dopo una chiusura può essere un'altra).
+    const pid = b.closest('[data-id]').dataset.pid || null;
+    const person = pid ? mob?.persons?.find((x) => x.id === pid) : null;
+    const point = person || (mob?.others || []).find((o) => o.id === pid);
+    if (k === 'show') { if (opts.showMob) opts.showMob(point || mob); else location.href = 'nav.html#mob'; }
     if (k === 'anchor') { if (opts.openApp) opts.openApp('anchor'); else location.href = 'nav.html?app=anchor'; }
     if (k === 'mob-clear' && person) await clearMob(person);
     if (k === 'mob-unknown-clear') await clearUnknown();
@@ -449,7 +476,10 @@ export function initSafety(opts = {}) {
       }
     }
     const body = { id, rev: mob.rev, op: newId(), ...(same ? { same: target } : { other: true }) };
-    try { await postOnce('/api/v1/mob/link', body); } catch (err) {
+    try {
+      const j = await postOnce('/api/v1/mob/link', body);
+      if (j.reopening) notice('CHIUSURA FERMATA', 'La chiusura era già in scrittura sul disco: l\'allarme resta e il core la riapre appena possibile. Finché la riapertura non è salvata, se il core si riavvia questa persona potrebbe risultare chiusa: in caso di dubbio premi di nuovo MOB.', 'dlg-alarm');
+    } catch (err) {
       if (lost(err)) { unknownOutcome('la scelta sia stata registrata'); return; }
       notice('SCELTA NON REGISTRATA', err.changed ? 'Nel frattempo il MOB è cambiato (nuova pressione o scelta): ricontrolla e scegli di nuovo.' : `${errText(err)}. La pressione resta com'era.`, 'dlg-alarm');
     }

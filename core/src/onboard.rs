@@ -347,7 +347,7 @@ fn valid_event(ev: &Value) -> bool {
         Some("link") => {
             id_ok(&ev["id"]) && (id_ok(&ev["same"]) || ev["other"].as_bool() == Some(true))
         }
-        Some("closereq") => ids_ok(&ev["ids"]),
+        Some("closereq") | Some("reopen") => ids_ok(&ev["ids"]),
         Some("close") => ids_ok(&ev["ids"]) && (ev["req"].is_null() || ev["req"].is_u64()),
         Some("ack") => ev["lines"]
             .as_array()
@@ -510,6 +510,11 @@ enum ReqState {
     Cancelled,
     /// conferma su disco (o in memoria senza cartella dati)
     Done,
+    /// conferma già tentata (qid) quando è arrivata una correzione: quando è su disco non vale
+    /// in memoria e si scrive subito una riapertura
+    Objected(u64),
+    /// riapertura in coda (qid)
+    Reopening(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -527,6 +532,14 @@ pub enum CloseStatus {
     Waiting,
 }
 
+/// Esito di una scelta accettata.
+#[derive(Debug, PartialEq)]
+pub enum Linked {
+    Done,
+    /// la scelta ha fermato una chiusura già in scrittura: la si riapre appena è su disco
+    Reopening,
+}
+
 /// Esito di una richiesta di chiusura accettata.
 #[derive(Debug, PartialEq)]
 pub enum Closing {
@@ -534,6 +547,8 @@ pub enum Closing {
     Queued(u64),
     /// senza cartella dati: chiusa solo in memoria
     MemoryOnly,
+    /// già chiuse (ripetizione di una chiusura riuscita, anche dopo un riavvio)
+    AlreadyClosed,
 }
 
 /// Quante risposte a operazioni (`op`) si ricordano.
@@ -592,7 +607,11 @@ impl LogState {
         match ev["ev"].as_str() {
             Some("press") => {
                 let Some(id) = ev["id"].as_str() else { return };
-                if !self.presses.iter().any(|p| p.id == id) {
+                // già in memoria (scritta ora): niente cambia, la versione resta
+                if self.presses.iter().any(|p| p.id == id) {
+                    return;
+                }
+                {
                     self.presses.push(PressRec {
                         id: id.into(),
                         name: ev["name"].as_str().unwrap_or("MOB").into(),
@@ -611,9 +630,14 @@ impl LogState {
                 self.link_order += 1;
                 self.links.insert(id.into(), (k, self.link_order));
             }
-            // una richiesta da sola non chiude niente
-            Some("closereq") => {}
+            // una richiesta da sola non chiude niente (e non cambia la versione)
+            Some("closereq") => return,
             Some("close") => self.closed.extend(ids(ev)),
+            Some("reopen") => {
+                for i in ids(ev) {
+                    self.closed.remove(&i);
+                }
+            }
             Some("ack") => {
                 let lines: Vec<u64> = ev["lines"]
                     .as_array()
@@ -724,9 +748,19 @@ impl LogState {
 
     /// Id con una chiusura chiesta e non ancora confermata su disco.
     fn closing(&self) -> Vec<String> {
+        self.reqs_in(|s| matches!(s, ReqState::Writing | ReqState::Committing(_)))
+    }
+
+    /// Id di una chiusura già in scrittura che una correzione ha fermato: si riaprono quando la
+    /// chiusura è su disco (finché la riapertura non è scritta, un riavvio li troverebbe chiusi).
+    fn reopening(&self) -> Vec<String> {
+        self.reqs_in(|s| matches!(s, ReqState::Objected(_) | ReqState::Reopening(_)))
+    }
+
+    fn reqs_in(&self, f: impl Fn(&ReqState) -> bool) -> Vec<String> {
         self.reqs
             .iter()
-            .filter(|r| matches!(r.state, ReqState::Writing | ReqState::Committing(_)))
+            .filter(|r| f(&r.state))
             .flat_map(|r| r.ids.iter().cloned())
             .collect()
     }
@@ -1061,9 +1095,27 @@ impl MobStore {
                 }
             }
             Some("close") => {
+                for i in 0..st.reqs.len() {
+                    match st.reqs[i].state {
+                        ReqState::Committing(c) if c == q.qid => st.reqs[i].state = ReqState::Done,
+                        ReqState::Objected(c) if c == q.qid => {
+                            // Una correzione l'ha fermata: in memoria resta aperto, e su disco si
+                            // scrive subito la riapertura.
+                            let ids = st.reqs[i].ids.clone();
+                            for id in &ids {
+                                st.closed.remove(id);
+                            }
+                            let rq = self.enqueue(st, json!({ "ev": "reopen", "ids": ids }));
+                            st.reqs[i].state = ReqState::Reopening(rq.unwrap_or(0));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("reopen") => {
                 for r in st.reqs.iter_mut() {
-                    if r.state == ReqState::Committing(q.qid) {
-                        r.state = ReqState::Done;
+                    if r.state == ReqState::Reopening(q.qid) {
+                        r.state = ReqState::Cancelled;
                     }
                 }
             }
@@ -1149,7 +1201,11 @@ impl MobStore {
     /// Mette un evento in coda (la versione cambia). Senza cartella dati non c'è disco: vale
     /// subito, solo in memoria, e restituisce `None`.
     fn enqueue(&self, st: &mut LogState, ev: Value) -> Option<u64> {
-        st.rev += 1;
+        // Una richiesta di chi è a bordo cambia la versione subito; conferme e riaperture che il
+        // core mette in coda da sé la cambiano solo quando valgono (scritte).
+        if !matches!(ev["ev"].as_str(), Some("close" | "reopen")) {
+            st.rev += 1;
+        }
         if self.path.is_none() {
             st.apply(&ev);
             if ev["ev"] == "closereq" {
@@ -1194,8 +1250,9 @@ impl MobStore {
         let st = lk(&self.st);
         match st.reqs.iter().find(|r| r.qid == qid).map(|r| &r.state) {
             Some(ReqState::Done) => CloseStatus::Done,
-            Some(ReqState::Cancelled) | None => CloseStatus::Cancelled,
-            Some(_) => CloseStatus::Waiting,
+            Some(ReqState::Writing | ReqState::Committing(_)) => CloseStatus::Waiting,
+            // annullata, o fermata da una correzione (si riapre)
+            _ => CloseStatus::Cancelled,
         }
     }
 
@@ -1237,6 +1294,20 @@ impl MobStore {
         v["writeError"] = json!(st.write_error);
         v["closing"] = json!(st.closing());
         v["linking"] = json!(st.linking());
+        v["reopening"] = json!(st.reopening());
+        // la scelta in attesa per ogni pressione: "other" o l'id della pressione "stessa di"
+        v["linkingTo"] = json!(
+            st.linking()
+                .iter()
+                .map(|id| {
+                    let k = match st.queued_link(id) {
+                        Some(Person::Same(of)) => json!(of),
+                        _ => json!("other"),
+                    };
+                    (id.clone(), k)
+                })
+                .collect::<serde_json::Map<String, Value>>()
+        );
         // Coda ferma da più di 10 s: il disco non risponde (o il processo di scrittura è fermo).
         v["diskStalled"] = json!(
             !st.queue.is_empty()
@@ -1294,11 +1365,15 @@ impl MobStore {
         same: Option<&str>,
         rev: &str,
         op: Option<&str>,
-    ) -> Result<(), Refused> {
+    ) -> Result<Linked, Refused> {
         let mut st = lk(&self.st);
         let req = format!("link {id} {same:?}");
-        if st.op_get(op, &req).is_some() {
-            return Ok(());
+        if let Some(v) = st.op_get(op, &req) {
+            return Ok(if v["reopening"] == true {
+                Linked::Reopening
+            } else {
+                Linked::Done
+            });
         }
         let want = match same {
             Some(s) => Person::Same(s.into()),
@@ -1323,8 +1398,8 @@ impl MobStore {
             .is_some_and(|(_, n)| *n >= st.distrust_before)
             || st.queued_link(id).is_some();
         if current.as_ref() == Some(&want) && trusted {
-            st.op_put(op, &req, json!({ "ok": true }));
-            return Ok(());
+            st.op_put(op, &req, json!({ "reopening": false }));
+            return Ok(Linked::Done);
         }
         if self.rev_tag(m.rev) != rev {
             return Err(Refused::Changed);
@@ -1335,20 +1410,22 @@ impl MobStore {
         let touched: Vec<usize> = (0..st.reqs.len())
             .filter(|&i| st.reqs[i].ids.iter().any(|x| x == id))
             .collect();
-        for &i in &touched {
-            if let ReqState::Committing(cq) = st.reqs[i].state
-                && st.queue.iter().any(|q| q.qid == cq && q.seq.is_some())
-            {
-                return Err(Refused::Closing);
-            }
-        }
+        let mut out = Linked::Done;
         for i in touched {
             match st.reqs[i].state.clone() {
                 ReqState::Writing => st.reqs[i].state = ReqState::Cancelled,
+                // conferma già tentata (forse su disco): non vale in memoria, poi si riapre
+                ReqState::Committing(cq)
+                    if st.queue.iter().any(|q| q.qid == cq && q.seq.is_some()) =>
+                {
+                    st.reqs[i].state = ReqState::Objected(cq);
+                    out = Linked::Reopening;
+                }
                 ReqState::Committing(cq) => {
                     st.queue.retain(|q| q.qid != cq);
                     st.reqs[i].state = ReqState::Cancelled;
                 }
+                ReqState::Objected(_) | ReqState::Reopening(_) => out = Linked::Reopening,
                 _ => {}
             }
         }
@@ -1357,8 +1434,8 @@ impl MobStore {
             None => json!({ "ev": "link", "id": id, "other": true }),
         };
         self.enqueue(&mut st, ev);
-        st.op_put(op, &req, json!({ "ok": true }));
-        Ok(())
+        st.op_put(op, &req, json!({ "reopening": out == Linked::Reopening }));
+        Ok(out)
     }
 
     /// Chiede di chiudere le persone `ids` (gruppi interi) del MOB visto alla versione `rev`.
@@ -1377,6 +1454,9 @@ impl MobStore {
                 None => Closing::MemoryOnly,
             });
         }
+        if !want.is_empty() && want.iter().all(|i| st.closed.contains(i)) {
+            return Ok(Closing::AlreadyClosed);
+        }
         let Some(m) = st.mob() else {
             return Err(Refused::Nothing);
         };
@@ -1386,7 +1466,12 @@ impl MobStore {
         if m.pending() > 0 || !st.linking().is_empty() {
             return Err(Refused::Undecided);
         }
-        if st.closing().iter().any(|i| want.contains(i)) {
+        if st
+            .closing()
+            .iter()
+            .chain(st.reopening().iter())
+            .any(|i| want.contains(i))
+        {
             return Err(Refused::Closing);
         }
         let mut groups: Vec<String> = m
@@ -1496,7 +1581,21 @@ pub struct AnchorStore {
     frozen: bool,
     /// una scrittura alla volta (senza bloccare chi legge)
     writing: Mutex<()>,
+    /// comandi in attesa di essere eseguiti (per lo schermo: "in salvataggio")
+    saving: std::sync::atomic::AtomicUsize,
+    /// coda dei comandi, eseguiti in ordine da un processo a parte
+    cmds: Mutex<Option<std::sync::mpsc::Sender<AnchorJob>>>,
 }
+
+/// Un comando per l'ancora, calcolato sullo stato del momento in cui si esegue.
+#[derive(Clone, Copy, Debug)]
+pub enum AnchorCmd {
+    Drop { pos: LatLon, radius: Option<f64> },
+    Raise,
+    Radius(f64),
+}
+
+type AnchorJob = (AnchorCmd, tokio::sync::oneshot::Sender<Result<(), String>>);
 
 impl AnchorStore {
     pub fn new(data_dir: Option<&PathBuf>) -> Arc<Self> {
@@ -1525,6 +1624,8 @@ impl AnchorStore {
             unknown: Mutex::new(unknown),
             frozen,
             writing: Mutex::new(()),
+            saving: Default::default(),
+            cmds: Mutex::new(None),
         })
     }
 
@@ -1541,6 +1642,64 @@ impl AnchorStore {
         lk(&self.cur)
             .map(|(_, since)| since.elapsed().as_millis() as u64)
             .unwrap_or(0)
+    }
+
+    /// Esegue un comando in ordine d'arrivo, in un processo a parte (il disco non ferma il
+    /// server): il nuovo stato si calcola su quello aggiornato dai comandi precedenti.
+    pub async fn command(self: &Arc<Self>, c: AnchorCmd) -> Result<(), String> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        {
+            let mut g = lk(&self.cmds);
+            if g.is_none() {
+                let (stx, srx) = std::sync::mpsc::channel::<AnchorJob>();
+                let me = self.clone();
+                std::thread::Builder::new()
+                    .name("ancora".into())
+                    .spawn(move || {
+                        while let Ok((c, reply)) = srx.recv() {
+                            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                me.run(c)
+                            }))
+                            .unwrap_or_else(|_| Err("errore interno".into()));
+                            me.saving.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                            let _ = reply.send(r);
+                        }
+                    })
+                    .map_err(|e| e.to_string())?;
+                *g = Some(stx);
+            }
+            self.saving
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if g.as_ref().unwrap().send((c, tx)).is_err() {
+                self.saving
+                    .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                *g = None;
+                return Err("comandi dell'ancora non disponibili".into());
+            }
+        }
+        rx.await.unwrap_or_else(|_| Err("errore interno".into()))
+    }
+
+    /// Comandi in attesa di essere salvati.
+    pub fn saving(&self) -> bool {
+        self.saving.load(std::sync::atomic::Ordering::Relaxed) > 0
+    }
+
+    fn run(&self, c: AnchorCmd) -> Result<(), String> {
+        let cur = self.get();
+        let next = match c {
+            AnchorCmd::Drop { pos, radius } => Some(Anchor {
+                pos,
+                radius: radius.or(cur.map(|a| a.radius)).unwrap_or(RADIUS_DEFAULT),
+                t: now_ms(),
+            }),
+            AnchorCmd::Raise => None,
+            AnchorCmd::Radius(r) => match cur {
+                Some(a) => Some(Anchor { radius: r, ..a }),
+                None => return Err("Ancora non calata".into()),
+            },
+        };
+        self.set(next).map_err(|e| e.to_string())
     }
 
     /// Salva e poi aggiorna la memoria. La scrittura tiene solo il proprio blocco: chi legge
@@ -1889,9 +2048,7 @@ fn refused(r: Refused) -> Response {
             "Ci sono pressioni da decidere o scelte in salvataggio: decidi prima di chiudere"
         }
         Refused::NotPersons => "Pressioni o persone non valide",
-        Refused::Closing => {
-            "La chiusura di questa persona è già in scrittura: se è ancora in acqua premi di nuovo MOB"
-        }
+        Refused::Closing => "Una chiusura di questa persona è già in corso: aspetta il suo esito",
     };
     (
         StatusCode::CONFLICT,
@@ -1926,11 +2083,12 @@ async fn mob_link(State(app): State<Onboard>, Json(b): Json<Value>) -> Response 
             None => return err(StatusCode::BAD_REQUEST, "Indicare same o other"),
         }
     };
-    if let Err(r) = app.mob.link(id, same, rev, op_of(&b).as_deref()) {
-        return refused(r);
-    }
+    let linked = match app.mob.link(id, same, rev, op_of(&b).as_deref()) {
+        Ok(l) => l,
+        Err(r) => return refused(r),
+    };
     publish_mob(&app);
-    Json(json!({ "ok": true })).into_response()
+    Json(json!({ "ok": true, "reopening": linked == Linked::Reopening })).into_response()
 }
 
 /// Risposta a una chiusura chiesta (`qid`), dopo averla aspettata al massimo 3 s.
@@ -1993,6 +2151,9 @@ async fn mob_clear(State(app): State<Onboard>, body: Option<Json<Value>>) -> Res
     };
     let qid = match app.mob.close(&ids, rev, op_of(&b).as_deref()) {
         Ok(Closing::Queued(q)) => q,
+        Ok(Closing::AlreadyClosed) => {
+            return Json(json!({ "ok": true, "closed": true })).into_response();
+        }
         Ok(Closing::MemoryOnly) => {
             publish_mob(&app);
             tracing::warn!(
@@ -2031,36 +2192,30 @@ async fn anchor(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
     let radius = b["radius"]
         .as_f64()
         .map(|r| r.clamp(RADIUS_MIN, RADIUS_MAX));
-    let cur = app.anchor.get();
     app.pos.poll(&app.bus);
-    let next = match b["action"].as_str() {
+    let cmd = match b["action"].as_str() {
         Some("drop") => {
             let Some((pos, _)) = app.pos.get().filter(|(_, age)| *age <= FRESH_MS) else {
                 return err(StatusCode::CONFLICT, "Nessuna posizione GPS");
             };
-            Some(Anchor {
-                pos,
-                radius: radius.or(cur.map(|a| a.radius)).unwrap_or(RADIUS_DEFAULT),
-                t: now_ms(),
-            })
+            AnchorCmd::Drop { pos, radius }
         }
-        Some("raise") => None,
-        Some("radius") => match (cur, radius) {
-            (Some(a), Some(r)) => Some(Anchor { radius: r, ..a }),
-            _ => return err(StatusCode::BAD_REQUEST, "Ancora non calata"),
+        Some("raise") => AnchorCmd::Raise,
+        Some("radius") => match radius {
+            Some(r) => AnchorCmd::Radius(r),
+            None => return err(StatusCode::BAD_REQUEST, "Manca il raggio"),
         },
         _ => return err(StatusCode::BAD_REQUEST, "Azione sconosciuta"),
     };
-    // Il disco fuori dai processi del server (e dal giro degli allarmi).
-    let store = app.anchor.clone();
-    match tokio::task::spawn_blocking(move || store.set(next)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "errore interno"),
-    }
+    publish_anchor(&app);
+    let r = app.anchor.command(cmd).await;
     // Subito sul bus, senza aspettare il giro successivo.
     publish_anchor(&app);
-    Json(json!({ "ok": true })).into_response()
+    match r {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) if e == "Ancora non calata" => err(StatusCode::BAD_REQUEST, &e),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
 }
 
 /// Cosa pubblicare per l'ancora. `pos` = ultima posizione e sua età; `down_for` = da quanto è
@@ -2115,7 +2270,8 @@ fn publish_anchor(app: &Onboard) {
         app.bus.publish(&Source::new("ancora", 20), v);
         return;
     }
-    let v = anchor_values(app.anchor.get(), app.pos.get(), app.anchor.down_for_ms());
+    let mut v = anchor_values(app.anchor.get(), app.pos.get(), app.anchor.down_for_ms());
+    v.push(("anchor.saving", json!(app.anchor.saving())));
     app.bus.publish(&Source::new("ancora", 20), v);
 }
 
@@ -2168,14 +2324,24 @@ pub fn spawn(app: Onboard) {
             }
         })
         .expect("processo dei waypoint MOB");
-    // Il giro dell'allarme si fa ripartire se si ferma per un errore.
-    tokio::spawn(async move {
-        loop {
-            let r = tokio::spawn(alarm_loop(app.clone())).await;
-            tracing::error!("giro degli allarmi fermo ({r:?}): riparte");
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    });
+    // Il giro dell'allarme gira su un processo tutto suo (un server occupato o bloccato non lo
+    // ferma) e si fa ripartire se si ferma per un errore.
+    std::thread::Builder::new()
+        .name("allarmi".into())
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .expect("runtime degli allarmi");
+            rt.block_on(async move {
+                loop {
+                    let r = tokio::spawn(alarm_loop(app.clone())).await;
+                    tracing::error!("giro degli allarmi fermo ({r:?}): riparte");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            });
+        })
+        .expect("processo degli allarmi");
 }
 
 #[cfg(test)]
@@ -2233,7 +2399,7 @@ mod tests {
                 assert!(until(|| s.close_status(q) != CloseStatus::Waiting));
                 assert_eq!(s.close_status(q), CloseStatus::Done);
             }
-            Closing::MemoryOnly => {}
+            Closing::MemoryOnly | Closing::AlreadyClosed => {}
         }
         Ok(())
     }
@@ -2373,7 +2539,15 @@ mod tests {
         assert_eq!(s.close(&ids(&[A, B]), &rev, None), Err(Refused::Changed));
         close(&s, &[A, B]).unwrap();
         assert_eq!(s.get().unwrap().ids(), ids(&[C]));
-        assert_eq!(close(&s, &[A]), Err(Refused::NotPersons));
+        // ripetuta (anche dopo un riavvio): già chiusa, stesso esito
+        assert_eq!(close(&s, &[A]), Ok(()));
+        assert_eq!(
+            MobStore::new(Some(
+                &s.path.clone().unwrap().parent().unwrap().to_path_buf()
+            ))
+            .close(&ids(&[A, B]), "vecchia", None),
+            Ok(Closing::AlreadyClosed)
+        );
     }
 
     fn until(f: impl Fn() -> bool) -> bool {
@@ -2464,12 +2638,30 @@ mod tests {
             panic!()
         };
         assert!(s.step());
+        // conferma già tentata (forse su disco): la correzione vale lo stesso, l'allarme resta e
+        // appena la conferma è scritta si scrive la riapertura
         let batch = s.take_batch(false);
-        assert_eq!(s.link(B, Some(A), &s.rev(), None), Err(Refused::Closing));
+        assert_eq!(s.link(B, Some(A), &s.rev(), None), Ok(Linked::Reopening));
+        assert_eq!(s.alarm()["reopening"], json!([B]));
         let r = s.write_lines(&d.join("mob-log.jsonl"), &batch, &mut false);
         s.finish(&batch, r, false);
-        assert_eq!(s.close_status(q), CloseStatus::Done);
-        assert_eq!(s.get().unwrap().ids(), ids(&[A]));
+        assert_eq!(s.close_status(q), CloseStatus::Cancelled);
+        assert_eq!(s.get().unwrap().ids(), ids(&[A, B]));
+        // un'altra chiusura delle stesse pressioni aspetta la riapertura
+        assert_eq!(
+            s.close(&ids(&[A, B]), &s.rev(), None),
+            Err(Refused::Undecided)
+        );
+        flush(&s);
+        assert_eq!(s.alarm()["reopening"], json!([]));
+        assert_eq!(s.get().unwrap().groups, vec![ids(&[A, B])]);
+        let s2 = MobStore::new(Some(&d));
+        assert_eq!(s2.get().unwrap().groups, vec![ids(&[A, B])]);
+        assert!(!s2.unknown(), "{}", s2.alarm());
+        // blackout dopo la conferma ma prima della riapertura: B risulta chiusa (lo schermo lo
+        // aveva detto: "riapertura in salvataggio, se serve premi di nuovo MOB")
+        let s3 = MobStore::new(Some(&log_without(&d, "reopen")));
+        assert_eq!(s3.get().unwrap().ids(), ids(&[A]));
     }
 
     #[test]
@@ -2495,12 +2687,18 @@ mod tests {
         s.fail_after
             .store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(!s.step());
-        assert_eq!(s.link(B, Some(A), &s.rev(), None), Err(Refused::Closing));
+        assert_eq!(s.link(B, Some(A), &s.rev(), None), Ok(Linked::Reopening));
+        // il disco resta in errore: l'allarme non sparisce mai
+        for _ in 0..3 {
+            assert!(!s.step());
+            assert_eq!(s.get().unwrap().ids(), ids(&[A, B]));
+        }
         s.fail_after
             .store(false, std::sync::atomic::Ordering::Relaxed);
         flush(&s);
+        assert_eq!(s.get().unwrap().groups, vec![ids(&[A, B])]);
         let s3 = MobStore::new(Some(&d));
-        assert_eq!(s3.get().unwrap().ids(), ids(&[A]));
+        assert_eq!(s3.get().unwrap().groups, vec![ids(&[A, B])]);
         assert!(!s3.unknown(), "{}", s3.alarm());
     }
 
@@ -2553,7 +2751,7 @@ mod tests {
         );
         // la stessa scelta ripetuta dopo un riavvio (risposta persa): stesso esito, non "cambiato"
         let s2 = MobStore::new(Some(&d));
-        assert_eq!(s2.link(B, None, &r0, None), Ok(()));
+        assert_eq!(s2.link(B, None, &r0, None), Ok(Linked::Done));
     }
 
     #[test]
@@ -2564,7 +2762,7 @@ mod tests {
         flush(&s);
         let r = s.rev();
         s.link(B, None, &r, Some("op-00000001")).unwrap();
-        assert_eq!(s.link(B, None, &r, Some("op-00000001")), Ok(()));
+        assert_eq!(s.link(B, None, &r, Some("op-00000001")), Ok(Linked::Done));
         // stesso id per un'altra richiesta: non vale come ripetizione
         assert_eq!(
             s.link(B, Some(A), &r, Some("op-00000001")),
@@ -2663,6 +2861,68 @@ mod tests {
     }
 
     #[test]
+    fn old_apps_never_change_mob_waypoints_and_next_id_stays_ahead() {
+        use crate::navplotter_api::keep_core_fields;
+        // il waypoint MOB tolto dalla plancia non torna da una copia vecchia di un'app senza rev
+        let cur = json!({ "wps": [{ "id": 1, "name": "Porto" }], "mobWpDone": [A], "nextId": 2 });
+        let mut n = json!({ "wps": [{ "id": 1, "name": "Porto" },
+                                    { "id": 5, "name": "MOB", "mob": true, "mobId": A }], "nextId": 2 });
+        keep_core_fields(&cur, &mut n, false);
+        assert_eq!(n["wps"].as_array().unwrap().len(), 1);
+        // id più alto 5: nextId almeno 6
+        let mut n = json!({ "wps": [{ "id": 5, "name": "X" }], "nextId": 2 });
+        keep_core_fields(&cur, &mut n, true);
+        assert_eq!(n["nextId"], json!(6));
+    }
+
+    #[test]
+    fn writing_a_press_does_not_change_the_version() {
+        let s = MobStore::paused(&tmpdir("revpress"));
+        s.press(pt(Some(P), 1), "MOB", A, false);
+        let r = s.rev();
+        flush(&s);
+        assert_eq!(s.rev(), r);
+        s.close(&ids(&[A]), &r, None).unwrap();
+        let r = s.rev();
+        assert!(s.step()); // richiesta scritta: la versione non cambia
+        assert_eq!(s.rev(), r);
+    }
+
+    // Il blocco tenuto mentre si aspetta è voluto: simula un disco lento.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn anchor_commands_run_in_order_on_fresh_state() {
+        let a = AnchorStore::new(Some(&tmpdir("anchorq")));
+        a.set(Some(Anchor {
+            pos: FAR,
+            radius: 30.0,
+            t: 1,
+        }))
+        .unwrap();
+        let g = a.writing.lock().unwrap(); // il disco è lento
+        let a1 = a.clone();
+        let dropped = tokio::spawn(async move {
+            a1.command(AnchorCmd::Drop {
+                pos: P,
+                radius: None,
+            })
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let a2 = a.clone();
+        let radius = tokio::spawn(async move { a2.command(AnchorCmd::Radius(50.0)).await });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(a.saving());
+        drop(g);
+        dropped.await.unwrap().unwrap();
+        radius.await.unwrap().unwrap();
+        // il raggio si applica all'ancora nuova, non a quella vecchia
+        let now = a.get().unwrap();
+        assert_eq!((now.pos, now.radius), (P, 50.0));
+        assert!(!a.saving());
+    }
+
+    #[test]
     fn choices_need_the_current_version_and_same_waits_for_disk() {
         let d = tmpdir("linkrev");
         let s = MobStore::new(Some(&d));
@@ -2756,7 +3016,8 @@ mod tests {
         assert!(s.get().is_some());
         assert_eq!(s.alarm()["closing"], json!([A]));
         drop(g); // il disco riparte: scritti in ordine, la chiusura vale da scritta
-        assert!(wait(&s, seq) && wait(&s, Some(cseq)));
+        assert!(wait(&s, seq));
+        assert!(until(|| s.close_status(cseq) == CloseStatus::Done));
         assert!(s.get().is_none());
     }
 

@@ -78,7 +78,7 @@ impl Bus {
         updates: impl IntoIterator<Item = (P, Value)>,
     ) -> usize {
         let now = now_ms();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut accepted: Vec<(String, Value)> = Vec::new();
         for (path, value) in updates {
             let path = path.as_ref();
@@ -129,7 +129,7 @@ impl Bus {
         let now = now_ms();
         self.state
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .filter(|(p, e)| now.saturating_sub(e.ts) <= FRESH_MS && filter(p))
             .map(|(p, e)| (p.clone(), e.value.clone()))
@@ -138,7 +138,11 @@ impl Bus {
 
     /// Un valore con sorgente e ora, anche se scaduto.
     pub fn get(&self, path: &str) -> Option<Entry> {
-        self.state.lock().unwrap().get(path).cloned()
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(path)
+            .cloned()
     }
 
     /// Elenco completo con età e sorgente (per diagnostica).
@@ -146,7 +150,7 @@ impl Bus {
         let mut v: Vec<_> = self
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .map(|(p, e)| (p.clone(), e.clone()))
             .collect();

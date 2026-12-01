@@ -13,6 +13,7 @@ import { initSafety } from './safety.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
 import * as userdata from './userdata.js';
+const hms = (t) => new Date(t).toLocaleTimeString('it-IT');
 
 const $ = (s) => document.querySelector(s);
 const g = store.get;
@@ -179,6 +180,13 @@ function render(msg) {
       const tag = mob.persons.length > 1 ? ` · persona ${p.n}` : '';
       if (Number.isFinite(p.lat)) marks.push({ id: `mob-${p.id}`, name: `${p.name}${tag}`, lat: p.lat, lon: p.lon });
       if (Number.isFinite(p.altLat)) marks.push({ id: `mob-alt-${p.id}`, name: `${p.name}${tag} · altra posizione (${p.altSrc || '?'})`, lat: p.altLat, lon: p.altLon });
+    }
+    // Pressioni da decidere (o con una scelta in salvataggio): contano come persone possibili,
+    // quindi sulla carta ci sono sempre.
+    for (const o of (mob && mob.others) || []) {
+      if (o.person !== 'pending') continue;
+      if (Number.isFinite(o.lat)) marks.push({ id: `mob-${o.id}`, name: `MOB ${hms(o.t)} · da decidere`, lat: o.lat, lon: o.lon });
+      if (Number.isFinite(o.altLat)) marks.push({ id: `mob-alt-${o.id}`, name: `MOB ${hms(o.t)} · altra posizione (${o.altSrc || '?'})`, lat: o.altLat, lon: o.altLon });
     }
     for (const m of marks) {
       const i = wps.findIndex((w) => w.lat === m.lat && w.lon === m.lon);

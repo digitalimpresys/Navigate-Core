@@ -103,6 +103,7 @@ export function createAnchorView(root, { mapEl, coreBase }) {
            <div class="t-bar${alarm ? ' bad' : ''}"><i style="width:${Number.isFinite(d) && r ? Math.min(100, d / r * 100) : 0}%"></i></div>
            <div class="rt-sub">Raggio di guardia ${Math.round(r)} m</div>`
         : '<div class="rt-title">Ancora su</div><div class="rt-sub">Cala l\'ancora quando sei sul punto: il core prende la posizione della barca.</div>';
+    if (store.get('anchor.saving')) el.innerHTML += '<div class="rt-sub"><b>Comando in salvataggio sul core…</b></div>';
   }
 
   function render() {

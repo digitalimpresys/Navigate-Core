@@ -4,6 +4,7 @@
 //! lo trasmette all'interfaccia touch via WebSocket. Serve anche i file della UI.
 
 mod api;
+mod bgwrite;
 mod bus;
 mod config;
 mod derived;

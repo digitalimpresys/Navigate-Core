@@ -95,29 +95,31 @@ async fn config_post(State(app): State<NavApp>, RawQuery(q): RawQuery, body: Byt
 /// (un disco lento non ferma il resto, come MOB e allarmi), al massimo poche alla volta.
 static USERDATA_IO: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
-async fn userdata_io<T: Send + 'static>(
-    f: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, Response> {
-    let busy = || {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(
-                json!({ "ok": false, "error": "waypoint e rotte occupati (disco lento): riprova" }),
-            ),
-        )
-            .into_response()
-    };
-    let Ok(_permit) = USERDATA_IO.try_acquire() else {
-        return Err(busy());
-    };
-    tokio::task::spawn_blocking(f).await.map_err(|_| busy())
+/// `None` = troppe richieste in corso (disco lento): si risponde 503. Il permesso si libera
+/// solo quando il lavoro sul disco è finito, anche se chi ha chiesto se n'è andato.
+async fn userdata_io<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let permit = USERDATA_IO.try_acquire().ok()?;
+    tokio::task::spawn_blocking(move || {
+        let r = f();
+        drop(permit);
+        r
+    })
+    .await
+    .ok()
+}
+
+fn userdata_busy() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({ "ok": false, "error": "waypoint e rotte occupati (disco lento): riprova" })),
+    )
+        .into_response()
 }
 
 async fn userdata_get(State(app): State<NavApp>) -> Response {
     let store = app.userdata.clone();
-    let r = match userdata_io(move || store.load()).await {
-        Ok(r) => r,
-        Err(resp) => return resp,
+    let Some(r) = userdata_io(move || store.load()).await else {
+        return userdata_busy();
     };
     let body = match r {
         Ok(b) => b,
@@ -139,14 +141,16 @@ async fn userdata_get(State(app): State<NavApp>) -> Response {
         .into_response()
 }
 
-/// Ciò che il core tiene da sé nei waypoint, qualunque cosa mandi chi salva: le pressioni MOB che
-/// hanno già avuto il loro waypoint (unione delle due liste: un waypoint MOB tolto a mano non
-/// ricompare) e, per chi salva senza `rev` (app vecchie che non conoscono i MOB), i waypoint MOB
-/// che mancano (li toglie il core quando il MOB si chiude).
+/// Ciò che il core tiene da sé nei waypoint, qualunque cosa mandi chi salva:
+/// - le pressioni MOB che hanno già avuto il loro waypoint (`mobWpDone`, unione delle due liste:
+///   un waypoint MOB tolto non viene ricreato dal core);
+/// - chi salva senza `rev` (app vecchie che non conoscono i MOB) non cambia i waypoint MOB:
+///   restano quelli del core (né aggiunti da una copia vecchia, né tolti);
+/// - `nextId` mai più basso dell'id più alto + 1.
 pub fn keep_core_fields(cur: &Value, new: &mut Value, with_rev: bool) {
     let mut done: Vec<Value> = new["mobWpDone"].as_array().cloned().unwrap_or_default();
     for i in cur["mobWpDone"].as_array().into_iter().flatten() {
-        if i.is_string() && !done.contains(i) {
+        if !done.contains(i) {
             done.push(i.clone());
         }
     }
@@ -154,44 +158,47 @@ pub fn keep_core_fields(cur: &Value, new: &mut Value, with_rev: bool) {
     if !done.is_empty() {
         new["mobWpDone"] = json!(done);
     }
-    if with_rev {
-        return;
+    if !with_rev {
+        let is_mob = |w: &Value| w["mob"] == true;
+        let mut wps: Vec<Value> = new["wps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|w| !is_mob(w))
+            .cloned()
+            .collect();
+        for w in cur["wps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|w| is_mob(w))
+        {
+            let mut w = w.clone();
+            if wps.iter().any(|n| n["id"] == w["id"]) {
+                // id già usato da un altro waypoint: uno nuovo
+                let next = wps
+                    .iter()
+                    .filter_map(|n| n["id"].as_u64())
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+                w["id"] = json!(next.max(new["nextId"].as_u64().unwrap_or(1)));
+            }
+            wps.push(w);
+        }
+        if new["wps"].is_array() || !wps.is_empty() {
+            new["wps"] = json!(wps);
+        }
     }
-    let missing: Vec<Value> = cur["wps"]
+    let max = new["wps"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|w| w["mob"] == true && w["mobId"].is_string())
-        .filter(|w| {
-            !new["wps"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|n| n["mobId"] == w["mobId"])
-        })
-        .cloned()
-        .collect();
-    if missing.is_empty() {
-        return;
-    }
-    if !new["wps"].is_array() {
-        new["wps"] = json!([]);
-    }
-    let taken = |id: &Value, wps: &[Value]| wps.iter().any(|n| n["id"] == *id);
-    for mut w in missing {
-        let wps = new["wps"].as_array().unwrap();
-        if taken(&w["id"], wps) {
-            // id già usato da un altro waypoint: uno nuovo
-            let next = wps
-                .iter()
-                .filter_map(|n| n["id"].as_u64())
-                .max()
-                .unwrap_or(0)
-                + 1;
-            w["id"] = json!(next.max(new["nextId"].as_u64().unwrap_or(1)));
-            new["nextId"] = json!(w["id"].as_u64().unwrap() + 1);
-        }
-        new["wps"].as_array_mut().unwrap().push(w);
+        .filter_map(|w| w["id"].as_u64())
+        .max()
+        .unwrap_or(0);
+    if new["nextId"].as_u64().unwrap_or(0) <= max {
+        new["nextId"] = json!(max + 1);
     }
 }
 
@@ -223,9 +230,8 @@ async fn userdata_post(State(app): State<NavApp>, body: Bytes) -> Response {
         })
     })
     .await;
-    let r = match r {
-        Ok(r) => r,
-        Err(resp) => return resp,
+    let Some(r) = r else {
+        return userdata_busy();
     };
     match r {
         Ok(Some((ud, ()))) => no_store(json!({ "ok": true, "rev": ud["rev"] })),
@@ -379,5 +385,30 @@ async fn meteo(Query(q): Query<HashMap<String, String>>) -> Response {
             Json(json!({ "error": true, "reason": format!("curl: {e}") })),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn userdata_permit_is_held_until_the_disk_work_ends() {
+        let before = USERDATA_IO.available_permits();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let t = tokio::spawn(userdata_io(move || rx.recv().ok()));
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        // chi ha chiesto se ne va: il lavoro sul disco continua, il permesso resta preso
+        t.abort();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(USERDATA_IO.available_permits(), before - 1);
+        tx.send(()).unwrap();
+        for _ in 0..100 {
+            if USERDATA_IO.available_permits() == before {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("permesso non liberato");
     }
 }

@@ -427,14 +427,10 @@ impl Node {
 
     fn save_settings(&self) {
         let Some(dir) = &self.data_dir else { return };
-        let path = dir.join("node.json");
-        let tmp = dir.join("node.json.tmp");
-        let res = serde_json::to_string_pretty(&self.settings)
-            .map_err(std::io::Error::other)
-            .and_then(|b| std::fs::write(&tmp, b))
-            .and_then(|_| std::fs::rename(&tmp, &path));
-        if let Err(e) = res {
-            warn!("{}: {e}", path.display());
+        match serde_json::to_string_pretty(&self.settings) {
+            // Il disco in un processo a parte: chi tiene il blocco del nodo non lo aspetta.
+            Ok(b) => crate::bgwrite::write(dir.join("node.json"), b.into_bytes()),
+            Err(e) => warn!("node.json: {e}"),
         }
     }
 
