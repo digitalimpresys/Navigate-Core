@@ -312,7 +312,7 @@ export function createRoutesView(root, { mapEl }) {
         const pts = routeWps(x), on = ud.route === x.id;
         return `<div class="rt-card${on ? ' dest' : ''}"><div class="rt-title">${esc(x.name)}${on ? ' <span class="rt-tag">attiva</span>' : ''}</div>
           <div class="rt-sub">${pts.length} waypoint · ${fmtNm(pathNm(pts))} NM${on && Number.isFinite(rem) ? ` · mancano ${fmtNm(rem / 1852)} NM` : ''}</div>
-          <div class="rt-sub">${pts.map((p, i) => (on && p.id === ud.dest && (ud.leg === null || ud.leg === i) ? `<b>${esc(p.name)}</b>` : esc(p.name))).join(' → ')}</div>
+          <div class="rt-sub">${pts.map((p, i) => (on && (simOn() ? i === store.get('route.nextWp')?.index : p.id === ud.dest && (ud.leg === null || ud.leg === i)) ? `<b>${esc(p.name)}</b>` : esc(p.name))).join(' → ')}</div>
           <div class="rt-btns">
             <button class="set-btn ${on ? '' : 'primary'}" data-act="rt-follow" data-id="${x.id}" ${pts.length ? '' : 'disabled'}>${on ? 'Ferma' : 'Segui'}</button>
             <button class="set-btn" data-act="rt-edit" data-id="${x.id}">Modifica</button>
@@ -351,13 +351,24 @@ export function createRoutesView(root, { mapEl }) {
     updateMap();
   }
 
+  // Il waypoint verso cui si va secondo la navigazione del core (durante la prova di rotta
+  // l'avanzamento resta in memoria e la destinazione salvata non cambia).
+  const simOn = () => store.get('sim.route')?.active === true;
+  function liveDest(r) {
+    const nx = store.get('route.nextWp');
+    if (!nx || !Number.isFinite(nx.lat)) return ud.dest;
+    if (r && Number.isInteger(nx.index) && r.wps[nx.index] != null) return r.wps[nx.index];
+    const w = ud.wps.find((p) => Math.abs(p.lat - nx.lat) < 1e-9 && Math.abs(p.lon - nx.lon) < 1e-9);
+    return w ? w.id : ud.dest;
+  }
+
   function updateMap() {
     const p = own();
     const r = activeRoute();
     map.update({
       own: p ? { lat: p.lat, lon: p.lon, heading: store.get('nav.heading') ?? store.get('nav.headingMagnetic'), cog: store.get('nav.cog'), sog: store.get('nav.sog'), stale: false } : null,
       targets: store.get('ais.targets') || [],
-      wps: ud.wps, dest: ud.dest,
+      wps: ud.wps, dest: liveDest(r),
       route: r ? routeWps(r) : [],
       track: trk.pts, showTrack: trk.show,
     });

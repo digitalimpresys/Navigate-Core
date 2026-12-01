@@ -181,6 +181,12 @@ export function createMap(container, opts = {}) {
     // Linea verso la destinazione
     const dest = data.wps.find((p) => p.id === data.dest);
     if (dest && data.own) line([data.own, at(dest)], '#ff8a00', 2.5, [6, 6]);
+    // Cerchio di arrivo (0,05 NM): entrandoci la navigazione passa al waypoint successivo.
+    if (dest && data.route.length > 1) {
+      const q = at(dest); const [x, y] = proj(q.lat, q.lon);
+      const r = 0.05 * 1852 / (156543.03 * Math.cos(q.lat * D2R) / 2 ** view.z);
+      if (r > 6) { c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.setLineDash([4, 4]); c.strokeStyle = 'rgba(255,138,0,.7)'; c.lineWidth = 1.5; c.stroke(); c.setLineDash([]); }
+    }
 
     // Ancora: cerchio di guardia
     const a = data.anchor;
