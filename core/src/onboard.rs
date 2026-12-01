@@ -5,9 +5,11 @@
 //!   `<data_dir>/mob-log.jsonl`, separato dai waypoint, e si spegne solo con `POST /api/v1/mob/clear`
 //!   che elenca le pressioni viste (una persona segnalata nel frattempo non si chiude). Lo stato
 //!   è un registro a sola aggiunta (`mob-log.jsonl`, vedi sotto).
-//!   Il primo punto non cambia più: altre pressioni si aggiungono come punti in più. Se c'è una
-//!   posizione, il punto diventa anche waypoint di destinazione (comodo per tornarci).
-//!   `alarm.mob` = `{name, t, lat, lon, fixAgeMs, presses, others, ids, unsaved, unknown}` ogni secondo.
+//!   Il primo punto non cambia più: altre pressioni si aggiungono come punti in più. Ogni punto
+//!   con posizione diventa waypoint (una volta sola, da un processo a parte); il primo diventa
+//!   anche destinazione quando il suo waypoint nasce, se la posizione era fresca e verificata.
+//!   `alarm.mob` = `{name, t, lat, lon, fixAgeMs, rev, persons, others, ids, pending, unsaved,
+//!   closing, linking, unknown, diskStalled, ...}` appena cambia e almeno ogni secondo.
 //! - Ancora: `POST /api/v1/anchor` (`action` = `drop` | `raise` | `radius`, `radius` in metri) con
 //!   stato in `<data_dir>/anchor.json`. Ogni secondo `anchor.*` (`anchor.gps` = `ok` | `lost`) e,
 //!   se si è fuori dal cerchio o senza posizione da più di `GPS_LOST_MS`, `alarm.anchor`.
@@ -339,11 +341,13 @@ fn valid_event(ev: &Value) -> bool {
                 && ev["t"].is_u64()
                 && coord(&ev["lat"], &ev["lon"])
                 && coord(&ev["altLat"], &ev["altLon"])
+                && (ev["destOk"].is_null() || ev["destOk"].is_boolean())
         }
         Some("link") => {
             id_ok(&ev["id"]) && (id_ok(&ev["same"]) || ev["other"].as_bool() == Some(true))
         }
         Some("close") => ids_ok(&ev["ids"]),
+        Some("cancel") => ev["cep"].as_str().is_some_and(|e| !e.is_empty()) && ev["cseq"].is_u64(),
         Some("ack") => ev["lines"]
             .as_array()
             .is_some_and(|a| a.iter().all(|n| n.is_u64())),
@@ -351,8 +355,16 @@ fn valid_event(ev: &Value) -> bool {
     }
 }
 
-/// Waypoint di una pressione aperta: id, nome, posizione, ora.
-pub type MobWp = (String, String, LatLon, u64);
+/// Waypoint di una pressione aperta.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MobWp {
+    pub id: String,
+    pub name: String,
+    pub pos: LatLon,
+    pub t: u64,
+    /// può diventare destinazione quando il suo waypoint nasce
+    pub dest: bool,
+}
 
 /// Una pressione successiva alla prima di una persona: altra persona, stessa persona o da decidere.
 #[derive(Clone, Debug, PartialEq)]
@@ -367,6 +379,8 @@ pub struct PressRec {
     pub id: String,
     pub name: String,
     pub point: MobPoint,
+    /// alla pressione si poteva farne la destinazione (prima pressione, posizione fresca e certa)
+    pub dest_ok: bool,
 }
 
 /// Il MOB in corso, ricavato dal registro.
@@ -471,30 +485,59 @@ pub enum Refused {
 struct Queued {
     seq: u64,
     ev: Value,
-    /// vale solo quando è su disco (chiusure, conferme)
+    /// vale solo quando è su disco (chiusure, "stessa persona", conferme)
     deferred: bool,
+}
+
+/// Una chiusura scritta: chi la identifica (avvio, numero) e gli id che chiude.
+struct CloseRec {
+    key: (String, u64),
+    ids: Vec<String>,
 }
 
 #[derive(Default)]
 struct LogState {
     presses: Vec<PressRec>,
-    links: std::collections::HashMap<String, Person>,
-    closed: std::collections::HashSet<String>,
+    /// scelta della persona per pressione, con il suo numero d'ordine
+    links: std::collections::HashMap<String, (Person, u64)>,
+    link_order: u64,
+    /// le scelte "stessa persona" fatte prima di questo numero non valgono più (dopo c'è una riga
+    /// rovinata o mancante che poteva correggerle): tornano da decidere
+    distrust_before: u64,
+    closes: Vec<CloseRec>,
+    /// chiusure annullate (una scelta cambiata mentre aspettavano il disco)
+    cancelled: std::collections::HashSet<(String, u64)>,
     /// righe che non valgono (numero di riga da 1; 0 = il file era illeggibile), da confermare
     damaged: Vec<u64>,
-    /// il file non si legge per niente: lo stato di prima è sconosciuto (si riprova da solo)
+    /// il file non si legge per niente: lo stato di prima è sconosciuto (si riprova sempre)
     read_error: bool,
+    /// l'avviso "file illeggibile" è stato visto e confermato (si continua a rileggere)
+    read_error_acked: bool,
     rev: u64,
     next_seq: u64,
     /// eventi non ancora su disco, nell'ordine
     queue: std::collections::VecDeque<Queued>,
+    /// seq che il processo di scrittura sta scrivendo adesso
+    inflight: Vec<u64>,
     /// ultimo seq di questo avvio scritto su disco
     written: u64,
     /// ultimo errore di scrittura
     write_error: Option<String>,
+    /// i dati letti all'avvio sono sicuramente su disco (file e cartella sincronizzati)
+    durable: bool,
+    /// ultimo giro del processo di scrittura (per accorgersi di un disco fermo)
+    writer_beat: Option<Instant>,
 }
 
 impl LogState {
+    fn closed(&self) -> std::collections::HashSet<String> {
+        self.closes
+            .iter()
+            .filter(|c| !self.cancelled.contains(&c.key))
+            .flat_map(|c| c.ids.iter().cloned())
+            .collect()
+    }
+
     fn apply(&mut self, ev: &Value) {
         let ids = |v: &Value| -> Vec<String> {
             v["ids"]
@@ -506,6 +549,12 @@ impl LogState {
                 })
                 .unwrap_or_default()
         };
+        let key = |v: &Value, ep: &str, seq: &str| {
+            (
+                v[ep].as_str().unwrap_or_default().to_string(),
+                v[seq].as_u64().unwrap_or(0),
+            )
+        };
         match ev["ev"].as_str() {
             Some("press") => {
                 let Some(id) = ev["id"].as_str() else { return };
@@ -514,6 +563,7 @@ impl LogState {
                         id: id.into(),
                         name: ev["name"].as_str().unwrap_or("MOB").into(),
                         point: point_from(ev),
+                        dest_ok: ev["destOk"].as_bool().unwrap_or(false),
                     });
                 }
             }
@@ -523,9 +573,16 @@ impl LogState {
                     Some(of) => Person::Same(of.into()),
                     None => Person::Other,
                 };
-                self.links.insert(id.into(), k);
+                self.link_order += 1;
+                self.links.insert(id.into(), (k, self.link_order));
             }
-            Some("close") => self.closed.extend(ids(ev)),
+            Some("close") => self.closes.push(CloseRec {
+                key: key(ev, "ep", "seq"),
+                ids: ids(ev),
+            }),
+            Some("cancel") => {
+                self.cancelled.insert(key(ev, "cep", "cseq"));
+            }
             Some("ack") => {
                 let lines: Vec<u64> = ev["lines"]
                     .as_array()
@@ -538,11 +595,18 @@ impl LogState {
         self.rev += 1;
     }
 
+    /// Una riga rovinata o mancante: le scelte "stessa persona" fatte fin qui tornano da decidere
+    /// (poteva esserci una correzione), anche dopo la conferma dell'avviso.
+    fn distrust(&mut self) {
+        self.distrust_before = self.link_order + 1;
+    }
+
     fn mob(&self) -> Option<Mob> {
+        let closed = self.closed();
         let open: Vec<&PressRec> = self
             .presses
             .iter()
-            .filter(|p| !self.closed.contains(&p.id))
+            .filter(|p| !closed.contains(&p.id))
             .collect();
         if open.is_empty() {
             return None;
@@ -555,8 +619,12 @@ impl LogState {
                 return Person::Other;
             }
             match self.links.get(id) {
-                Some(Person::Same(of)) if is_open(of) && of != id => Person::Same(of.clone()),
-                Some(Person::Other) => Person::Other,
+                Some((Person::Same(of), n))
+                    if is_open(of) && of != id && *n >= self.distrust_before =>
+                {
+                    Person::Same(of.clone())
+                }
+                Some((Person::Other, _)) => Person::Other,
                 _ => Person::Pending,
             }
         };
@@ -588,7 +656,6 @@ impl LogState {
                 ((*p).clone(), k)
             })
             .collect();
-        // Le pressioni di un gruppo creato "in anticipo" non vanno ripetute.
         for g in &mut groups {
             let mut seen = std::collections::HashSet::new();
             g.retain(|i| seen.insert(i.clone()));
@@ -607,12 +674,28 @@ impl LogState {
             .map(|q| q.seq)
     }
 
+    fn queued_of(&self, kind: &str) -> Vec<&Queued> {
+        self.queue.iter().filter(|q| q.ev["ev"] == kind).collect()
+    }
+
     fn closing(&self) -> Vec<String> {
-        self.queue
-            .iter()
-            .filter(|q| q.ev["ev"] == "close")
+        self.queued_of("close")
+            .into_iter()
+            .filter(|q| {
+                !self
+                    .cancelled
+                    .contains(&(q.ev["ep"].as_str().unwrap_or_default().to_string(), q.seq))
+            })
             .flat_map(|q| q.ev["ids"].as_array().cloned().unwrap_or_default())
             .filter_map(|i| i.as_str().map(String::from))
+            .collect()
+    }
+
+    /// Id delle pressioni con una scelta "stessa persona" non ancora su disco (vale solo da scritta).
+    fn linking(&self) -> Vec<String> {
+        self.queued_of("link")
+            .into_iter()
+            .filter_map(|q| q.ev["id"].as_str().map(String::from))
             .collect()
     }
 }
@@ -647,12 +730,14 @@ fn read_log(p: &Path) -> std::io::Result<LogState> {
         })();
         let Some((ep, seq, crc, ev)) = parsed else {
             st.damaged.push(n);
+            st.distrust();
             continue;
         };
         match seen.get(&(ep.clone(), seq)) {
             Some(&c) if c == crc => continue,
             Some(_) => {
                 st.damaged.push(n);
+                st.distrust();
                 continue;
             }
             None => {}
@@ -660,6 +745,7 @@ fn read_log(p: &Path) -> std::io::Result<LogState> {
         let hi = high.get(&ep).copied().unwrap_or(0);
         if seq != hi + 1 {
             st.damaged.push(n);
+            st.distrust();
         }
         seen.insert((ep.clone(), seq), crc);
         high.insert(ep, hi.max(seq));
@@ -686,9 +772,39 @@ fn append(p: &Path, lines: &str, dir_synced: &mut bool) -> std::io::Result<()> {
     Ok(())
 }
 
+/// All'avvio: ciò che si è letto potrebbe essere solo nella memoria del sistema (arresto prima
+/// del sync). Si sincronizzano file e cartella prima di dire "salvato".
+fn sync_existing(p: &Path) -> std::io::Result<()> {
+    match std::fs::File::open(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(f) => {
+            f.sync_all()?;
+            sync_dir(p)
+        }
+    }
+}
+
 fn line(ev: &Value) -> String {
     let j = ev.to_string();
     format!("\n{:08x} {j}\n", crc32(j.as_bytes()))
+}
+
+/// Esito di una chiusura richiesta.
+#[derive(Debug, PartialEq)]
+pub enum Closing {
+    /// da aspettare: vale quando questo seq è su disco
+    Queued(u64),
+    /// senza cartella dati: chiusa solo in memoria
+    MemoryOnly,
+}
+
+/// Stato di una chiusura chiesta.
+#[derive(Debug, PartialEq)]
+pub enum CloseStatus {
+    Done,
+    Cancelled,
+    Waiting,
 }
 
 pub struct MobStore {
@@ -696,6 +812,8 @@ pub struct MobStore {
     epoch: String,
     st: Mutex<LogState>,
     wake: std::sync::Condvar,
+    /// risposte già date a un'operazione (id dell'operazione): ripeterla dà lo stesso esito
+    ops: Mutex<std::collections::HashMap<String, Value>>,
     /// prova: fa fallire (o fermare) le scritture
     #[cfg(test)]
     pub fail: std::sync::atomic::AtomicBool,
@@ -707,7 +825,7 @@ impl MobStore {
     /// Legge il registro e fa partire il processo che scrive su disco.
     pub fn new(data_dir: Option<&PathBuf>) -> Arc<Self> {
         let path = data_dir.map(|d| d.join("mob-log.jsonl"));
-        let st = match &path {
+        let mut st = match &path {
             None => LogState::default(),
             Some(p) => read_log(p).unwrap_or_else(|e| {
                 tracing::error!("{}: non si legge ({e}): stato MOB sconosciuto", p.display());
@@ -716,6 +834,10 @@ impl MobStore {
                     ..Default::default()
                 }
             }),
+        };
+        st.durable = match &path {
+            Some(p) if !st.read_error => sync_existing(p).is_ok(),
+            _ => false,
         };
         if !st.damaged.is_empty() {
             tracing::error!("registro MOB: righe non valide {:?}", st.damaged);
@@ -733,6 +855,7 @@ impl MobStore {
             ),
             st: Mutex::new(LogState { next_seq: 1, ..st }),
             wake: Default::default(),
+            ops: Default::default(),
             #[cfg(test)]
             fail: Default::default(),
             #[cfg(test)]
@@ -747,27 +870,32 @@ impl MobStore {
     }
 
     /// Il processo che scrive: prende gli eventi in coda (senza tenere il blocco durante la
-    /// scrittura), li scrive in ordine, poi li toglie dalla coda e applica quelli che valgono solo
-    /// da scritti. Se non riesce riprova ogni secondo. Riprova anche a leggere un registro
-    /// illeggibile.
+    /// scrittura), li scrive in ordine, poi li toglie dalla
+    /// coda e applica quelli che valgono solo da scritti. Se non riesce riprova ogni secondo.
+    /// Riprova sempre a leggere un registro illeggibile e a sincronizzare quello letto all'avvio.
     fn writer(&self) {
         let mut dir_synced = false;
         let mut last_read_try = Instant::now();
         loop {
             let batch: Vec<(u64, Value)> = {
                 let mut st = self.st.lock().unwrap();
+                st.writer_beat = Some(Instant::now());
                 if st.queue.is_empty() {
                     st = self
                         .wake
                         .wait_timeout(st, Duration::from_secs(1))
                         .unwrap()
                         .0;
+                    st.writer_beat = Some(Instant::now());
                 }
-                st.queue.iter().map(|q| (q.seq, q.ev.clone())).collect()
+                let b: Vec<(u64, Value)> = st.queue.iter().map(|q| (q.seq, q.ev.clone())).collect();
+                st.inflight = b.iter().map(|x| x.0).collect();
+                b
             };
             if last_read_try.elapsed() > Duration::from_secs(10) {
                 last_read_try = Instant::now();
                 self.retry_read();
+                self.retry_durable();
             }
             if batch.is_empty() {
                 continue;
@@ -777,6 +905,7 @@ impl MobStore {
                 Some(p) => self.write_lines(p, &batch, &mut dir_synced),
             };
             let mut st = self.st.lock().unwrap();
+            st.inflight.clear();
             match r {
                 Ok(()) => {
                     let upto = batch.last().map(|b| b.0).unwrap_or(0);
@@ -788,25 +917,16 @@ impl MobStore {
                     }
                     st.written = upto;
                     st.write_error = None;
+                    // sync_all del file porta su disco anche ciò che c'era prima
+                    if dir_synced {
+                        st.durable = true;
+                    }
                 }
                 Err(e) => {
                     if st.write_error.is_none() {
                         tracing::error!("registro MOB: scrittura non riuscita: {e}");
                     }
                     st.write_error = Some(e.to_string());
-                    // Senza cartella dati le chiusure valgono lo stesso (solo in memoria).
-                    if self.path.is_none() {
-                        let deferred: Vec<Value> = st
-                            .queue
-                            .iter()
-                            .filter(|q| q.deferred)
-                            .map(|q| q.ev.clone())
-                            .collect();
-                        st.queue.retain(|q| !q.deferred);
-                        for ev in deferred {
-                            st.apply(&ev);
-                        }
-                    }
                     drop(st);
                     std::thread::sleep(Duration::from_secs(1));
                 }
@@ -831,8 +951,20 @@ impl MobStore {
         append(p, &text, dir_synced)
     }
 
-    /// Registro illeggibile all'avvio: si riprova a leggerlo. Se ora si legge, i MOB che contiene
-    /// tornano (insieme a ciò che è arrivato nel frattempo); l'avviso resta finché non si conferma.
+    fn retry_durable(&self) {
+        let Some(p) = &self.path else { return };
+        let need = {
+            let st = self.st.lock().unwrap();
+            !st.durable && !st.read_error
+        };
+        if need && sync_existing(p).is_ok() {
+            self.st.lock().unwrap().durable = true;
+        }
+    }
+
+    /// Registro illeggibile: si riprova sempre a leggerlo (anche dopo la conferma dell'avviso).
+    /// Se ora si legge, i MOB che contiene tornano subito, insieme a ciò che è arrivato nel
+    /// frattempo; un nuovo avviso (riga 0) va confermato.
     fn retry_read(&self) {
         let Some(p) = &self.path else { return };
         if !self.st.lock().unwrap().read_error {
@@ -840,7 +972,7 @@ impl MobStore {
         }
         let Ok(mut fresh) = read_log(p) else { return };
         let mut st = self.st.lock().unwrap();
-        // Gli eventi di questo avvio (già scritti o in coda) sono nel file o nella coda.
+        // Gli eventi di questo avvio: in coda o già scritti (in fondo al file appena letto).
         for q in &st.queue {
             if !q.deferred {
                 fresh.apply(&q.ev);
@@ -854,12 +986,16 @@ impl MobStore {
         for (k, v) in &st.links {
             fresh.links.entry(k.clone()).or_insert_with(|| v.clone());
         }
+        fresh.link_order = fresh.link_order.max(st.link_order);
+        fresh.cancelled.extend(st.cancelled.iter().cloned());
         fresh.damaged.insert(0, 0);
         fresh.rev = st.rev + 1;
         fresh.next_seq = st.next_seq;
         fresh.queue = std::mem::take(&mut st.queue);
         fresh.written = st.written;
         fresh.write_error = st.write_error.take();
+        fresh.writer_beat = st.writer_beat;
+        fresh.durable = sync_existing(p).is_ok();
         *st = fresh;
         tracing::warn!("registro MOB di nuovo leggibile: da confermare");
     }
@@ -878,17 +1014,52 @@ impl MobStore {
         seq
     }
 
+    /// Versione del MOB come la vede lo schermo: cambia a ogni evento e a ogni avvio del core.
+    fn rev_tag(&self, rev: u64) -> String {
+        format!("{}:{rev}", self.epoch)
+    }
+
     /// `seq` è su disco (in questo avvio).
     pub fn written(&self, seq: u64) -> bool {
         self.path.is_some() && self.st.lock().unwrap().written >= seq
     }
 
-    /// La pressione `id` è su disco. Mai vero senza cartella dati.
+    /// La pressione `id` è su disco. Mai vero senza cartella dati o se ciò che si è letto
+    /// all'avvio non è ancora sicuramente su disco.
     pub fn saved(&self, id: &str) -> bool {
         let st = self.st.lock().unwrap();
         self.path.is_some()
+            && st.durable
             && st.presses.iter().any(|p| p.id == id)
             && st.queued_press(id).is_none()
+    }
+
+    /// Una chiusura chiesta (`seq`, `ids`): fatta (su disco), annullata (una scelta l'ha
+    /// fermata) o ancora in attesa.
+    pub fn close_status(&self, seq: u64, ids: &[String]) -> CloseStatus {
+        let st = self.st.lock().unwrap();
+        let closed = st.closed();
+        if ids.iter().all(|i| closed.contains(i)) {
+            CloseStatus::Done
+        } else if st.cancelled.contains(&(self.epoch.clone(), seq))
+            || st.queue.iter().all(|q| q.seq != seq)
+        {
+            CloseStatus::Cancelled
+        } else {
+            CloseStatus::Waiting
+        }
+    }
+
+    pub fn op_result(&self, op: &str) -> Option<Value> {
+        self.ops.lock().unwrap().get(op).cloned()
+    }
+
+    pub fn op_done(&self, op: &str, v: &Value) {
+        let mut ops = self.ops.lock().unwrap();
+        if ops.len() > 1000 {
+            ops.clear();
+        }
+        ops.insert(op.to_string(), v.clone());
     }
 
     #[cfg(test)]
@@ -896,38 +1067,61 @@ impl MobStore {
         self.st.lock().unwrap().mob()
     }
 
-    /// Righe non valide non confermate, o file illeggibile: non si sa se c'era un MOB.
-    pub fn unknown(&self) -> bool {
+    #[cfg(test)]
+    pub fn rev(&self) -> String {
         let st = self.st.lock().unwrap();
-        st.read_error || !st.damaged.is_empty()
+        self.rev_tag(st.rev)
     }
 
-    /// Stato da pubblicare: MOB (con `unsaved`, `closing`, `unknown`, `damaged`), o solo lo stato
-    /// sconosciuto, o niente.
+    /// Righe non valide non confermate, o file illeggibile non confermato.
+    pub fn unknown(&self) -> bool {
+        let st = self.st.lock().unwrap();
+        (st.read_error && !st.read_error_acked) || !st.damaged.is_empty()
+    }
+
+    /// Stato da pubblicare: MOB (con `unsaved`, `closing`, `linking`, `unknown`, `damaged`,
+    /// `diskStalled`), o solo lo stato sconosciuto, o niente.
     pub fn alarm(&self) -> Value {
         let st = self.st.lock().unwrap();
-        let unknown = st.read_error || !st.damaged.is_empty();
+        let unknown = (st.read_error && !st.read_error_acked) || !st.damaged.is_empty();
         let mut v = match st.mob() {
             Some(m) => m.to_json(),
             None if unknown => json!({ "name": "STATO MOB SCONOSCIUTO" }),
             None => return Value::Null,
         };
+        v["rev"] = json!(self.rev_tag(st.rev));
         v["unknown"] = json!(unknown);
         v["damaged"] = json!(st.damaged);
-        v["readError"] = json!(st.read_error);
-        v["unsaved"] = json!(self.path.is_none() || st.queue.iter().any(|q| q.ev["ev"] == "press"));
+        v["readError"] = json!(st.read_error && !st.read_error_acked);
+        v["unsaved"] = json!(
+            self.path.is_none() || !st.durable || st.queue.iter().any(|q| q.ev["ev"] == "press")
+        );
         v["noDisk"] = json!(self.path.is_none());
         v["writeError"] = json!(st.write_error);
         v["closing"] = json!(st.closing());
+        v["linking"] = json!(st.linking());
+        // Coda ferma da più di 10 s: il disco non risponde (o il processo di scrittura è fermo).
+        v["diskStalled"] = json!(
+            !st.queue.is_empty()
+                && st
+                    .writer_beat
+                    .is_none_or(|b| b.elapsed() > Duration::from_secs(10))
+        );
         v
     }
 
     /// Una pressione: subito in memoria (l'allarme si pubblica subito), poi su disco dal processo
     /// di scrittura. Restituisce anche il seq da aspettare per sapere se è su disco.
-    pub fn press(&self, p: MobPoint, name: &str, id: &str) -> (Option<Mob>, Press, Option<u64>) {
+    pub fn press(
+        &self,
+        p: MobPoint,
+        name: &str,
+        id: &str,
+        dest_ok: bool,
+    ) -> (Option<Mob>, Press, Option<u64>) {
         let mut st = self.st.lock().unwrap();
         if st.presses.iter().any(|x| x.id == id) {
-            let kind = if st.closed.contains(id) {
+            let kind = if st.closed().contains(id) {
                 Press::AlreadyClosed
             } else {
                 Press::Repeated
@@ -944,40 +1138,77 @@ impl MobStore {
         ev["ev"] = json!("press");
         ev["id"] = json!(id);
         ev["name"] = json!(name);
+        ev["destOk"] = json!(dest_ok && kind == Press::First);
         let seq = self.enqueue(&mut st, ev, false);
         (st.mob(), kind, Some(seq))
     }
 
-    /// Stessa persona di `same`, o altra persona (`None`). Si può correggere. Non cancella niente.
-    pub fn link(&self, id: &str, same: Option<&str>) -> bool {
+    /// Stessa persona di `same`, o altra persona (`None`), sulla versione vista (`rev`). Si può
+    /// correggere. "Altra persona" vale subito (una persona in più); "stessa persona" solo da
+    /// scritta su disco (una in meno). Una scelta che tocca una chiusura in attesa la annulla.
+    pub fn link(&self, id: &str, same: Option<&str>, rev: &str) -> Result<(), Refused> {
         let mut st = self.st.lock().unwrap();
-        let Some(m) = st.mob() else { return false };
+        let Some(m) = st.mob() else {
+            return Err(Refused::Nothing);
+        };
+        if self.rev_tag(m.rev) != rev {
+            return Err(Refused::Changed);
+        }
         let ids = m.ids();
         let ok = ids.iter().skip(1).any(|i| i == id)
             && same.is_none_or(|s| s != id && ids.iter().any(|i| i == s));
         if !ok {
-            return false;
+            return Err(Refused::NotPersons);
+        }
+        // Chiusure in attesa che contengono questa pressione: annullate. Quelle non ancora in
+        // scrittura spariscono dalla coda; quelle già in scrittura con un evento "cancel" dopo.
+        let ep = self.epoch.clone();
+        let hit: Vec<u64> = st
+            .queue
+            .iter()
+            .filter(|q| {
+                q.ev["ev"] == "close"
+                    && q.ev["ids"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|i| i == id))
+            })
+            .map(|q| q.seq)
+            .collect();
+        for seq in hit {
+            st.cancelled.insert((ep.clone(), seq));
+            let cancel = json!({ "ev": "cancel", "cep": ep, "cseq": seq });
+            if st.inflight.contains(&seq) {
+                self.enqueue(&mut st, cancel, false);
+            } else if let Some(q) = st.queue.iter_mut().find(|q| q.seq == seq) {
+                // Non ancora in scrittura: al suo posto (stesso numero, così non manca una riga)
+                // si scrive l'annullamento.
+                let mut ev = cancel;
+                ev["v"] = json!(1);
+                ev["ep"] = json!(ep);
+                ev["seq"] = json!(seq);
+                q.ev = ev;
+            }
         }
         let ev = match same {
             Some(s) => json!({ "ev": "link", "id": id, "same": s }),
             None => json!({ "ev": "link", "id": id, "other": true }),
         };
-        self.enqueue(&mut st, ev, false);
-        true
+        self.enqueue(&mut st, ev, same.is_some());
+        Ok(())
     }
 
     /// Chiede di chiudere le persone `ids` (gruppi interi) del MOB visto alla versione `rev`.
-    /// Rifiutata se il MOB è cambiato, se ci sono pressioni da decidere o se gli id non sono
-    /// persone intere. Vale solo quando è su disco: restituisce il seq da aspettare.
-    pub fn close(&self, ids: &[String], rev: u64) -> Result<u64, Refused> {
+    /// Rifiutata se il MOB è cambiato, se ci sono pressioni da decidere o scelte non ancora
+    /// salvate, o se gli id non sono persone intere. Vale solo quando è su disco.
+    pub fn close(&self, ids: &[String], rev: &str) -> Result<Closing, Refused> {
         let mut st = self.st.lock().unwrap();
         let Some(m) = st.mob() else {
             return Err(Refused::Nothing);
         };
-        if m.rev != rev {
+        if self.rev_tag(m.rev) != rev {
             return Err(Refused::Changed);
         }
-        if m.pending() > 0 {
+        if m.pending() > 0 || !st.linking().is_empty() {
             return Err(Refused::Undecided);
         }
         let mut want: Vec<&String> = ids.iter().collect();
@@ -994,15 +1225,25 @@ impl MobStore {
             return Err(Refused::NotPersons);
         }
         let ids: Vec<String> = want.into_iter().cloned().collect();
-        Ok(self.enqueue(&mut st, json!({ "ev": "close", "ids": ids }), true))
+        let ev = json!({ "ev": "close", "ids": ids });
+        if self.path.is_none() {
+            let seq = self.enqueue(&mut st, ev, true);
+            // niente disco: si applica subito, solo in memoria
+            if let Some(i) = st.queue.iter().position(|q| q.seq == seq) {
+                let q = st.queue.remove(i).unwrap();
+                st.apply(&q.ev);
+            }
+            return Ok(Closing::MemoryOnly);
+        }
+        Ok(Closing::Queued(self.enqueue(&mut st, ev, true)))
     }
 
-    /// Conferma le righe non valide che lo schermo ha mostrato (`lines`). Vale da su disco.
-    /// Con il file ancora illeggibile la conferma vale solo in memoria (torna dopo un riavvio).
-    pub fn ack(&self, lines: &[u64]) -> Option<u64> {
+    /// Conferma ciò che lo schermo ha mostrato: le righe non valide (`lines`) e, se `read_error`,
+    /// l'avviso "registro illeggibile" (che silenzia soltanto: il core continua a rileggerlo).
+    pub fn ack(&self, lines: &[u64], read_error: bool) -> Option<u64> {
         let mut st = self.st.lock().unwrap();
-        if st.read_error {
-            st.read_error = false;
+        if read_error && st.read_error && !st.read_error_acked {
+            st.read_error_acked = true;
             st.rev += 1;
         }
         let seen: Vec<u64> = st
@@ -1021,7 +1262,9 @@ impl MobStore {
         Some(self.enqueue(&mut st, json!({ "ev": "ack", "lines": seen }), true))
     }
 
-    /// Per i waypoint: pressioni aperte con posizione (id, nome, posizione, ora) e id chiusi.
+    /// Per i waypoint: pressioni aperte con posizione e id chiusi. Il primo punto aperto può
+    /// diventare destinazione (una volta sola, alla creazione del suo waypoint) se la pressione lo
+    /// permetteva.
     pub fn wp_view(&self) -> (Vec<MobWp>, Vec<String>) {
         let st = self.st.lock().unwrap();
         let open = st
@@ -1036,12 +1279,18 @@ impl MobStore {
                         } else {
                             format!("{} ({})", p.name, i + 1)
                         };
-                        p.point.pos.map(|pos| (p.id.clone(), name, pos, p.point.t))
+                        p.point.pos.map(|pos| MobWp {
+                            id: p.id.clone(),
+                            name,
+                            pos,
+                            t: p.point.t,
+                            dest: i == 0 && p.dest_ok,
+                        })
                     })
                     .collect()
             })
             .unwrap_or_default();
-        (open, st.closed.iter().cloned().collect())
+        (open, st.closed().into_iter().collect())
     }
 }
 
@@ -1163,7 +1412,8 @@ fn err(code: StatusCode, msg: &str) -> Response {
 }
 
 /// Aggiunge il waypoint di una pressione MOB (con il suo id), se non c'è già; se `dest`, diventa
-/// la destinazione (fuori da ogni rotta). `None` se non cambia niente.
+/// la destinazione (fuori da ogni rotta), ma solo quando nasce: un waypoint che c'è già non cambia
+/// la destinazione scelta a bordo. `None` se non cambia niente.
 pub fn add_mob(
     ud: &mut Value,
     pos: LatLon,
@@ -1172,19 +1422,12 @@ pub fn add_mob(
     mob_id: &str,
     dest: bool,
 ) -> Option<Value> {
-    if let Some(w) = ud["wps"]
+    if ud["wps"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|w| w["mobId"] == mob_id)
-        .cloned()
+        .any(|w| w["mobId"] == mob_id)
     {
-        if dest && ud["dest"] != w["id"] {
-            ud["dest"] = w["id"].clone();
-            ud["route"] = Value::Null;
-            ud["leg"] = Value::Null;
-            return Some(w);
-        }
         return None;
     }
     let id = ud["nextId"].as_u64().unwrap_or(1).max(
@@ -1212,14 +1455,12 @@ pub fn add_mob(
     Some(wp)
 }
 
-/// Waypoint MOB come dice il registro: c'è quello di ogni pressione aperta con posizione (senza
-/// toccare la destinazione scelta), non c'è quello delle pressioni chiuse (`closed`) né quelli
-/// MOB di versioni vecchie senza id. Se uno tolto era la destinazione, niente destinazione.
-pub fn sync_mob_wps(
-    ud: &mut Value,
-    open: &[(String, String, LatLon, u64)],
-    closed: &[String],
-) -> bool {
+/// Waypoint MOB come dice il registro. Ogni pressione aperta con posizione ha il suo waypoint una
+/// volta sola (annotata in `mobWpDone`: se lo si toglie a mano non ricompare); il primo punto
+/// diventa destinazione solo quando il suo waypoint nasce e se la pressione lo permetteva. I
+/// waypoint delle pressioni chiuse (`closed`) e quelli MOB di versioni vecchie senza id si
+/// tolgono; se uno tolto era la destinazione, niente destinazione.
+pub fn sync_mob_wps(ud: &mut Value, open: &[MobWp], closed: &[String]) -> bool {
     let mut changed = false;
     if let Some(wps) = ud["wps"].as_array_mut() {
         let gone = |w: &Value| {
@@ -1243,8 +1484,20 @@ pub fn sync_mob_wps(
             changed = true;
         }
     }
-    for (id, name, pos, t) in open {
-        changed |= add_mob(ud, *pos, *t, name, id, false).is_some();
+    let mut done: Vec<Value> = ud["mobWpDone"].as_array().cloned().unwrap_or_default();
+    let before = done.clone();
+    // Le pressioni chiuse non si riaprono: non serve più ricordarle.
+    done.retain(|i| i.as_str().is_some_and(|i| !closed.iter().any(|c| c == i)));
+    for w in open {
+        if done.iter().any(|d| d == w.id.as_str()) {
+            continue;
+        }
+        add_mob(ud, w.pos, w.t, &w.name, &w.id, w.dest);
+        done.push(json!(w.id));
+    }
+    if done != before {
+        ud["mobWpDone"] = json!(done);
+        changed = true;
     }
     changed
 }
@@ -1262,10 +1515,10 @@ pub const MOB_LATE_MS: u64 = 600_000;
 /// - `find(id, pos, ago)`: la posizione dello schermo ritrovata nella cronologia del core (per id,
 ///   o per coordinate), arrivata non dopo la pressione, con la sua età vera. Se le età non
 ///   concordano vale la maggiore e il punto è incerto; se non si ritrova, incerto.
-/// - `fix_at(ago)`: l'ultima posizione del core alla pressione. Se è più recente di oltre 5 s e
-///   l'orologio è verificato, diventa la principale (l'altra resta); se è lontana più di quanto
-///   la barca può fare, incerto. Le due si tengono sempre entrambe, con età e provenienza.
-/// - Senza posizione dello schermo: quella del core, incerta.
+/// - `fix_at(ago)`: l'ultima posizione del core alla pressione. Resta sempre la seconda posizione
+///   (mai la principale): se è più recente di oltre 5 s, o lontana più di quanto la barca può
+///   fare, il punto è incerto. Le due si tengono entrambe, con provenienza (ed età se certa).
+/// - Senza posizione dello schermo: quella del core, incerta e senza età.
 /// - Client vecchio (niente `pressedAgoMs`): la pressione è adesso, posizione del core.
 pub fn press_point(
     b: &Value,
@@ -1307,8 +1560,11 @@ pub fn press_point(
     };
     let Some(sp) = screen else {
         if let Some((cp, ca)) = core {
+            // Senza la posizione dello schermo: quella del core, ma il momento della pressione non
+            // è certo (la richiesta può essere partita tardi), quindi neanche la sua età.
             uncertain |= !legacy;
-            (p.pos, p.fix_age_ms, p.src) = (Some(cp), Some(ca), Some("core"));
+            let age = if legacy { Some(ca) } else { None };
+            (p.pos, p.fix_age_ms, p.src) = (Some(cp), age, Some("core"));
         }
         p.uncertain = uncertain;
         return p;
@@ -1343,18 +1599,12 @@ pub fn press_point(
             uncertain = true;
         }
         if a > ca.saturating_add(5000) {
-            // Quella dello schermo era vecchia: il core ne aveva una più recente alla pressione.
+            // Il core aveva una posizione più recente di quella mostrata: la si tiene come
+            // seconda posizione, mai come principale (il momento della pressione non è certo).
             uncertain = true;
-            if verified && !legacy {
-                p.alt = p.pos;
-                p.alt_age_ms = p.fix_age_ms;
-                p.alt_src = p.src;
-                (p.pos, p.fix_age_ms, p.src) = (Some(cp), Some(ca), Some("core"));
-                p.uncertain = uncertain;
-                return p;
-            }
         }
-        (p.alt, p.alt_age_ms, p.alt_src) = (Some(cp), Some(ca), Some("core"));
+        // Età della posizione del core solo se il momento della pressione è verificato.
+        (p.alt, p.alt_age_ms, p.alt_src) = (Some(cp), verified.then_some(ca), Some("core"));
     }
     p.uncertain = uncertain;
     p
@@ -1391,8 +1641,14 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
         now_ms(),
     );
     point.sim = app.simulated;
-    // Prima l'allarme (in memoria, pubblicato subito), poi il disco e tutto il resto.
-    let (state, kind, wait) = app.mob.press(point.clone(), &name, &id);
+    // Una posizione vecchia, incerta o simulata resta sulla carta, ma non diventa la destinazione.
+    let dest_ok = point.pos.is_some()
+        && !point.uncertain
+        && !point.sim
+        && point.fix_age_ms.is_some_and(|a| a <= MOB_DEST_MAX_AGE_MS);
+    // Prima l'allarme (in memoria, pubblicato subito), poi il disco. I waypoint li fa un processo
+    // a parte: qui niente che possa aspettare il file dei waypoint.
+    let (state, kind, wait) = app.mob.press(point.clone(), &name, &id, dest_ok);
     publish_mob(&app);
     if let Some(seq) = wait {
         wait_written(&app, seq, 2000).await;
@@ -1401,8 +1657,8 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
     if matches!(kind, Press::Repeated | Press::AlreadyClosed) {
         return Json(
             json!({ "ok": true, "id": id, "first": false, "repeated": true, "saved": saved,
-                            "closed": kind == Press::AlreadyClosed,
-                            "mob": state.map(|m| m.to_json()) }),
+                    "closed": kind == Press::AlreadyClosed,
+                    "mob": state.map(|m| m.to_json()) }),
         )
         .into_response();
     }
@@ -1414,9 +1670,10 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
         } else {
             "pressione in più"
         },
-        match point.fix_age_ms {
-            Some(a) => format!("di {} s prima della pressione", a / 1000),
-            None => "non disponibile".into(),
+        match (point.pos, point.fix_age_ms) {
+            (Some(_), Some(a)) => format!("di {} s prima della pressione", a / 1000),
+            (Some(_), None) => "di età non nota".into(),
+            _ => "non disponibile".into(),
         },
         if point.uncertain {
             ", non verificata"
@@ -1428,39 +1685,51 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
             _ => String::new(),
         }
     );
-    let mut wp_err = None;
-    if let Some(p) = point.pos {
-        let n = state.as_ref().map(|m| m.presses.len()).unwrap_or(1);
-        let wname = if first {
-            name.clone()
-        } else {
-            format!("{name} ({n})")
-        };
-        // Una posizione vecchia, incerta o simulata resta sulla carta, ma non cambia la destinazione.
-        let dest = first
-            && !point.uncertain
-            && !point.sim
-            && point.fix_age_ms.is_some_and(|a| a <= MOB_DEST_MAX_AGE_MS);
-        if let Err(e) = app
-            .userdata
-            .update(|ud| add_mob(ud, p, point.t, &wname, &id, dest))
-        {
-            tracing::warn!("MOB: waypoint non salvato: {e}");
-            wp_err = Some(e.to_string());
-        }
-    }
     Json(
         json!({ "ok": true, "id": id, "first": first, "saved": saved,
-                 "mob": state.map(|m| m.to_json()), "waypointError": wp_err }),
+                "mob": state.map(|m| m.to_json()) }),
     )
     .into_response()
 }
 
-/// `{"id": ..., "same": <id>}` = stessa persona di quella pressione; `{"id": ..., "other": true}`
-/// = un'altra persona. Si può correggere. Non cancella niente.
+fn refused(r: Refused) -> Response {
+    let msg = match r {
+        Refused::Nothing => "Nessun MOB in corso",
+        Refused::Changed => {
+            "Nel frattempo il MOB è cambiato (nuova pressione o scelta): ricontrolla e riprova"
+        }
+        Refused::Undecided => {
+            "Ci sono pressioni da decidere o scelte in salvataggio: decidi prima di chiudere"
+        }
+        Refused::NotPersons => "Pressioni o persone non valide",
+    };
+    (
+        StatusCode::CONFLICT,
+        Json(json!({ "ok": false, "changed": r == Refused::Changed,
+                     "reason": format!("{r:?}"), "error": msg })),
+    )
+        .into_response()
+}
+
+/// Id dell'operazione mandato dallo schermo: ripetere la stessa richiesta (risposta persa) dà lo
+/// stesso esito invece di un "cambiato".
+fn op_of(b: &Value) -> Option<String> {
+    b["op"].as_str().filter(|o| valid_id(o)).map(String::from)
+}
+
+/// `{"id", "same": <id> | "other": true, "rev", "op"}`: stessa persona di quella pressione, o
+/// un'altra persona, sulla versione del MOB vista (`rev`). Si può correggere; una correzione
+/// annulla le chiusure in attesa che toccano la pressione. Non cancella niente.
 async fn mob_link(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
+    let op = op_of(&b);
+    if let Some(r) = op.as_deref().and_then(|o| app.mob.op_result(o)) {
+        return Json(r).into_response();
+    }
     let Some(id) = b["id"].as_str() else {
         return err(StatusCode::BAD_REQUEST, "Manca l'id");
+    };
+    let Some(rev) = b["rev"].as_str() else {
+        return err(StatusCode::BAD_REQUEST, "Manca la versione del MOB vista");
     };
     let same = if b["other"].as_bool() == Some(true) {
         None
@@ -1470,17 +1739,46 @@ async fn mob_link(State(app): State<Onboard>, Json(b): Json<Value>) -> Response 
             None => return err(StatusCode::BAD_REQUEST, "Indicare same o other"),
         }
     };
-    if !app.mob.link(id, same) {
-        return err(StatusCode::CONFLICT, "Pressione non più attiva");
+    if let Err(r) = app.mob.link(id, same, rev) {
+        return refused(r);
     }
     publish_mob(&app);
-    Json(json!({ "ok": true })).into_response()
+    let v = json!({ "ok": true });
+    if let Some(o) = &op {
+        app.mob.op_done(o, &v);
+    }
+    Json(v).into_response()
 }
 
-/// `{"ids": [...], "rev": n}` chiude quelle persone (gruppi interi) del MOB visto alla versione
-/// `rev`: 409 se è cambiato, se ci sono pressioni da decidere o se gli id non sono persone intere.
-/// La chiusura vale da quando è su disco: se non lo è entro 3 s, risposta "in corso".
-/// `{"unknown": true, "lines": [...]}` conferma le righe non valide mostrate sullo schermo.
+/// Risposta a una chiusura in coda (`seq`), dopo averla aspettata al massimo 3 s.
+async fn close_reply(app: &Onboard, seq: u64, ids: &[String]) -> Value {
+    let until = Instant::now() + Duration::from_millis(3000);
+    loop {
+        match app.mob.close_status(seq, ids) {
+            CloseStatus::Done => {
+                publish_mob(app);
+                return json!({ "ok": true, "closed": true });
+            }
+            CloseStatus::Cancelled => {
+                return json!({ "ok": false, "cancelled": true,
+                               "error": "Chiusura annullata da una scelta fatta nel frattempo: l'allarme resta" });
+            }
+            CloseStatus::Waiting if Instant::now() >= until => {
+                // Non è un errore: la chiusura è in coda e varrà quando sarà su disco.
+                return json!({ "ok": false, "pending": true,
+                               "error": "Chiusura non ancora salvata (disco lento o in errore): l'allarme resta finché non lo è" });
+            }
+            CloseStatus::Waiting => tokio::time::sleep(Duration::from_millis(20)).await,
+        }
+    }
+}
+
+/// `{"ids": [...], "rev", "op"}` chiude quelle persone (gruppi interi) del MOB visto alla versione
+/// `rev`: 409 se è cambiato, se ci sono pressioni da decidere o scelte in salvataggio, o se gli id
+/// non sono persone intere. La chiusura vale da quando è su disco: se non lo è entro 3 s, risposta
+/// "in corso"; ripetuta con lo stesso `op` dice com'è andata. Senza cartella dati si chiude solo
+/// in memoria (`memoryOnly`).
+/// `{"unknown": true, "lines": [...], "readError": bool}` conferma ciò che lo schermo ha mostrato.
 async fn mob_clear(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response {
     let b = body.map(|Json(v)| v).unwrap_or(Value::Null);
     if b["unknown"].as_bool() == Some(true) {
@@ -1488,7 +1786,7 @@ async fn mob_clear(State(app): State<Onboard>, body: Option<Json<Value>>) -> Res
             .as_array()
             .map(|a| a.iter().filter_map(|n| n.as_u64()).collect())
             .unwrap_or_default();
-        let seq = app.mob.ack(&lines);
+        let seq = app.mob.ack(&lines, b["readError"].as_bool() == Some(true));
         publish_mob(&app);
         let done = match seq {
             Some(s) => wait_written(&app, s, 3000).await,
@@ -1499,6 +1797,15 @@ async fn mob_clear(State(app): State<Onboard>, body: Option<Json<Value>>) -> Res
         return Json(json!({ "ok": true, "done": done, "unknown": app.mob.unknown() }))
             .into_response();
     }
+    let op = op_of(&b);
+    if let Some(r) = op.as_deref().and_then(|o| app.mob.op_result(o)) {
+        // Già chiesta: com'è andata (se era in coda, la si aspetta ancora un po').
+        let Some(seq) = r["seq"].as_u64() else {
+            return Json(r).into_response();
+        };
+        let ids: Vec<String> = serde_json::from_value(r["ids"].clone()).unwrap_or_default();
+        return Json(close_reply(&app, seq, &ids).await).into_response();
+    }
     let ids: Vec<String> = b["ids"]
         .as_array()
         .map(|a| {
@@ -1507,49 +1814,36 @@ async fn mob_clear(State(app): State<Onboard>, body: Option<Json<Value>>) -> Res
                 .collect()
         })
         .unwrap_or_default();
-    let Some(rev) = b["rev"].as_u64() else {
+    let Some(rev) = b["rev"].as_str() else {
         return err(StatusCode::BAD_REQUEST, "Manca la versione del MOB vista");
     };
     let seq = match app.mob.close(&ids, rev) {
-        Ok(s) => s,
-        Err(r) => {
-            let msg = match r {
-                Refused::Nothing => "Nessun MOB in corso",
-                Refused::Changed => {
-                    "Nel frattempo il MOB è cambiato (nuova pressione o scelta): l'allarme resta attivo"
-                }
-                Refused::Undecided => {
-                    "Ci sono pressioni da decidere (stessa o altra persona?): decidi prima di chiudere"
-                }
-                Refused::NotPersons => "Si chiudono solo persone intere",
-            };
-            return (
-                StatusCode::CONFLICT,
-                Json(json!({ "ok": false, "changed": r == Refused::Changed, "reason": format!("{r:?}"),
-                             "error": msg })),
-            )
-                .into_response();
+        Ok(Closing::Queued(s)) => s,
+        Ok(Closing::MemoryOnly) => {
+            publish_mob(&app);
+            tracing::warn!(
+                "MOB: chiuse le pressioni {ids:?} solo in memoria (niente cartella dati)"
+            );
+            let v = json!({ "ok": true, "closed": true, "memoryOnly": true });
+            if let Some(o) = &op {
+                app.mob.op_done(o, &v);
+            }
+            return Json(v).into_response();
         }
+        Err(r) => return refused(r),
     };
-    publish_mob(&app);
-    if !wait_written(&app, seq, 3000).await {
-        // Non è un errore: la chiusura è in coda e varrà quando sarà su disco (allarme fino ad allora).
-        return Json(json!({ "ok": false, "pending": true,
-                            "error": "Chiusura non ancora salvata (disco lento o in errore): l'allarme resta finché non lo è" }))
-            .into_response();
+    if let Some(o) = &op {
+        app.mob.op_done(o, &json!({ "seq": seq, "ids": ids }));
     }
     publish_mob(&app);
-    tracing::info!("MOB: chiuse le pressioni {ids:?}");
-    let r = sync_wps(&app);
-    match r {
-        Ok(()) => Json(json!({ "ok": true, "closed": true })).into_response(),
-        // L'allarme è chiuso; resta solo il waypoint da togliere a mano.
-        Err(e) => Json(json!({ "ok": true, "closed": true, "waypointError": e.to_string() }))
-            .into_response(),
+    let v = close_reply(&app, seq, &ids).await;
+    if v["closed"] == true {
+        tracing::info!("MOB: chiuse le pressioni {ids:?}");
     }
+    Json(v).into_response()
 }
 
-/// Riallinea i waypoint MOB al registro (all'avvio, dopo una chiusura e ogni tanto).
+/// Riallinea i waypoint MOB al registro.
 fn sync_wps(app: &Onboard) -> std::io::Result<()> {
     let (open, closed) = app.mob.wp_view();
     app.userdata
@@ -1650,35 +1944,61 @@ fn publish_anchor(app: &Onboard) {
     app.bus.publish(&Source::new("ancora", 20), v);
 }
 
-pub fn spawn(app: Onboard) {
-    if let Err(e) = sync_wps(&app) {
-        tracing::warn!("waypoint MOB non riallineati: {e}");
+/// Il giro dell'allarme: posizioni, allarme MOB (appena cambia e almeno ogni secondo) e ancora.
+/// Non tocca mai file che possano farlo aspettare.
+async fn alarm_loop(app: Onboard) {
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let mut n = 0u32;
+    let mut last_mob = Value::Null;
+    loop {
+        tick.tick().await;
+        if let Some(fix) = app.pos.poll(&app.bus) {
+            app.bus.publish(&Source::new("mob", 20), [("nav.fix", fix)]);
+        }
+        n = n.wrapping_add(1);
+        let mob = app.mob.alarm();
+        if mob != last_mob || n.is_multiple_of(4) {
+            app.bus
+                .publish(&Source::new("mob", 20), [("alarm.mob", mob.clone())]);
+            last_mob = mob;
+        }
+        if n.is_multiple_of(4) {
+            publish_anchor(&app);
+        }
     }
+}
+
+pub fn spawn(app: Onboard) {
+    // Waypoint MOB: un processo a parte, ogni secondo (il file dei waypoint può essere lento).
+    let w = app.clone();
+    std::thread::Builder::new()
+        .name("mob-wps".into())
+        .spawn(move || {
+            let mut last_err: Option<String> = None;
+            loop {
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sync_wps(&w)));
+                let e = match r {
+                    Ok(Ok(())) => None,
+                    Ok(Err(e)) => Some(e.to_string()),
+                    Err(_) => Some("errore interno".into()),
+                };
+                if e.is_some() && e != last_err {
+                    tracing::warn!(
+                        "waypoint MOB non riallineati: {}",
+                        e.as_deref().unwrap_or("")
+                    );
+                }
+                last_err = e;
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        })
+        .expect("processo dei waypoint MOB");
+    // Il giro dell'allarme si fa ripartire se si ferma per un errore.
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_millis(250));
-        let mut n = 0u32;
-        let mut last_mob = Value::Null;
         loop {
-            tick.tick().await;
-            if let Some(fix) = app.pos.poll(&app.bus) {
-                app.bus.publish(&Source::new("mob", 20), [("nav.fix", fix)]);
-            }
-            n += 1;
-            // L'allarme MOB appena cambia (anche quando il disco conferma una chiusura), e comunque
-            // ogni secondo; l'ancora ogni secondo; i waypoint MOB ogni 5 s.
-            let mob = app.mob.alarm();
-            if mob != last_mob || n.is_multiple_of(4) {
-                app.bus
-                    .publish(&Source::new("mob", 20), [("alarm.mob", mob.clone())]);
-                last_mob = mob;
-            }
-            if n.is_multiple_of(4) {
-                publish_anchor(&app);
-            }
-            if n.is_multiple_of(20) {
-                let a = app.clone();
-                let _ = tokio::task::spawn_blocking(move || sync_wps(&a)).await;
-            }
+            let r = tokio::spawn(alarm_loop(app.clone())).await;
+            tracing::error!("giro degli allarmi fermo ({r:?}): riparte");
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
     });
 }
@@ -1727,15 +2047,16 @@ mod tests {
     }
 
     fn press(s: &MobStore, p: &MobPoint, id: &str) -> (Mob, Press) {
-        let (m, k, seq) = s.press(p.clone(), "MOB", id);
+        let (m, k, seq) = s.press(p.clone(), "MOB", id, false);
         assert!(wait(s, seq) && s.saved(id));
         (m.unwrap(), k)
     }
 
     fn close(s: &MobStore, ids: &[&str]) -> Result<(), Refused> {
-        let rev = s.get().map(|m| m.rev).unwrap_or(0);
-        let seq = s.close(&self::ids(ids), rev)?;
-        assert!(wait(s, Some(seq)));
+        match s.close(&self::ids(ids), &s.rev())? {
+            Closing::Queued(seq) => assert!(wait(s, Some(seq))),
+            Closing::MemoryOnly => {}
+        }
         Ok(())
     }
 
@@ -1744,7 +2065,7 @@ mod tests {
     }
 
     fn link(s: &MobStore, id: &str, same: Option<&str>) {
-        assert!(s.link(id, same));
+        s.link(id, same, &s.rev()).unwrap();
         // si aspetta che la coda sia vuota
         for _ in 0..300 {
             if !s.alarm()["unsaved"].as_bool().unwrap_or(false)
@@ -1770,29 +2091,57 @@ mod tests {
         assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
     }
 
+    fn wp(id: &str, name: &str, pos: LatLon, t: u64, dest: bool) -> MobWp {
+        MobWp {
+            id: id.into(),
+            name: name.into(),
+            pos,
+            t,
+            dest,
+        }
+    }
+
     #[test]
     fn mob_waypoints() {
         let mut ud = json!({ "wps": [{ "id": 3, "name": "A", "lat": 43.0, "lon": 10.0 }],
                              "routes": [], "dest": 3, "route": 9, "nextId": 2 });
-        let wp = add_mob(&mut ud, P, 1000, "MOB 12:00", A, true).unwrap();
-        assert_eq!(wp["id"], json!(4));
+        // prima pressione che lo permette: waypoint e destinazione, una volta sola
+        let open = vec![wp(A, "MOB", P, 1, true)];
+        assert!(sync_mob_wps(&mut ud, &open, &[]));
+        assert_eq!(ud["wps"].as_array().unwrap().len(), 2);
         assert_eq!(ud["dest"], json!(4));
         assert!(ud["route"].is_null());
-        // già presente: niente doppione
-        assert!(add_mob(&mut ud, P, 1000, "MOB 12:00", A, false).is_none());
-        // ricostruito dal registro: B manca e si aggiunge, la destinazione non cambia
-        let open = vec![
-            (A.to_string(), "MOB".to_string(), P, 1),
-            (B.to_string(), "MOB (2)".to_string(), FAR, 2),
-        ];
+        // a bordo si sceglie un'altra destinazione: il riallineamento non la cambia più
+        ud["dest"] = json!(3);
+        assert!(!sync_mob_wps(&mut ud, &open, &[]));
+        assert_eq!(ud["dest"], json!(3));
+        // già presente: add_mob non fa doppioni e non tocca la destinazione
+        assert!(add_mob(&mut ud, P, 1000, "MOB", A, true).is_none());
+        assert_eq!(ud["dest"], json!(3));
+        // seconda pressione: si aggiunge, la destinazione non cambia
+        let open = vec![wp(A, "MOB", P, 1, true), wp(B, "MOB (2)", FAR, 2, false)];
         assert!(sync_mob_wps(&mut ud, &open, &[]));
         assert_eq!(ud["wps"].as_array().unwrap().len(), 3);
-        assert_eq!(ud["dest"], json!(4));
+        assert_eq!(ud["dest"], json!(3));
+        // il waypoint di B tolto a mano non ricompare
+        ud["wps"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|w| w["mobId"] != B);
         assert!(!sync_mob_wps(&mut ud, &open, &[]));
-        // chiusa A: via solo il suo punto (e la destinazione)
+        assert_eq!(ud["wps"].as_array().unwrap().len(), 2);
+        // chiusa A: via il suo punto (e la destinazione, se era quella)
+        ud["dest"] = json!(4);
         assert!(sync_mob_wps(&mut ud, &open[1..], &ids(&[A])));
         assert!(ud["dest"].is_null());
-        assert_eq!(ud["wps"].as_array().unwrap().len(), 2);
+        assert_eq!(ud["wps"].as_array().unwrap().len(), 1);
+        assert_eq!(ud["mobWpDone"], json!([B]));
+        // waypoint già fatto da una versione precedente (senza mobWpDone): non cambia la destinazione
+        let mut old = json!({ "wps": [{ "id": 7, "name": "MOB", "lat": 43.7, "lon": 10.3,
+                                         "mob": true, "mobId": C }], "dest": null });
+        assert!(sync_mob_wps(&mut old, &[wp(C, "MOB", P, 1, true)], &[]));
+        assert!(old["dest"].is_null());
+        assert_eq!(old["wps"].as_array().unwrap().len(), 1);
     }
 
     #[test]
@@ -1812,7 +2161,7 @@ mod tests {
         link(&s, B, None);
         assert_eq!(s.get().unwrap().groups, vec![ids(&[A]), ids(&[B])]);
         // la prima non si collega a niente
-        assert!(!s.link(A, None));
+        assert_eq!(s.link(A, None, &s.rev()), Err(Refused::NotPersons));
         // chiusa solo la persona B: A resta, con il suo primo punto
         // chiusa solo la persona A: resta B, che diventa il MOB in corso
         close(&s, &[A]).unwrap();
@@ -1824,7 +2173,7 @@ mod tests {
         assert_eq!(s2.get().unwrap().ids(), ids(&[B]));
         assert!(!s2.unknown());
         // una ripetizione di A dopo la chiusura non la riapre
-        let (_, k, _) = s2.press(pt(Some(P), 1), "MOB", A);
+        let (_, k, _) = s2.press(pt(Some(P), 1), "MOB", A, false);
         assert_eq!(k, Press::AlreadyClosed);
         assert!(s2.saved(A));
         close(&s2, &[B]).unwrap();
@@ -1837,16 +2186,142 @@ mod tests {
         press(&s, &pt(Some(P), 1), A);
         press(&s, &pt(Some(P), 2), B);
         link(&s, B, Some(A));
-        let rev = s.get().unwrap().rev;
+        let rev = s.rev();
         // metà persona: no
-        assert_eq!(s.close(&ids(&[A]), rev), Err(Refused::NotPersons));
+        assert_eq!(s.close(&ids(&[A]), &rev), Err(Refused::NotPersons));
         // versione vecchia (una scelta o una pressione nel frattempo): no
         press(&s, &pt(Some(P), 3), C);
         link(&s, C, None);
-        assert_eq!(s.close(&ids(&[A, B]), rev), Err(Refused::Changed));
+        assert_eq!(s.close(&ids(&[A, B]), &rev), Err(Refused::Changed));
         close(&s, &[A, B]).unwrap();
         assert_eq!(s.get().unwrap().ids(), ids(&[C]));
         assert_eq!(close(&s, &[A]), Err(Refused::NotPersons));
+    }
+
+    fn until(f: impl Fn() -> bool) -> bool {
+        for _ in 0..300 {
+            if f() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    #[test]
+    fn a_correction_stops_a_waiting_close() {
+        let d = tmpdir("cancel");
+        let s = MobStore::new(Some(&d));
+        press(&s, &pt(Some(P), 1), A);
+        press(&s, &pt(Some(FAR), 2), B);
+        link(&s, B, None);
+        // disco fermo: la chiusura di B resta in attesa (già presa dal processo di scrittura)
+        let g = s.stall.lock().unwrap();
+        let Ok(Closing::Queued(seq)) = s.close(&ids(&[B]), &s.rev()) else {
+            panic!("chiusura non in coda")
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(s.alarm()["closing"], json!([B]));
+        // nel frattempo si capisce che B era la stessa persona di A: la chiusura si annulla
+        s.link(B, Some(A), &s.rev()).unwrap();
+        assert_eq!(s.alarm()["closing"], json!([]));
+        assert_eq!(s.close_status(seq, &ids(&[B])), CloseStatus::Cancelled);
+        drop(g);
+        assert!(until(|| s.st.lock().unwrap().queue.is_empty()));
+        let m = s.get().unwrap();
+        assert_eq!(m.groups, vec![ids(&[A, B])]);
+        // anche dopo un riavvio (la chiusura scritta è annullata da una riga "cancel")
+        let s2 = MobStore::new(Some(&d));
+        assert_eq!(s2.get().unwrap().groups, vec![ids(&[A, B])]);
+        assert!(!s2.unknown());
+
+        // stessa cosa con la chiusura ancora in coda (disco in errore, non in scrittura)
+        let d = tmpdir("cancel2");
+        let s = MobStore::new(Some(&d));
+        press(&s, &pt(Some(P), 1), A);
+        press(&s, &pt(Some(FAR), 2), B);
+        link(&s, B, None);
+        s.fail.store(true, std::sync::atomic::Ordering::Relaxed);
+        s.close(&ids(&[B]), &s.rev()).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        s.link(B, Some(A), &s.rev()).unwrap();
+        s.fail.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(until(|| s.st.lock().unwrap().queue.is_empty()));
+        assert_eq!(s.get().unwrap().groups, vec![ids(&[A, B])]);
+        let s2 = MobStore::new(Some(&d));
+        assert_eq!(s2.get().unwrap().groups, vec![ids(&[A, B])]);
+        assert!(!s2.unknown(), "nessuna riga mancante: {}", s2.alarm());
+    }
+
+    #[test]
+    fn choices_need_the_current_version_and_same_waits_for_disk() {
+        let d = tmpdir("linkrev");
+        let s = MobStore::new(Some(&d));
+        press(&s, &pt(Some(P), 1), A);
+        let old = s.rev();
+        press(&s, &pt(Some(FAR), 2), B);
+        // versione vista prima della seconda pressione: rifiutata
+        assert_eq!(s.link(B, Some(A), &old), Err(Refused::Changed));
+        // versione di un altro avvio del core: rifiutata
+        let other = format!("altro:{}", s.get().unwrap().rev);
+        assert_eq!(s.link(B, Some(A), &other), Err(Refused::Changed));
+        // "stessa persona" vale solo da scritta: fino ad allora due persone possibili
+        let g = s.stall.lock().unwrap();
+        s.link(B, Some(A), &s.rev()).unwrap();
+        assert_eq!(s.get().unwrap().presses[1].1, Person::Pending);
+        assert_eq!(s.alarm()["linking"], json!([B]));
+        assert_eq!(s.close(&ids(&[A, B]), &s.rev()), Err(Refused::Undecided));
+        drop(g);
+        assert!(until(|| s.st.lock().unwrap().queue.is_empty()));
+        assert_eq!(s.get().unwrap().groups, vec![ids(&[A, B])]);
+        assert_eq!(s.alarm()["linking"], json!([]));
+    }
+
+    #[test]
+    fn a_bad_line_undoes_earlier_same_person_choices() {
+        let d = tmpdir("distrust");
+        let s = MobStore::new(Some(&d));
+        press(&s, &pt(Some(P), 1), A);
+        press(&s, &pt(Some(FAR), 2), B);
+        link(&s, B, Some(A));
+        let log = d.join("mob-log.jsonl");
+        let mut b = std::fs::read(&log).unwrap();
+        b.extend_from_slice(b"\n00000000 {\"rovinata\":1}\n");
+        std::fs::write(&log, &b).unwrap();
+        // la riga rovinata poteva essere una correzione: B torna da decidere (persona possibile)
+        let s2 = MobStore::new(Some(&d));
+        assert!(s2.unknown());
+        assert_eq!(s2.get().unwrap().presses[1].1, Person::Pending);
+        // anche dopo la conferma dell'avviso: la scelta va rifatta
+        let lines: Vec<u64> = serde_json::from_value(s2.alarm()["damaged"].clone()).unwrap();
+        assert!(wait(&s2, s2.ack(&lines, false)));
+        assert!(!s2.unknown());
+        assert_eq!(s2.get().unwrap().presses[1].1, Person::Pending);
+        link(&s2, B, Some(A));
+        assert_eq!(s2.get().unwrap().groups, vec![ids(&[A, B])]);
+    }
+
+    #[test]
+    fn acking_an_unreadable_log_keeps_reading_it() {
+        let d = tmpdir("ackread");
+        std::fs::create_dir_all(d.join("mob-log.jsonl")).unwrap();
+        let s = MobStore::new(Some(&d));
+        assert!(s.unknown());
+        assert_eq!(s.alarm()["readError"], json!(true));
+        // l'avviso visto e confermato: silenziato, ma il core continua a riprovare
+        assert_eq!(s.ack(&[], true), None);
+        assert!(!s.unknown());
+        assert!(s.alarm().is_null());
+        std::fs::remove_dir(d.join("mob-log.jsonl")).unwrap();
+        let ev = json!({ "v": 1, "ep": "x", "seq": 1, "ev": "press", "id": "oldmob-01", "name": "MOB", "t": 5 });
+        std::fs::write(
+            d.join("mob-log.jsonl"),
+            format!("{}\n", signed(&ev.to_string())),
+        )
+        .unwrap();
+        s.retry_read();
+        assert_eq!(s.get().unwrap().ids(), ids(&["oldmob-01"]));
+        assert!(s.unknown());
     }
 
     #[test]
@@ -1855,7 +2330,7 @@ mod tests {
         let s = MobStore::new(Some(&d));
         let g = s.stall.lock().unwrap(); // il disco "non risponde"
         let t0 = Instant::now();
-        let (m, k, seq) = s.press(pt(Some(P), 1), "MOB", A);
+        let (m, k, seq) = s.press(pt(Some(P), 1), "MOB", A, false);
         assert!(m.is_some() && k == Press::First);
         // tutto subito: stato, allarme, nessun "salvato"
         assert!(s.get().is_some());
@@ -1863,8 +2338,9 @@ mod tests {
         assert!(!s.saved(A));
         assert!(t0.elapsed() < Duration::from_millis(200));
         // una chiusura con il disco fermo resta in corso: l'allarme resta
-        let rev = s.get().unwrap().rev;
-        let cseq = s.close(&ids(&[A]), rev).unwrap();
+        let Ok(Closing::Queued(cseq)) = s.close(&ids(&[A]), &s.rev()) else {
+            panic!("chiusura non in coda")
+        };
         assert!(s.get().is_some());
         assert_eq!(s.alarm()["closing"], json!([A]));
         drop(g); // il disco riparte: scritti in ordine, la chiusura vale da scritta
@@ -1877,11 +2353,10 @@ mod tests {
         let d = tmpdir("disk");
         let s = MobStore::new(Some(&d));
         s.fail.store(true, std::sync::atomic::Ordering::Relaxed);
-        let (m, _, seq) = s.press(pt(Some(P), 1), "MOB", A);
+        let (m, _, seq) = s.press(pt(Some(P), 1), "MOB", A, false);
         assert!(m.is_some());
         assert!(!wait(&s, seq) && !s.saved(A));
-        let rev = s.get().unwrap().rev;
-        s.close(&ids(&[A]), rev).unwrap();
+        s.close(&ids(&[A]), &s.rev()).unwrap();
         std::thread::sleep(Duration::from_millis(100));
         assert!(s.get().is_some(), "chiusura non su disco: il MOB resta");
         // il disco torna: prima la pressione, poi la chiusura
@@ -1900,20 +2375,13 @@ mod tests {
     #[test]
     fn no_data_dir_is_never_saved() {
         let s = MobStore::new(None);
-        let (_, _, seq) = s.press(pt(None, 1), "MOB", A);
+        let (_, _, seq) = s.press(pt(None, 1), "MOB", A, false);
         assert!(!wait(&s, seq));
         assert!(!s.saved(A));
         assert_eq!(s.alarm()["noDisk"], json!(true));
         assert_eq!(s.alarm()["unsaved"], json!(true));
-        // si può comunque chiudere (solo in memoria)
-        let rev = s.get().unwrap().rev;
-        s.close(&ids(&[A]), rev).unwrap();
-        for _ in 0..300 {
-            if s.get().is_none() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        // si può comunque chiudere, solo in memoria, e lo si dice
+        assert_eq!(s.close(&ids(&[A]), &s.rev()), Ok(Closing::MemoryOnly));
         assert!(s.get().is_none());
     }
 
@@ -1975,7 +2443,7 @@ mod tests {
             .iter()
             .map(|n| n.as_u64().unwrap())
             .collect();
-        assert!(wait(&s3, s3.ack(&shown)));
+        assert!(wait(&s3, s3.ack(&shown, false)));
         assert!(s3.unknown());
         let all: Vec<u64> = a["damaged"]
             .as_array()
@@ -1983,7 +2451,7 @@ mod tests {
             .iter()
             .map(|n| n.as_u64().unwrap())
             .collect();
-        assert!(wait(&s3, s3.ack(&all)));
+        assert!(wait(&s3, s3.ack(&all, false)));
         assert!(!s3.unknown());
         assert!(!MobStore::new(Some(&d)).unknown());
     }
@@ -2023,7 +2491,7 @@ mod tests {
         assert_eq!(s.get().unwrap().ids(), ids(&["oldmob-01"]));
         assert!(s.unknown());
         assert_eq!(s.alarm()["damaged"], json!([0]));
-        assert!(wait(&s, s.ack(&[0])));
+        assert!(wait(&s, s.ack(&[0], false)));
         assert!(!s.unknown());
     }
 
@@ -2076,7 +2544,8 @@ mod tests {
         // richiesta ferma (il core è già a 11): principale quella dello schermo, incerto
         let p = press_point(&req, |_| Some((b11, 100)), found, now);
         assert_eq!((p.pos, p.alt, p.uncertain), (Some(a), Some(b11), true));
-        // schermo vecchio di 100 s, core 0,2 s a 334 m: principale quella del core, l'altra resta
+        // schermo vecchio di 100 s, core 0,2 s a 334 m: principale resta quella dello schermo
+        // (il core non la sostituisce mai), quella del core è la seconda; incerto
         let old = json!({ "pressedAgoMs": 5, "lat": 10.0, "lon": 10.0, "fixAgeMs": 100_000 });
         let p = press_point(
             &old,
@@ -2086,11 +2555,24 @@ mod tests {
         );
         assert_eq!(
             (p.pos, p.src, p.fix_age_ms),
-            (Some(far334), Some("core"), Some(200))
+            (Some(a), Some("schermo"), Some(100_000))
         );
         assert_eq!(
             (p.alt, p.alt_src, p.alt_age_ms, p.uncertain),
-            (Some(a), Some("schermo"), Some(100_000), true)
+            (Some(far334), Some("core"), Some(200), true)
+        );
+        // richiesta partita 9 minuti dopo la pressione: lo schermo resta principale, anche se il
+        // core aveva una posizione più recente
+        let late = json!({ "pressedAgoMs": 540_000, "lat": 10.0, "lon": 10.0, "fixAgeMs": 60_000 });
+        let p = press_point(
+            &late,
+            |_| Some((far334, 100)),
+            |_, _, _| Some((a, 60_000)),
+            now,
+        );
+        assert_eq!(
+            (p.pos, p.src, p.alt, p.uncertain),
+            (Some(a), Some("schermo"), Some(far334), true)
         );
         // lo schermo dice 0 ms, il core sa che quella posizione ha 10 minuti: vale 10 minuti, incerto
         let zero = json!({ "pressedAgoMs": 5, "lat": 10.0, "lon": 10.0, "fixAgeMs": 0 });
@@ -2126,7 +2608,10 @@ mod tests {
             |_, _, _| None,
             now,
         );
-        assert_eq!((p.pos, p.src, p.uncertain), (Some(a), Some("core"), true));
+        assert_eq!(
+            (p.pos, p.src, p.uncertain, p.fix_age_ms),
+            (Some(a), Some("core"), true, None)
+        );
         assert!(
             press_point(
                 &json!({ "pressedAgoMs": 6000 }),

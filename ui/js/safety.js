@@ -7,7 +7,7 @@
 // - "Silenzia" toglie il suono per due minuti su questo schermo; l'allarme resta.
 // - Se il browser blocca il suono (nessun tocco dopo l'avvio) lo si dice.
 
-import { confirmBox, notice } from './dialogs.js';
+import { choose, confirmBox, notice } from './dialogs.js';
 
 const D2R = Math.PI / 180;
 const SILENCE_MS = 120000;
@@ -146,6 +146,8 @@ export function initSafety(opts = {}) {
       const p = boatPos();
       const many = mob.persons.length > 1 || mob.pending > 0;
       const closing = new Set(mob.closing || []);
+      const linking = new Set(mob.linking || []);
+      const saving = ' · <b>scelta "stessa persona" in salvataggio</b>: vale quando il core l\'ha salvata su disco';
       const where = (lat, lon) => {
         if (!Number.isFinite(lat)) return null;
         const d = p ? distBrg(p, { lat, lon }) : null;
@@ -158,6 +160,9 @@ export function initSafety(opts = {}) {
         let text = `premuto alle ${hms(x.t)} (${min} min fa)`;
         if (i === 0 && mob.noDisk) text = `<b>IL CORE NON HA UNA CARTELLA DATI: niente è salvato, si perde se il core si riavvia</b> · ${text}`;
         else if (i === 0 && mob.unsaved) text = `<b>NON ANCORA SALVATO SU DISCO: si perde se il core si riavvia</b> · ${text}`;
+        if (i === 0 && !mob.noDisk && (mob.diskStalled || mob.writeError)) {
+          text = `<b>IL DISCO DEL CORE ${mob.diskStalled ? 'NON RISPONDE' : 'DÀ ERRORE'}: scelte e chiusure non si salvano, l'allarme resta</b> · ${text}`;
+        }
         if (x.sim) text = `<b>DATI SIMULATI: posizione inventata</b> · ${text}`;
         if (!hasPt) text += ' · <b>POSIZIONE NON DISPONIBILE</b>: annota l\'ora e non perdere di vista la persona';
         else {
@@ -170,6 +175,7 @@ export function initSafety(opts = {}) {
         if (x.uncertain) text += ' · <b>ora, età o posizione non verificate</b>: non impostato come destinazione, guarda entrambi i punti sulla carta';
         else if (x.delayMs > 5000) text += ` · inviato ${fmtAge(x.delayMs)} dopo la pressione, con la posizione del momento della pressione`;
         if (x.ids.length > 1) text += ` · ${x.ids.length} pressioni per questa persona`;
+        if (linking.has(x.id)) text += saving;
         const isClosing = x.ids.every((id) => closing.has(id));
         if (isClosing) text += ' · <b>chiusura in corso</b> (non ancora salvata: l\'allarme resta finché non lo è)';
         out.push({ id: i === 0 ? 'mob' : `mobx-${x.id}`, sound: 'mob', level: 'mob',
@@ -182,7 +188,8 @@ export function initSafety(opts = {}) {
       for (const o of mob.others || []) {
         if (o.person === 'pending') {
           out.push({ id: `mobq-${o.id}`, sound: 'mob', level: 'mob', title: 'NUOVA PRESSIONE MOB',
-            text: `alle ${hms(o.t)} · è <b>un'altra persona</b> in acqua? Finché non lo decidi conta come possibile persona e il MOB non si può chiudere`,
+            text: linking.has(o.id) ? `alle ${hms(o.t)}${saving}; fino ad allora conta come possibile persona`
+              : `alle ${hms(o.t)} · è <b>un'altra persona</b> in acqua? Finché non lo decidi conta come possibile persona e il MOB non si può chiudere`,
             btns: [['mob-other', 'Altra persona'], ['mob-same', 'Stessa persona'], ['mute', 'Silenzia']] });
         } else if (o.person === 'same') {
           out.push({ id: `mobs-${o.id}`, level: 'info', title: 'PRESSIONE MOB',
@@ -277,12 +284,19 @@ export function initSafety(opts = {}) {
   // recenti di un'altra pagina o sessione (ricaricamento: ora non verificata, quindi mai
   // destinazione automatica). Quelle vecchie solo con "Invia ora".
   const RECENT_MS = 15 * 60000;
-  const autoSend = (x) => !x.fromPrev || x.state === 'unsaved' || (Date.now() - x.t > -60000 && Date.now() - x.t < RECENT_MS);
+  const autoSend = (x) => x.state !== 'closed' && (!x.fromPrev || x.state === 'unsaved' || (Date.now() - x.t > -60000 && Date.now() - x.t < RECENT_MS));
   function pendingAlarm(x) {
     const at = `premuto alle ${hms(x.t)}${Number.isFinite(x.lat) ? '' : ' · posizione non disponibile alla pressione'}`;
     const keep = 'annota l\'ora, non perdere di vista la persona, usa le procedure di bordo';
     const auto = autoSend(x);
     let title, text;
+    if (x.state === 'closed') {
+      // Il core l'aveva già e il MOB è stato chiuso, ma non risulta salvato su disco: non si
+      // rimanda da solo (riaprirebbe niente), resta solo come promemoria.
+      return { id: `mobp-${x.id}`, level: 'info', title: 'MOB GIÀ CHIUSO, NON SALVATO SU DISCO',
+        text: `${at} · il core l'aveva già ricevuto ed è stato chiuso, ma non risulta salvato: se il core si riavvia controlla a bordo`,
+        btns: [['mob-retry', 'Ricontrolla'], ['mob-local-close', 'Chiudi avviso']] };
+    }
     if (x.state === 'unsaved' && !x.error) {
       title = 'MOB RICEVUTO DAL CORE MA NON SALVATO';
       text = `${at} · il core non è riuscito a salvarlo su disco: se il core si riavvia si perde · questo schermo ne tiene una copia e riprova ogni 5 s`;
@@ -360,7 +374,7 @@ export function initSafety(opts = {}) {
     }
     const which = id.startsWith('mobp-') ? pendings().list.find((x) => `mobp-${x.id}` === id) : null;
     if (which && k === 'mob-retry' && !which.busy) {
-      if (!which.fromPrev || which.state === 'unsaved' || await confirmBox(`Inviare al core il MOB premuto alle ${hms(which.t)}? L'ora sarà segnata come non verificata (premuto in un'altra pagina o sessione).`, 'Invia MOB')) {
+      if (!which.fromPrev || which.state === 'unsaved' || which.state === 'closed' || await confirmBox(`Inviare al core il MOB premuto alle ${hms(which.t)}? L'ora sarà segnata come non verificata (premuto in un'altra pagina o sessione).`, 'Invia MOB')) {
         await sendMob(which);
       }
     }
@@ -379,7 +393,7 @@ export function initSafety(opts = {}) {
     try {
       const r = await fetch(`${core.http}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || `errore ${r.status}`), { changed: !!j.changed, pending: !!j.pending, reason: j.reason });
+      if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || `errore ${r.status}`), { changed: !!j.changed, pending: !!j.pending, cancelled: !!j.cancelled, reason: j.reason });
       return j;
     } catch (err) {
       if (err.name === 'AbortError') err.timeout = true;
@@ -388,22 +402,49 @@ export function initSafety(opts = {}) {
   }
   const errText = (err) => esc(err.timeout ? 'il core non ha risposto in tempo: guarda l\'allarme per sapere com\'è andata' : err.message === 'Failed to fetch' ? 'il core non risponde' : err.message);
 
+  // Una richiesta con il suo id di operazione: se la risposta si perde si ripete una volta con lo
+  // stesso id (il core dà lo stesso esito, non lo rifà). Se anche così non risponde: esito non noto.
+  async function postOnce(path, body) {
+    try { return await postCore(path, body); } catch (err) {
+      if (!err.timeout && err.message !== 'Failed to fetch') throw err;
+      return postCore(path, body);
+    }
+  }
+  const unknownOutcome = (what) => notice('ESITO SCONOSCIUTO', `Il core non ha risposto: non si sa se ${what}. Guarda la barra degli allarmi: mostra lo stato vero del core.`, 'dlg-alarm');
+  const lost = (err) => err.timeout || err.message === 'Failed to fetch';
+
+  // "Stessa persona": si sceglie di quale persona (se ce n'è più d'una). "Altra persona": subito.
   async function linkPress(id, same) {
     const mob = vals['alarm.mob'];
     if (!mob) return;
-    if (same && !(await confirmBox('Stessa persona? La pressione resta registrata (si può correggere), ma non conta come un\'altra persona in acqua.', 'Stessa persona'))) return;
-    try { await postCore('/api/v1/mob/link', same ? { id, same: mob.id } : { id, other: true }); } catch (err) {
-      notice('SCELTA NON REGISTRATA', `${errText(err)}. La pressione resta com'era.`, 'dlg-alarm');
+    let target = null;
+    if (same) {
+      const cands = (mob.persons || []).filter((x) => x.id !== id && !(x.ids || []).includes(id));
+      if (!cands.length) { notice('NESSUNA PERSONA', 'Non c\'è un\'altra persona a cui collegare questa pressione.', 'dlg-alarm'); return; }
+      const label = (x) => `Persona ${x.n}: premuto alle ${hms(x.t)}`;
+      const info = 'La pressione resta registrata (si può correggere), ma non conta come un\'altra persona in acqua.';
+      if (cands.length === 1) {
+        if (!(await confirmBox(`Stessa persona della ${label(cands[0]).toLowerCase()}? ${info}`, 'Stessa persona'))) return;
+        target = cands[0].id;
+      } else {
+        target = await choose(`Di quale persona era questa pressione? ${info}`, cands.map((x) => [x.id, label(x)]));
+        if (!target) return;
+      }
+    }
+    const body = { id, rev: mob.rev, op: newId(), ...(same ? { same: target } : { other: true }) };
+    try { await postOnce('/api/v1/mob/link', body); } catch (err) {
+      if (lost(err)) { unknownOutcome('la scelta sia stata registrata'); return; }
+      notice('SCELTA NON REGISTRATA', err.changed ? 'Nel frattempo il MOB è cambiato (nuova pressione o scelta): ricontrolla e scegli di nuovo.' : `${errText(err)}. La pressione resta com'era.`, 'dlg-alarm');
     }
   }
 
   // Si chiude una persona intera (tutte le sue pressioni) del MOB visto sullo schermo: se nel
   // frattempo è cambiato qualcosa (nuova pressione o scelta) il core rifiuta e l'allarme resta.
-  // Con pressioni da decidere non si chiude niente.
+  // Con pressioni da decidere o scelte in salvataggio non si chiude niente.
   async function clearMob(person) {
     const mob = vals['alarm.mob'];
     if (!mob || !Array.isArray(mob.persons)) return;
-    if (mob.pending > 0) { notice('PRIMA DECIDI', 'C\'è una pressione MOB da decidere (stessa persona o un\'altra?). Decidi prima di chiudere.', 'dlg-alarm'); return; }
+    if (mob.pending > 0 || (mob.linking || []).length) { notice('PRIMA DECIDI', 'C\'è una pressione MOB da decidere (stessa persona o un\'altra?) o una scelta non ancora salvata. Decidi e aspetta il salvataggio prima di chiudere.', 'dlg-alarm'); return; }
     const n = mob.persons.length;
     const list = mob.persons.map((x) => `persona ${x.n}: premuto alle ${hms(x.t)}`).join(', ');
     const msg = n > 1
@@ -411,10 +452,13 @@ export function initSafety(opts = {}) {
       : `Chiudere l'allarme uomo a mare (premuto alle ${hms(person.t)})? I punti MOB vengono tolti dalla carta. Fallo solo quando la persona è a bordo o la situazione è risolta.`;
     if (!(await confirmBox(msg, n > 1 ? `Persona ${person.n} a bordo` : 'Chiudi MOB'))) return;
     try {
-      const j = await postCore('/api/v1/mob/clear', { ids: person.ids, rev: mob.rev });
-      if (j.waypointError) notice('MOB chiuso', `L'allarme è chiuso, ma il waypoint MOB non è stato tolto (${esc(j.waypointError)}). Toglilo da Rotte.`);
+      const j = await postOnce('/api/v1/mob/clear', { ids: person.ids, rev: mob.rev, op: newId() });
+      if (j.memoryOnly) notice('MOB CHIUSO SOLO IN MEMORIA', 'Il core non ha una cartella dati: la chiusura non è salvata e si perde se il core si riavvia.', 'dlg-alarm');
     } catch (err) {
-      notice(err.pending ? 'CHIUSURA IN CORSO' : 'MOB NON CHIUSO', err.pending ? 'Il core non è ancora riuscito a salvare la chiusura su disco: l\'allarme resta finché non ci riesce.'
+      if (lost(err)) { unknownOutcome('la chiusura sia stata registrata'); return; }
+      notice(err.pending ? 'CHIUSURA IN CORSO' : err.cancelled ? 'CHIUSURA ANNULLATA' : 'MOB NON CHIUSO',
+        err.pending ? 'Il core non è ancora riuscito a salvare la chiusura su disco: l\'allarme resta finché non ci riesce.'
+        : err.cancelled ? 'Nel frattempo è stata fatta una scelta su questa persona: la chiusura è stata annullata e l\'allarme resta. Controlla e chiudi di nuovo.'
         : err.changed ? 'Nel frattempo il MOB è cambiato (nuova pressione o scelta). L\'allarme resta attivo: controlla e chiudi di nuovo.'
         : `${errText(err)}. L'allarme resta attivo.`, 'dlg-alarm');
     }
@@ -424,10 +468,10 @@ export function initSafety(opts = {}) {
     const mob = vals['alarm.mob'];
     if (!(await confirmBox('Confermare che non c\'è nessuno in acqua? L\'avviso di stato sconosciuto si chiude; un MOB in corso resta attivo.', 'Confermo'))) return;
     try {
-      const j = await postCore('/api/v1/mob/clear', { unknown: true, lines: mob?.damaged || [] });
+      const j = await postCore('/api/v1/mob/clear', { unknown: true, lines: mob?.damaged || [], readError: !!mob?.readError });
       if (j.unknown) notice('STATO MOB', 'Restano righe da controllare (trovate nel frattempo o non ancora salvate): controlla e conferma di nuovo.', 'dlg-alarm');
     } catch (err) {
-      notice('NON CONFERMATO', `${errText(err)}.`, 'dlg-alarm');
+      notice(lost(err) ? 'ESITO SCONOSCIUTO' : 'NON CONFERMATO', `${errText(err)}.`, 'dlg-alarm');
     }
   }
 
@@ -458,13 +502,14 @@ export function initSafety(opts = {}) {
       if (!r.ok || !j.ok) throw new Error(j.error || `errore ${r.status}`);
       // Il core ha sostituito un id non valido: si continua con il suo.
       const id = typeof j.id === 'string' && j.id ? j.id : rec.id;
+      const wasClosed = rec.state === 'closed';
       if (j.saved === true) { forget(rec.id); if (id !== rec.id) forget(id); }
       else if (!dismissed.has(rec.id)) {
         if (id !== rec.id) { const own2 = mine.get(rec.id); forget(rec.id); if (own2) { mine.set(id, own2); local.set(id, {}); } }
-        store({ ...rec, id, state: 'unsaved', error: null });
+        store({ ...rec, id, state: j.closed ? 'closed' : 'unsaved', error: null });
       }
-      if (j.closed) notice('MOB già chiuso', `Il MOB premuto alle ${hms(rec.t)} era già registrato ed è stato chiuso: non è stato riaperto.`);
-      if (j.waypointError) notice('MOB registrato', `L'allarme è attivo, ma il punto non è stato aggiunto ai waypoint (${esc(j.waypointError)}).`, 'dlg-alarm');
+      // Una volta sola: una pressione già chiusa non si rimanda da sola.
+      if (j.closed && !wasClosed) notice('MOB già chiuso', `Il MOB premuto alle ${hms(rec.t)} era già registrato ed è stato chiuso: non è stato riaperto.`);
       // Dalle altre pagine si va alla plancia solo con la pressione già salvata (o comunque
       // salvata nel browser, dove la plancia la ritrova e la ritenta).
       if (j.first && (j.saved === true || !notStored.has(id))) {

@@ -547,7 +547,7 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 
 /* ---------- Allarmi (MOB, ancora, collisione) e pulsante MOB ---------- */
 /* Nel flusso della pagina, sotto la barra di stato: sposta in basso la vista, non la copre. */
-.alarm-bar { display: grid; gap: 6px; padding: 0 16px 8px; z-index: 5; }
+.alarm-bar { display: grid; gap: 6px; padding: 0 16px 8px; z-index: 5; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; }
 .alarm-bar[hidden] { display: none; }
 .alarm {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
@@ -652,4 +652,6 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .dlg-title { font-size: 18px; font-weight: 600; }
 .dlg-input { min-height: 54px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 18px; padding: 0 14px; }
 .dlg-btns { display: flex; justify-content: flex-end; gap: 10px; }
+.dlg-choices { display: grid; gap: 8px; margin-bottom: 14px; }
+.dlg-choices .set-btn { text-align: left; min-height: 48px; }
 .map-panel .map-canvas { border-radius: inherit; }

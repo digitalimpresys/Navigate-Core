@@ -38,3 +38,14 @@ export function notice(title, html, cls = '') {
     <div class="dlg-btns"><button class="set-btn primary" data-v="1">OK</button></div>`,
   (d, close) => { d.firstElementChild.classList.add(...cls.split(' ').filter(Boolean)); d.addEventListener('click', (e) => { if (e.target.closest('[data-v]')) close(true); }); });
 }
+
+/** Scelta fra più voci (`items` = [[valore, testo], ...]): il valore scelto, o null se annullata. */
+export function choose(title, items, cancel = 'Annulla') {
+  return dialog(`<div class="dlg-title">${esc(title)}</div>
+    <div class="dlg-choices">${items.map(([, l], i) => `<button class="set-btn" data-i="${i}">${esc(l)}</button>`).join('')}</div>
+    <div class="dlg-btns"><button class="set-btn" data-v="0">${esc(cancel)}</button></div>`,
+  (d, close) => d.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-i],[data-v]');
+    if (b) close(b.dataset.i != null ? items[+b.dataset.i][0] : null);
+  }));
+}

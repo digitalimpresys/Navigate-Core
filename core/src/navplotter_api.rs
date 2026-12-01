@@ -130,6 +130,12 @@ async fn userdata_post(State(app): State<NavApp>, body: Bytes) -> Response {
         {
             return None;
         }
+        let mut new = new;
+        // Le pressioni MOB che hanno già avuto il loro waypoint restano annotate anche se chi
+        // salva non conosce il campo: un waypoint MOB tolto a mano non ricompare.
+        if new.get("mobWpDone").is_none() && !cur["mobWpDone"].is_null() {
+            new["mobWpDone"] = cur["mobWpDone"].clone();
+        }
         *cur = new;
         Some(())
     });
