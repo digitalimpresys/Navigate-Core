@@ -137,7 +137,7 @@ async fn main() {
     };
     onboard::spawn(onboard_app.clone());
     // Simulazione lungo la rotta per le prove al tavolo: sempre spenta all'avvio.
-    routesim::spawn(bus.clone());
+    routesim::spawn(onboard_app.clone());
 
     let mut inputs = Vec::new();
     for s in &cfg.sources {

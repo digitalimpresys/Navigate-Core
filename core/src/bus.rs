@@ -51,6 +51,8 @@ pub struct Delta {
 
 pub struct Bus {
     state: Mutex<HashMap<String, Entry>>,
+    /// ultimo valore scartato per priorità, per percorso (la prova di rotta guarda il GPS vero)
+    outranked: Mutex<HashMap<String, Entry>>,
     tx: broadcast::Sender<Arc<Delta>>,
     derived: Source,
     pub settings: derived::Settings,
@@ -61,6 +63,7 @@ impl Bus {
         let (tx, _) = broadcast::channel(1024);
         Self {
             state: Mutex::new(HashMap::new()),
+            outranked: Mutex::new(HashMap::new()),
             tx,
             derived: Source::new("derived", u8::MAX),
             settings,
@@ -80,9 +83,22 @@ impl Bus {
         let now = now_ms();
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut accepted: Vec<(String, Value)> = Vec::new();
+        let mut lost: Vec<(String, Entry)> = Vec::new();
         for (path, value) in updates {
             let path = path.as_ref();
-            if accept(state.get(path), src, now) {
+            if !accept(state.get(path), src, now) {
+                lost.push((
+                    path.to_string(),
+                    Entry {
+                        value,
+                        ts: now,
+                        src: src.name.clone(),
+                        priority: src.priority,
+                    },
+                ));
+                continue;
+            }
+            {
                 state.insert(
                     path.to_string(),
                     Entry {
@@ -94,6 +110,12 @@ impl Bus {
                 );
                 accepted.push((path.to_string(), value));
             }
+        }
+        if !lost.is_empty() {
+            self.outranked
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(lost);
         }
         let n = accepted.len();
         if n == 0 {
@@ -122,6 +144,15 @@ impl Bus {
         drop(state);
         let _ = self.tx.send(Arc::new(Delta { values: accepted }));
         n
+    }
+
+    /// Ultimo valore di `path` scartato perché c'era una sorgente preferita.
+    pub fn outranked(&self, path: &str) -> Option<Entry> {
+        self.outranked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(path)
+            .cloned()
     }
 
     /// Toglie i valori scritti da una sorgente (la simulazione spenta): il primo valore vero che

@@ -276,6 +276,9 @@ fn nav_loop(bus: &Arc<Bus>, store: &Arc<UserStore>) {
     {
         // Sotto le sorgenti NMEA (un plotter con RMB vince), sopra il derivato.
         let src = Source::new("navigazione", 20);
+        // Prova di rotta al tavolo: l'avanzamento delle tappe resta in memoria e non tocca i dati
+        // salvati. (dest, route, leg) salvati al momento + (dest, leg) raggiunti nella prova.
+        let mut sim_nav: Option<((Value, Value, Value), Value, Value)> = None;
         loop {
             std::thread::sleep(Duration::from_secs(1));
             let Some(ud) = store
@@ -295,6 +298,29 @@ fn nav_loop(bus: &Arc<Bus>, store: &Arc<UserStore>) {
             else {
                 continue;
             };
+            if crate::routesim::is_sim_source(&pos.src) {
+                let key = (ud["dest"].clone(), ud["route"].clone(), ud["leg"].clone());
+                // Scelta cambiata a bordo durante la prova: si riparte da quella.
+                if sim_nav.as_ref().is_none_or(|(k, _, _)| *k != key) {
+                    sim_nav = Some((key, ud["dest"].clone(), ud["leg"].clone()));
+                }
+                let Some((_, dest, leg)) = sim_nav.as_mut() else {
+                    continue;
+                };
+                let mut u = ud.clone();
+                u["dest"] = dest.clone();
+                u["leg"] = leg.clone();
+                let (out, changed) = compute(&u, LatLon { lat, lon });
+                if let Some(next) = changed {
+                    *dest = next["dest"].clone();
+                    *leg = next["leg"].clone();
+                }
+                if !out.is_empty() {
+                    bus.publish(&src, out);
+                }
+                continue;
+            }
+            sim_nav = None;
             let (out, changed) = compute(&ud, LatLon { lat, lon });
             if let Some(next) = changed {
                 // Solo se nel frattempo nessuno ha cambiato destinazione.

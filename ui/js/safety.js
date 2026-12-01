@@ -248,7 +248,7 @@ export function initSafety(opts = {}) {
     const sr = vals['sim.route'];
     if (sr?.active && ageMs('sim.route') < 5000) {
       out.push({ id: 'routesim', level: 'info', title: 'SIMULAZIONE DI ROTTA',
-        text: `posizione <b>inventata</b> per le prove al tavolo, non usarla per navigare${sr.arrived ? ' · arrivata all\'ultimo waypoint' : sr.paused ? ' · in pausa' : ` · ${sr.speedKn} nodi${sr.timeScale > 1 ? `, ${sr.timeScale}× più veloce` : ''}`}`,
+        text: `posizione <b>inventata</b> per le prove al tavolo: non usarla per navigare, e il controllo collisioni non vale${sr.note ? ` · ferma: ${esc(sr.note)}` : sr.arrived ? ' · arrivata all\'ultimo waypoint' : sr.paused ? ' · in pausa' : ` · ${sr.speedKn} nodi${sr.timeScale > 1 ? `, ${sr.timeScale}× più veloce` : ''}`}`,
         btns: [['routesim-stop', 'Ferma simulazione']] });
     }
     return out;
@@ -566,6 +566,7 @@ export function initSafety(opts = {}) {
       id: rec.id, name: `MOB ${new Date(rec.t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`,
       pressedAgoMs: Math.round(unverified ? Math.max(dw, dp ?? 0) : dp), clockUnverified: unverified,
       lat: rec.lat ?? null, lon: rec.lon ?? null, fixAgeMs: rec.fixAgeMs ?? null, fixId: rec.fixId ?? null,
+      posSim: rec.posSim === true,
     };
     // Per due strade insieme (stesso id: il core non fa doppioni): vale la prima risposta.
     const viaWs = new Promise((resolve, reject) => {
@@ -630,6 +631,8 @@ export function initSafety(opts = {}) {
     if (p && Number.isFinite(p.lat) && key in at) {
       rec.lat = p.lat; rec.lon = p.lon; rec.fixAgeMs = Math.max(0, Math.round(ageMs(key)));
       if (key === 'nav.fix') rec.fixId = p.id;
+      // posizione inventata (prova di rotta o simulatore): il core la segna come simulata
+      if (p.sim) rec.posSim = true;
     }
     if (!core) { notice('MOB non disponibile', 'Questo schermo non è collegato al core di bordo.', 'dlg-alarm'); return; }
     mine.set(rec.id, { perf, wall: t });

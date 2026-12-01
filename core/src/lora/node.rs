@@ -348,9 +348,13 @@ impl Node {
                 "fix": fix, "lat": if fix { r(o.lat, 7) } else { 0.0 }, "lon": if fix { r(o.lon, 7) } else { 0.0 },
                 "sog": r(o.sog, 2), "cog": r(o.course, 1), "cogValid": o.course_known, "moving": o.moving(),
                 "sats": o.sats, "hdop": o.hdop, "time": o.utc,
+                // posizione inventata (simulatore o prova di rotta al tavolo)
+                "sim": o.simulated,
             },
             "targets": targets,
             "alarm": self.traffic.alarm_active, "alarmName": self.traffic.alarm_name,
+            // con una posizione inventata il controllo collisioni non vale
+            "alarmSimulated": o.simulated,
             "lora": { "ok": ready, "tx": self.tx_count, "rx": self.traffic.rx_count, "relay": self.relay_count, "freq": 869.525 },
             // La web app mostra "GPS non trovato" finché è 0.
             "gpsBaud": if o.fix_time > -1e8 { 9600 } else { 0 },

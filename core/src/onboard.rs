@@ -104,6 +104,8 @@ struct Fix {
     id: String,
     pos: LatLon,
     seen: Instant,
+    /// posizione inventata (simulatore o simulazione di rotta): resta segnata per sempre
+    sim: bool,
 }
 
 /// Posizioni viste sul bus negli ultimi minuti: servono a sapere dov'era la barca al momento di
@@ -154,12 +156,18 @@ impl PosTracker {
         };
         *n += 1;
         *last_ts = e.ts;
+        let sim = crate::routesim::is_sim_source(&e.src) || e.value["sim"] == true;
         let fix = Fix {
             id: format!("{}-{}", self.boot, n),
             pos: LatLon { lat, lon },
             seen: Instant::now().checked_sub(age).unwrap_or_else(Instant::now),
+            sim,
         };
-        let v = json!({ "id": fix.id, "lat": lat, "lon": lon });
+        let v = if sim {
+            json!({ "id": fix.id, "lat": lat, "lon": lon, "sim": true })
+        } else {
+            json!({ "id": fix.id, "lat": lat, "lon": lon })
+        };
         h.push_back(fix);
         while h.front().is_some_and(|f| f.seen.elapsed() > HISTORY) {
             h.pop_front();
@@ -167,12 +175,20 @@ impl PosTracker {
         Some(v)
     }
 
-    /// Dimentica le posizioni viste (inizio e fine della simulazione di rotta: posizioni inventate
-    /// e vere non si mescolano).
-    pub fn clear(&self) {
-        let mut g = lk(&self.hist);
-        g.0.clear();
-        g.1 = 0;
+    /// La posizione di `ago_ms` fa può essere inventata: quella di allora era simulata, o una
+    /// posizione simulata è arrivata nei `ago_ms` + 10 s prima di adesso.
+    pub fn sim_at(&self, ago_ms: u64) -> bool {
+        let g = lk(&self.hist);
+        let ago = Duration::from_millis(ago_ms);
+        let recent = ago + Duration::from_secs(10);
+        g.0.iter()
+            .rev()
+            .any(|f| f.sim && f.seen.elapsed() <= recent)
+            || g.0
+                .iter()
+                .rev()
+                .find(|f| f.seen.elapsed() >= ago)
+                .is_some_and(|f| f.sim)
     }
 
     /// Ultima posizione e la sua età in ms.
@@ -2079,9 +2095,14 @@ pub async fn press_mob(app: &Onboard, b: Value) -> Value {
         |fid, p, ago| app.pos.find(fid, p, ago),
         now_ms(),
     );
-    // Durante la simulazione di rotta la posizione è inventata.
+    // Posizione inventata: simulazione di rotta accesa, una posizione simulata vista poco prima
+    // (o quella di allora), o lo schermo che dice di mostrare una posizione simulata.
     let route_sim = crate::routesim::active();
-    point.sim = app.simulated || route_sim;
+    let ago = b["pressedAgoMs"]
+        .as_u64()
+        .unwrap_or(0)
+        .min(MOB_LATE_MS * 100);
+    point.sim = app.simulated || route_sim || app.pos.sim_at(ago) || b["posSim"] == true;
     // Una posizione vecchia, incerta o simulata resta sulla carta, ma non diventa la destinazione.
     let dest_ok = point.pos.is_some()
         && !point.uncertain
@@ -2092,7 +2113,7 @@ pub async fn press_mob(app: &Onboard, b: Value) -> Value {
     let (state, kind, wait) = app.mob.press(point.clone(), &name, &id, dest_ok);
     publish_mob(app);
     // Un MOB ferma sempre la simulazione di rotta (la pressione resta, segnata come simulata).
-    if route_sim && crate::routesim::stop(&app.bus, Some(app)) {
+    if route_sim && crate::routesim::stop(&app.bus) {
         tracing::warn!("MOB premuto durante la simulazione di rotta: simulazione fermata");
     }
     if let Some(seq) = wait {
@@ -2291,7 +2312,7 @@ async fn anchor(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
     app.pos.poll(&app.bus);
     let cmd = match b["action"].as_str() {
         Some("drop") => {
-            if crate::routesim::active() {
+            if crate::routesim::active() || app.pos.sim_at(0) {
                 return err(
                     StatusCode::CONFLICT,
                     "Simulazione di rotta accesa: la posizione è inventata. Fermala prima di calare l'ancora",
@@ -3542,6 +3563,31 @@ mod tests {
     }
 
     #[test]
+    fn simulated_positions_stay_marked() {
+        let t = PosTracker::default();
+        let now = Instant::now();
+        let fix = |s: u64, sim| Fix {
+            id: format!("b-{s}"),
+            pos: LatLon { lat: 1.0, lon: 1.0 },
+            seen: now - Duration::from_secs(s),
+            sim,
+        };
+        t.hist
+            .lock()
+            .unwrap()
+            .0
+            .extend([fix(60, false), fix(30, true), fix(2, false)]);
+        // prova finita da 30 s, posizione vera da 2 s: vera
+        assert!(!t.sim_at(0));
+        // pressione di 25 s fa: allora c'era la posizione simulata
+        assert!(t.sim_at(25_000));
+        // una posizione simulata pochi secondi fa (stop appena dato): ancora sospetta
+        t.hist.lock().unwrap().0.push_back(fix(4, true));
+        t.hist.lock().unwrap().0.push_back(fix(1, false));
+        assert!(t.sim_at(0));
+    }
+
+    #[test]
     fn tracker_finds_by_id_and_not_after_press() {
         let t = PosTracker::default();
         let mut h = t.hist.lock().unwrap();
@@ -3550,16 +3596,19 @@ mod tests {
             id: "b-1".into(),
             pos: LatLon { lat: 1.0, lon: 1.0 },
             seen: now - Duration::from_secs(20),
+            sim: false,
         });
         h.0.push_back(Fix {
             id: "b-2".into(),
             pos: LatLon { lat: 2.0, lon: 2.0 },
             seen: now - Duration::from_secs(10),
+            sim: false,
         });
         h.0.push_back(Fix {
             id: "b-3".into(),
             pos: LatLon { lat: 1.0, lon: 1.0 },
             seen: now - Duration::from_secs(1),
+            sim: false,
         });
         drop(h);
         // per id

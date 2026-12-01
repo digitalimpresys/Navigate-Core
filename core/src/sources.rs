@@ -195,7 +195,11 @@ impl Input {
 }
 
 pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Input> {
-    let source = Source::new(&cfg.name, cfg.priority);
+    // La priorità 0 è riservata alla prova di rotta al tavolo (deve vincere su tutto).
+    if cfg.priority == 0 {
+        tracing::warn!("sorgente {}: priorità 0 riservata, uso 1", cfg.name);
+    }
+    let source = Source::new(&cfg.name, cfg.priority.max(1));
     if let SourceKind::Modem { device } = &cfg.kind {
         // Un solo modem guida la radio del nodo.
         let (link, tx_queue) = ModemLink::new();

@@ -321,17 +321,17 @@ export function createMap(container, opts = {}) {
   const pts = new Map();
   let pinch = null, moved = false, press = null;
   // Waypoint spostabile sotto il dito (entro 24 px): mai i punti MOB.
-  const movableAt = (x, y) => {
-    if (!opts.onMoveWaypoint) return null;
+  const wpAt = (x, y, movable) => {
     let best = null, bd = 24;
     for (const wp of data.wps) {
-      if (wp.mob || !Number.isFinite(wp.id)) continue;
+      if (movable && (wp.mob || !Number.isFinite(wp.id))) continue;
       const [px, py] = proj(wp.lat, wp.lon);
       const d = Math.hypot(px - x, py - y);
       if (d < bd) { bd = d; best = wp; }
     }
     return best;
   };
+  const movableAt = (x, y) => (opts.onMoveWaypoint ? wpAt(x, y, true) : null);
   const cancelDrag = () => { if (drag) { drag = null; dirty = true; } };
   cv.addEventListener('pointerdown', (e) => {
     cv.setPointerCapture(e.pointerId);
@@ -346,12 +346,19 @@ export function createMap(container, opts = {}) {
     clearTimeout(press);
     if (pts.size === 1) {
       const wp = movableAt(e.offsetX, e.offsetY);
-      if (wp) {
+      if (!wp && wpAt(e.offsetX, e.offsetY, false)?.mob) {
+        // Tenuto premuto su un punto MOB: niente (non si sposta e non si aggiunge un waypoint).
+      } else if (wp) {
         // Tenuto premuto su un waypoint: si solleva (non se ne aggiunge un altro).
         press = setTimeout(() => {
           if (moved || pts.size !== 1) return;
           moved = true;
-          drag = { id: wp.id, lat: wp.lat, lon: wp.lon, from: { lat: wp.lat, lon: wp.lon }, pid: e.pointerId };
+          // La carta si ferma (niente "segui la barca" sotto il dito) e il waypoint mantiene la
+          // distanza iniziale dal dito: senza muovere il dito non si sposta.
+          if (view.follow) setFollow(false);
+          const [wx, wy] = proj(wp.lat, wp.lon);
+          drag = { id: wp.id, lat: wp.lat, lon: wp.lon, from: { lat: wp.lat, lon: wp.lon }, pid: e.pointerId,
+            x0: e.offsetX, y0: e.offsetY, dx: wx - e.offsetX, dy: wy - e.offsetY, moved: false };
           try { navigator.vibrate?.(30); } catch { /* ignorato */ }
           dirty = true;
         }, 500);
@@ -366,7 +373,12 @@ export function createMap(container, opts = {}) {
     const dx = e.offsetX - p.x, dy = e.offsetY - p.y;
     if (drag) {
       // Il waypoint segue il dito; la carta resta ferma.
-      if (e.pointerId === drag.pid) { const ll = unproj(e.offsetX, e.offsetY); drag.lat = ll.lat; drag.lon = ll.lon; dirty = true; }
+      if (e.pointerId === drag.pid) {
+        if (!drag.moved && Math.hypot(e.offsetX - drag.x0, e.offsetY - drag.y0) < 10) return;
+        drag.moved = true;
+        const ll = unproj(e.offsetX + drag.dx, e.offsetY + drag.dy);
+        drag.lat = ll.lat; drag.lon = ll.lon; dirty = true;
+      }
       return;
     }
     if (pts.size === 1) {
@@ -394,9 +406,9 @@ export function createMap(container, opts = {}) {
       const d = drag;
       drag = null;
       dirty = true;
-      if (e.type === 'pointercancel') return;
-      const ll = unproj(e.offsetX, e.offsetY);
-      const to = { lat: Math.round(ll.lat * 1e6) / 1e6, lon: Math.round(ll.lon * 1e6) / 1e6 };
+      // Annullato, o dito mai mosso (almeno 10 px): niente da salvare.
+      if (e.type === 'pointercancel' || !d.moved) return;
+      const to = { lat: Math.round(d.lat * 1e6) / 1e6, lon: Math.round(d.lon * 1e6) / 1e6 };
       // Resta disegnato dove è stato posato finché i dati salvati non lo confermano (al più 30 s).
       placed = { id: d.id, ...to, until: Date.now() + 30000 };
       setTimeout(() => { if (placed && Date.now() >= placed.until) { placed = null; dirty = true; } }, 30100);
@@ -447,6 +459,7 @@ export function createMap(container, opts = {}) {
     /** Dati da disegnare: passa solo le chiavi che cambiano. */
     update(d) {
       Object.assign(data, d);
+      if (drag) { dirty = true; return; }   // durante lo spostamento la carta resta ferma
       if (placed && d.wps) {
         const w = d.wps.find((x) => x.id === placed.id);
         if (!w || (Math.abs(w.lat - placed.lat) < 1e-6 && Math.abs(w.lon - placed.lon) < 1e-6)) placed = null;

@@ -215,7 +215,10 @@ export function createRoutesView(root, { mapEl }) {
       trk.id = null; trk.pts = []; await syncTrack(); render();
     },
     tab: (t) => { tab = t; editRoute = null; render(); },
-    'sim-start': () => simCmd({ action: 'start', from: simPrefs.from, speedKn: simPrefs.speed, timeScale: simPrefs.scale }),
+    'sim-start': async () => {
+      if (!(await confirmBox('Avviare la prova di rotta? Per le prove al tavolo, a barca ferma: la posizione della barca diventa inventata su tutti gli schermi finché non la fermi, e il controllo collisioni non vale. Non parte se la barca si muove, con l\'ancora calata o con un MOB aperto.', 'Avvia prova'))) return;
+      simCmd({ action: 'start', from: simPrefs.from, speedKn: simPrefs.speed, timeScale: simPrefs.scale });
+    },
     'sim-pause': () => simCmd({ action: 'pause' }),
     'sim-resume': () => simCmd({ action: 'resume' }),
     'sim-stop': () => simCmd({ action: 'stop' }),
@@ -243,7 +246,7 @@ export function createRoutesView(root, { mapEl }) {
     const st = store.get('sim.route');
     const on = !!st?.active;
     const opt = (k, list, fmt) => `<select class="rt-select" data-sim="${k}">${list.map((v) => `<option value="${v}" ${String(simPrefs[k]) === String(v) ? 'selected' : ''}>${fmt(v)}</option>`).join('')}</select>`;
-    const state = !on ? 'spenta' : st.arrived ? 'arrivata all\'ultimo waypoint' : st.paused ? 'in pausa' : `in navigazione a ${st.speedKn} nodi${st.timeScale > 1 ? `, ${st.timeScale}×` : ''}`;
+    const state = !on ? 'spenta' : st.note ? `ferma: ${esc(st.note)}` : st.arrived ? 'arrivata all\'ultimo waypoint' : st.paused ? 'in pausa' : `in navigazione a ${st.speedKn} nodi${st.timeScale > 1 ? `, ${st.timeScale}×` : ''}`;
     return `<div class="rt-card${on ? ' dest' : ''}"><div class="rt-title">Prova rotta (simulazione)${on ? ' <span class="rt-tag">accesa</span>' : ''}</div>
       <div class="rt-sub">Per le prove al tavolo: una barca inventata segue la rotta attiva (o il waypoint scelto con Vai). Il GPS vero resta collegato ma non conta finché la prova è accesa. Prua, sbandamento e beccheggio restano quelli del giroscopio. La posizione inventata non va in aria via LoRa e non entra nella traccia. Si spegne da sola se il core riparte o se premi MOB.</div>
       <div class="rt-sub">Stato: <b>${state}</b></div>
@@ -352,7 +355,7 @@ export function createRoutesView(root, { mapEl }) {
     const p = own();
     const r = activeRoute();
     map.update({
-      own: p ? { lat: p.lat, lon: p.lon, heading: store.get('nav.heading'), cog: store.get('nav.cog'), sog: store.get('nav.sog'), stale: false } : null,
+      own: p ? { lat: p.lat, lon: p.lon, heading: store.get('nav.heading') ?? store.get('nav.headingMagnetic'), cog: store.get('nav.cog'), sog: store.get('nav.sog'), stale: false } : null,
       targets: store.get('ais.targets') || [],
       wps: ud.wps, dest: ud.dest,
       route: r ? routeWps(r) : [],
