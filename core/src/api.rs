@@ -57,6 +57,7 @@ async fn info(State(app): State<App>) -> Json<Value> {
         "name": "Navigate Core",
         "version": env!("CARGO_PKG_VERSION"),
         "simulator": app.simulator,
+        "routeSim": crate::routesim::active(),
         "sources": app.inputs.iter().map(|i| i.view()).collect::<Vec<_>>(),
     }))
 }

@@ -124,6 +124,15 @@ impl Bus {
         n
     }
 
+    /// Toglie i valori scritti da una sorgente (la simulazione spenta): il primo valore vero che
+    /// arriva li sostituisce subito, senza aspettare che scadano.
+    pub fn release(&self, src: &str) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|_, e| &*e.src != src);
+    }
+
     /// Valori ancora freschi, filtrati per sottoscrizione.
     pub fn snapshot(&self, filter: impl Fn(&str) -> bool) -> serde_json::Map<String, Value> {
         let now = now_ms();

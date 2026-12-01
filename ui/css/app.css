@@ -578,6 +578,8 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .dock-badge { position: absolute; top: 6px; right: 22px; min-width: 20px; height: 20px; border-radius: 10px; background: var(--bad); color: #fff; font: 700 12px/20px system-ui, sans-serif; font-style: normal; text-align: center; padding: 0 5px; }
 .rt-error { background: color-mix(in srgb, var(--bad) 20%, var(--panel)); border: 1px solid var(--bad); color: var(--text); border-radius: 14px; padding: 10px 14px; font-size: 14px; }
 .rt-error[hidden] { display: none; }
+.rt-undo { display: flex; align-items: center; gap: 10px; justify-content: space-between; background: var(--panel); border: 1px solid var(--accent); border-radius: 14px; padding: 8px 8px 8px 14px; font-size: 14px; }
+.rt-undo[hidden] { display: none; }
 .view-routes.rt-loading .rt-btns .set-btn, .view-routes.rt-loading .rt-actions .set-btn { opacity: 0.4; pointer-events: none; }
 .real-map[hidden] { display: none; }
 .side-title { font-size: 20px; margin: 4px 4px 0; }
@@ -655,3 +657,6 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .dlg-choices { display: grid; gap: 8px; margin-bottom: 14px; }
 .dlg-choices .set-btn { text-align: left; min-height: 48px; }
 .map-panel .map-canvas { border-radius: inherit; }
+.rt-sim-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0; font-size: 14px; }
+.rt-sim-row label { display: flex; flex-direction: column; gap: 4px; color: var(--muted, inherit); }
+.rt-select { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); min-height: 40px; }

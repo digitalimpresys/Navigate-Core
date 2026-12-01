@@ -13,7 +13,7 @@ const D2R = Math.PI / 180;
 const SILENCE_MS = 120000;
 const STALE_MS = 5000;       // senza notizie dal core per più di così: scollegato
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const PATHS = ['alarm.*', 'lora.alarm', 'nav.position', 'nav.fix', 'anchor.state'];
+const PATHS = ['alarm.*', 'lora.alarm', 'nav.position', 'nav.fix', 'anchor.state', 'sim.route'];
 
 // ---------- Suono (Web Audio: niente file) ----------
 let ac = null;
@@ -244,6 +244,13 @@ export function initSafety(opts = {}) {
     }
     const col = vals['lora.alarm'];
     if (col) out.push({ id: 'collision', level: 'bad', title: 'RISCHIO COLLISIONE', text: esc(col), btns: [['mute', 'Silenzia']] });
+    // Simulazione di rotta accesa: su ogni schermo, finché il core la pubblica.
+    const sr = vals['sim.route'];
+    if (sr?.active && ageMs('sim.route') < 5000) {
+      out.push({ id: 'routesim', level: 'info', title: 'SIMULAZIONE DI ROTTA',
+        text: `posizione <b>inventata</b> per le prove al tavolo, non usarla per navigare${sr.arrived ? ' · arrivata all\'ultimo waypoint' : sr.paused ? ' · in pausa' : ` · ${sr.speedKn} nodi${sr.timeScale > 1 ? `, ${sr.timeScale}× più veloce` : ''}`}`,
+        btns: [['routesim-stop', 'Ferma simulazione']] });
+    }
     return out;
   }
 
@@ -415,6 +422,9 @@ export function initSafety(opts = {}) {
     const k = b.dataset.alarm;
     if (k === 'mute') silenced[id] = Date.now() + SILENCE_MS;
     if (k === 'sound') audio();
+    if (k === 'routesim-stop' && core) {
+      await fetch(`${core.http}/api/v1/sim/route`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"stop"}', signal: AbortSignal.timeout(5000) }).catch(() => {});
+    }
     const mob = vals['alarm.mob'];
     // La pressione della riga: quella mostrata quando la riga è stata disegnata (non "la prima
     // persona di adesso", che dopo una chiusura può essere un'altra).

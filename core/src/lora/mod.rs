@@ -52,7 +52,7 @@ pub fn spawn_node_task(bus: Arc<Bus>, node: Arc<Mutex<Node>>) {
                     let sog = num("nav.sog").map(|v| v / KN).unwrap_or(0.0);
                     let cog = num("nav.cog").map(f64::to_degrees);
                     n.own.update(lat, lon, sog, cog, now);
-                    n.own.simulated = &*pos.src == crate::sim::SOURCE_NAME;
+                    n.own.simulated = crate::routesim::is_sim_source(&pos.src);
                     n.own.sats = fresh("sys.gnss.sats")
                         .and_then(|e| e.value.as_i64())
                         .unwrap_or(0);

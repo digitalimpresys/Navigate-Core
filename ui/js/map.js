@@ -55,7 +55,9 @@ const NO_MAP = '#7d8288';
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
 /**
- * opts.onFollowChange(on), opts.onTapWaypoint(id), opts.onLongPress({lat, lon})
+ * opts.onFollowChange(on), opts.onTapWaypoint(id), opts.onLongPress({lat, lon}),
+ * opts.onMoveWaypoint(id, {lat, lon}, from): se c'è, un waypoint (non MOB) tenuto premuto mezzo
+ * secondo si solleva, segue il dito e si posa dove il dito si alza; la carta intanto resta ferma.
  */
 export function createMap(container, opts = {}) {
   const cv = document.createElement('canvas');
@@ -72,6 +74,9 @@ export function createMap(container, opts = {}) {
   };
   const tiles = new Map();
   let dirty = true;
+  // Waypoint in spostamento (segue il dito) e appena posato (finché il salvataggio non torna).
+  let drag = null, placed = null;
+  const at = (p) => (drag && p.id === drag.id ? drag : placed && p.id === placed.id ? placed : p);
   let missing = 0;      // tasselli visibili che non sono arrivati
   let waiting = 0;      // tasselli visibili in attesa del loro turno per caricarsi
   // Si ridisegna ogni tanto anche da fermi, per riprovare i tasselli mancanti.
@@ -165,7 +170,7 @@ export function createMap(container, opts = {}) {
     const line = (pts, color, width, dash) => {
       if (pts.length < 2) return;
       c.beginPath();
-      pts.forEach((p, i) => { const [x, y] = proj(p.lat, p.lon); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+      pts.forEach((p, i) => { const q = at(p); const [x, y] = proj(q.lat, q.lon); i ? c.lineTo(x, y) : c.moveTo(x, y); });
       c.setLineDash(dash || []); c.strokeStyle = color; c.lineWidth = width; c.stroke(); c.setLineDash([]);
     };
 
@@ -175,7 +180,7 @@ export function createMap(container, opts = {}) {
     line(data.route, '#7b3fe4', 3, [10, 6]);
     // Linea verso la destinazione
     const dest = data.wps.find((p) => p.id === data.dest);
-    if (dest && data.own) line([data.own, dest], '#ff8a00', 2.5, [6, 6]);
+    if (dest && data.own) line([data.own, at(dest)], '#ff8a00', 2.5, [6, 6]);
 
     // Ancora: cerchio di guardia
     const a = data.anchor;
@@ -191,7 +196,8 @@ export function createMap(container, opts = {}) {
     }
 
     // Waypoint (MOB in rosso, ben visibile)
-    for (const p of data.wps) {
+    for (const p0 of data.wps) {
+      const p = { ...p0, ...(at(p0) !== p0 ? { lat: at(p0).lat, lon: at(p0).lon } : {}) };
       const [x, y] = proj(p.lat, p.lon);
       if (x < -50 || y < -50 || x > w + 50 || y > h + 50) continue;
       if (p.mob) {
@@ -200,6 +206,10 @@ export function createMap(container, opts = {}) {
         c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
         label(p.name, x + 20, y + 5, '#ffb3b3');
         continue;
+      }
+      if (drag && p.id === drag.id) {
+        c.beginPath(); c.arc(x, y, 22, 0, Math.PI * 2); c.fillStyle = 'rgba(255,210,63,0.25)'; c.fill();
+        c.lineWidth = 2; c.strokeStyle = '#ffd23f'; c.stroke();
       }
       c.beginPath(); c.arc(x, y, p.id === data.dest ? 9 : 7, 0, Math.PI * 2);
       c.fillStyle = p.id === data.dest ? '#ff8a00' : '#ffd23f'; c.fill();
@@ -310,8 +320,23 @@ export function createMap(container, opts = {}) {
   // ---- Tocco: trascina, pizzica, rotella, tocco su waypoint, pressione lunga ----
   const pts = new Map();
   let pinch = null, moved = false, press = null;
+  // Waypoint spostabile sotto il dito (entro 24 px): mai i punti MOB.
+  const movableAt = (x, y) => {
+    if (!opts.onMoveWaypoint) return null;
+    let best = null, bd = 24;
+    for (const wp of data.wps) {
+      if (wp.mob || !Number.isFinite(wp.id)) continue;
+      const [px, py] = proj(wp.lat, wp.lon);
+      const d = Math.hypot(px - x, py - y);
+      if (d < bd) { bd = d; best = wp; }
+    }
+    return best;
+  };
+  const cancelDrag = () => { if (drag) { drag = null; dirty = true; } };
   cv.addEventListener('pointerdown', (e) => {
     cv.setPointerCapture(e.pointerId);
+    // Un secondo dito mentre si sposta un waypoint: lo spostamento si annulla.
+    if (drag) { cancelDrag(); moved = true; clearTimeout(press); pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); return; }
     pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
     moved = false;
     if (pts.size === 2) {
@@ -320,13 +345,30 @@ export function createMap(container, opts = {}) {
     }
     clearTimeout(press);
     if (pts.size === 1) {
-      press = setTimeout(() => { if (!moved && pts.size === 1) { moved = true; opts.onLongPress?.(unproj(e.offsetX, e.offsetY)); } }, 700);
+      const wp = movableAt(e.offsetX, e.offsetY);
+      if (wp) {
+        // Tenuto premuto su un waypoint: si solleva (non se ne aggiunge un altro).
+        press = setTimeout(() => {
+          if (moved || pts.size !== 1) return;
+          moved = true;
+          drag = { id: wp.id, lat: wp.lat, lon: wp.lon, from: { lat: wp.lat, lon: wp.lon }, pid: e.pointerId };
+          try { navigator.vibrate?.(30); } catch { /* ignorato */ }
+          dirty = true;
+        }, 500);
+      } else {
+        press = setTimeout(() => { if (!moved && pts.size === 1) { moved = true; opts.onLongPress?.(unproj(e.offsetX, e.offsetY)); } }, 700);
+      }
     }
   });
   cv.addEventListener('pointermove', (e) => {
     const p = pts.get(e.pointerId);
     if (!p) return;
     const dx = e.offsetX - p.x, dy = e.offsetY - p.y;
+    if (drag) {
+      // Il waypoint segue il dito; la carta resta ferma.
+      if (e.pointerId === drag.pid) { const ll = unproj(e.offsetX, e.offsetY); drag.lat = ll.lat; drag.lon = ll.lon; dirty = true; }
+      return;
+    }
     if (pts.size === 1) {
       if (!moved && Math.hypot(dx, dy) < 6) return;
       moved = true;
@@ -348,6 +390,19 @@ export function createMap(container, opts = {}) {
     pts.delete(e.pointerId);
     clearTimeout(press);
     if (pts.size < 2) pinch = null;
+    if (drag && e.pointerId === drag.pid) {
+      const d = drag;
+      drag = null;
+      dirty = true;
+      if (e.type === 'pointercancel') return;
+      const ll = unproj(e.offsetX, e.offsetY);
+      const to = { lat: Math.round(ll.lat * 1e6) / 1e6, lon: Math.round(ll.lon * 1e6) / 1e6 };
+      // Resta disegnato dove è stato posato finché i dati salvati non lo confermano (al più 30 s).
+      placed = { id: d.id, ...to, until: Date.now() + 30000 };
+      setTimeout(() => { if (placed && Date.now() >= placed.until) { placed = null; dirty = true; } }, 30100);
+      opts.onMoveWaypoint(d.id, to, d.from);
+      return;
+    }
     if (p && !moved) {
       // Tocco: waypoint più vicino entro 24 px
       let best = null, bd = 24;
@@ -385,11 +440,17 @@ export function createMap(container, opts = {}) {
     centerPoint: () => ({ lat: view.lat, lon: view.lon }),
     setCrosshair: (on) => { view.crosshair = on; dirty = true; },
     setSource: setTileSource,
+    /** Toglie il waypoint appena posato (salvataggio non riuscito o annullato). */
+    clearPlaced: () => { placed = null; dirty = true; },
     source: () => src,
     redraw: () => { dirty = true; },
     /** Dati da disegnare: passa solo le chiavi che cambiano. */
     update(d) {
       Object.assign(data, d);
+      if (placed && d.wps) {
+        const w = d.wps.find((x) => x.id === placed.id);
+        if (!w || (Math.abs(w.lat - placed.lat) < 1e-6 && Math.abs(w.lon - placed.lon) < 1e-6)) placed = null;
+      }
       if (view.follow && data.own && Number.isFinite(data.own.lat)) { view.lat = data.own.lat; view.lon = data.own.lon; }
       dirty = true;
     },

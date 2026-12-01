@@ -82,7 +82,8 @@ $('#recenter').addEventListener('click', () => (realOn ? realMap.recenter() : ch
 // ---------- Collegamento dati ----------
 const bindings = {
   sog: () => fmt.knots(g('nav.sog')),
-  hdg: () => fmt.bearing(g('nav.heading')),
+  // Prua vera; se manca (giroscopio senza declinazione) quella magnetica, segnata con "M".
+  hdg: () => (Number.isFinite(g('nav.heading')) ? fmt.bearing(g('nav.heading')) : Number.isFinite(g('nav.headingMagnetic')) ? `${fmt.bearing(g('nav.headingMagnetic'))} M` : '—'),
   cog: () => fmt.bearing(g('nav.cog')),
   depth: () => fmt.meters(g('nav.depth')),
   tws: () => fmt.knots(g('wind.tws')),
@@ -112,10 +113,22 @@ const bound = [...document.querySelectorAll('[data-bind]')].map((el) => [el, bin
 const depthHist = [];
 const SHALLOW_ALARM_M = 5;
 
+// Sbandamento e beccheggio in gradi (rollio > 0 = sbandata a dritta, beccheggio > 0 = prua su).
+const tilt = (rad, pos, neg) => {
+  if (!Number.isFinite(rad)) return '—';
+  const d = Math.round(rad * 180 / Math.PI);
+  return d === 0 ? '0°' : `${Math.abs(d)}° ${d > 0 ? pos : neg}`;
+};
+const IMU_CAL = ['da tarare', 'scarsa', 'media', 'buona'];
 const INSTRUMENTS = [
   ['SOG', 'nodi', () => fmt.knots(g('nav.sog'))],
   ['STW', 'nodi', () => fmt.knots(g('nav.stw'))],
-  ['Prua', 'vera', () => fmt.bearing(g('nav.heading'))],
+  ['Prua', () => (Number.isFinite(g('nav.heading')) ? 'vera' : Number.isFinite(g('nav.headingMagnetic')) ? 'magnetica (manca la declinazione)' : 'vera'),
+    () => fmt.bearing(g('nav.heading') ?? g('nav.headingMagnetic'))],
+  ['Sbandamento', 'D = dritta · S = sinistra (giroscopio)', () => tilt(g('nav.roll'), 'D', 'S')],
+  ['Beccheggio', 'prua su / giù (giroscopio)', () => tilt(g('nav.pitch'), 'su', 'giù')],
+  ['Accostata', '°/min · D = verso dritta', () => { const r = g('nav.rateOfTurn'); return Number.isFinite(r) ? `${Math.abs(Math.round(r * 180 / Math.PI * 60))}° ${r >= 0 ? 'D' : 'S'}` : '—'; }],
+  ['Taratura giroscopio', '0 = da tarare · 3 = buona', () => { const c = g('sys.imu.calibration'); return Number.isInteger(c) && c >= 0 && c <= 3 ? `${c} · ${IMU_CAL[c]}` : '—'; }],
   ['COG', 'vera', () => fmt.bearing(g('nav.cog'))],
   ['Profondità', 'metri', () => fmt.meters(g('nav.depth'))],
   ['Vento reale', 'nodi', () => fmt.knots(g('wind.tws'))],
@@ -126,9 +139,11 @@ const INSTRUMENTS = [
   ['Temp. acqua', '°C', () => { const v = g('env.waterTemp'); return Number.isFinite(v) ? v.toFixed(1) : '—'; }],
   ['Pressione', 'hPa', () => { const v = g('env.pressure'); return Number.isFinite(v) ? (v / 100).toFixed(1) : '—'; }],
 ];
+const unitOf = (u) => (typeof u === 'function' ? u() : u);
 $('#inst-grid').innerHTML = INSTRUMENTS.map(([label, unit]) =>
-  `<div class="inst"><div class="t-label">${label}</div><div class="big">—</div><div class="unit">${unit}</div></div>`).join('');
+  `<div class="inst"><div class="t-label">${label}</div><div class="big">—</div><div class="unit">${unitOf(unit)}</div></div>`).join('');
 const instEls = [...document.querySelectorAll('#inst-grid .big')];
+const instUnits = [...document.querySelectorAll('#inst-grid .unit')];
 
 $('#energy-grid').innerHTML = `
   <div class="e-card"><h3>Batteria servizi</h3>
@@ -164,7 +179,8 @@ function render(msg) {
   }
   $('#tile-depth').classList.toggle('alarm', Number.isFinite(depth) && depth < SHALLOW_ALARM_M);
 
-  boat.update({ heading: g('nav.heading'), cog: g('nav.cog'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll') });
+  const hdgAny = g('nav.heading') ?? g('nav.headingMagnetic');
+  boat.update({ heading: hdgAny, cog: g('nav.cog'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll') });
 
   if (msg.values['sim.trackHistory']) chart.seedTrack(msg.values['sim.trackHistory']);
   const routeWps = g('route.active')?.waypoints;
@@ -194,7 +210,7 @@ function render(msg) {
     }
     const an = g('anchor.position');
     realMap.update({
-      own: p ? { lat: p.lat, lon: p.lon, heading: g('nav.heading'), cog: g('nav.cog'), sog: g('nav.sog') } : null,
+      own: p ? { lat: p.lat, lon: p.lon, heading: hdgAny, cog: g('nav.cog'), sog: g('nav.sog') } : null,
       targets: g('ais.targets') || [],
       wps, dest: next ? (routeWps ? next.index : 0) : null, route: routeWps || [],
       anchor: an ? { lat: an.lat, lon: an.lon, radius: g('anchor.radius') ?? 40, alarm: !!g('alarm.anchor') } : null,
@@ -206,7 +222,9 @@ function render(msg) {
     });
   }
 
+  setSimulated(g('sim.route')?.active ? 'sim' : baseSim);
   instEls.forEach((el, i) => { el.textContent = INSTRUMENTS[i][2](); });
+  instUnits.forEach((el, i) => { if (typeof INSTRUMENTS[i][1] === 'function') el.textContent = INSTRUMENTS[i][1](); });
 
   const cur = g('elec.battery.house.current');
   const solar = g('elec.solar.power');
@@ -226,6 +244,8 @@ function render(msg) {
 store.onUpdate(render);
 
 let coreBase = null;
+// Stato del simulatore NMEA (dal core); la simulazione di rotta si aggiunge quando è accesa.
+let baseSim = false;
 startDataSource(store.apply, (st) => {
   const chip = $('#sb-source');
   if (st.kind === 'mock') {
@@ -237,7 +257,8 @@ startDataSource(store.apply, (st) => {
   // simulator: true, false o null (non verificato: trattato come non reale e detto).
   const real = st.simulator === false;
   chart.setDemo(st.simulator === true);
-  setSimulated(st.simulator === true ? 'sim' : real ? false : 'unknown');
+  baseSim = st.simulator === true ? 'sim' : real ? false : 'unknown';
+  setSimulated(g('sim.route')?.active ? 'sim' : baseSim);
   // La carta inventata solo con il simulatore certo; se non si sa, carta vera con l'avviso.
   if (st.live) useRealMap(st.simulator !== true);
   if (st.live && !routesView) {

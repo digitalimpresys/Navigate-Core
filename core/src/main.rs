@@ -12,6 +12,7 @@ mod lora;
 mod navplotter_api;
 mod nmea0183;
 mod onboard;
+mod routesim;
 mod sim;
 mod sources;
 mod waypoints;
@@ -135,6 +136,8 @@ async fn main() {
         simulated: cfg.simulator.enabled,
     };
     onboard::spawn(onboard_app.clone());
+    // Simulazione lungo la rotta per le prove al tavolo: sempre spenta all'avvio.
+    routesim::spawn(bus.clone());
 
     let mut inputs = Vec::new();
     for s in &cfg.sources {
@@ -191,6 +194,7 @@ async fn main() {
     };
     let router = api::router(app, cfg.server.ui_dir.clone())
         .merge(navplotter_api::router(nav, tiles_dir))
+        .merge(routesim::router(onboard_app.clone()))
         .merge(onboard::router(onboard_app));
 
     let listener = match tokio::net::TcpListener::bind(&cfg.server.listen).await {

@@ -242,7 +242,8 @@ impl Node {
             self.last_second = now;
             let alarm = self.alarm();
             self.traffic.update(&self.own, &alarm, now);
-            if self.own.fix(now) && self.own.hdop < 5.0 {
+            // Le posizioni inventate (simulatore, simulazione di rotta) non entrano nella traccia.
+            if self.own.fix(now) && self.own.hdop < 5.0 && !self.own.simulated {
                 self.track.add(self.own.lat, self.own.lon, utc);
             }
             if let Err(e) = self.track.save(false) {

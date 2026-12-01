@@ -38,6 +38,7 @@ export function createRoutesView(root, { mapEl }) {
     onFollowChange: (on) => $('#rt-follow', root).classList.toggle('on', on),
     onTapWaypoint: (id) => { tab = 'wp'; render(); const el = $(`[data-wp="${id}"]`, root); el?.scrollIntoView({ block: 'nearest' }); el?.classList.add('flash'); setTimeout(() => el?.classList.remove('flash'), 1200); },
     onLongPress: (ll) => addWaypoint(ll),
+    onMoveWaypoint: (id, to, from) => moveWaypoint(id, to, from),
   });
   $('#rt-follow', root).classList.add('on');
   $('#rt-zoom-in', root).onclick = () => map.zoom(1);
@@ -45,7 +46,7 @@ export function createRoutesView(root, { mapEl }) {
   $('#rt-follow', root).onclick = () => map.recenter();
 
   // ---------- Dati del core ----------
-  const edit = (fn) => { if (!userdata.ready()) { notReady(); return; } userdata.edit(fn); };
+  const edit = (fn) => { if (!userdata.ready()) { notReady(); return Promise.resolve(false); } return userdata.edit(fn); };
   const notReady = () => showError('Waypoint e rotte non ancora caricati dal core: riprova tra poco.');
   let errTimer = null;
   function showError(msg) {
@@ -89,6 +90,34 @@ export function createRoutesView(root, { mapEl }) {
       u.wps.push({ id, name: (name || `WP${id}`).slice(0, 20), lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6) });
       u.nextId = id + 1;
     });
+  }
+  // Spostamento trascinando sulla carta. Si salva solo la posizione di quel waypoint, e solo se
+  // nel frattempo nessun altro schermo l'ha già spostato. I punti MOB non si spostano.
+  const undoEl = $('.rt-undo', root);
+  let undoTimer = null;
+  const same = (a, b) => Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lon - b.lon) < 1e-6;
+  const setPos = (id, to, from) => edit((u) => {
+    const q = byId(u.wps, id);
+    if (!q || q.mob) return false;
+    if (!same(q, from)) { showError(`${q.name} è stato cambiato su un altro schermo: spostamento non salvato.`); return false; }
+    q.lat = to.lat; q.lon = to.lon;
+  });
+  async function moveWaypoint(id, to, from) {
+    const p = byId(ud.wps, id);
+    if (!p || p.mob) { map.clearPlaced(); return; }
+    const r = activeRoute();
+    const inUse = ud.dest === id ? 'è la destinazione' : r && r.wps.includes(id) ? `fa parte della rotta seguita (${r.name})` : '';
+    if (inUse && !(await confirmBox(`Spostare ${p.name}? ${inUse[0].toUpperCase()}${inUse.slice(1)}: distanza e rotta da seguire cambiano.`, 'Sposta'))) { map.clearPlaced(); return; }
+    const ok = await setPos(id, to, from);
+    if (!ok) { map.clearPlaced(); return; }
+    const d = distBrg(from, to);
+    $('span', undoEl).textContent = `${p.name} spostato di ${d.nm < 0.1 ? `${Math.round(d.nm * 1852)} m` : `${fmtNm(d.nm)} NM`}`;
+    undoEl.hidden = false;
+    clearTimeout(undoTimer); undoTimer = setTimeout(() => { undoEl.hidden = true; }, 15000);
+    $('button', undoEl).onclick = async () => {
+      undoEl.hidden = true;
+      if (await setPos(id, from, to)) map.clearPlaced();
+    };
   }
   const activeRoute = () => ud.routes.find((r) => r.id === ud.route) || null;
   const routeWps = (r) => r.wps.map((id) => ud.wps.find((p) => p.id === id)).filter(Boolean);
@@ -186,7 +215,50 @@ export function createRoutesView(root, { mapEl }) {
       trk.id = null; trk.pts = []; await syncTrack(); render();
     },
     tab: (t) => { tab = t; editRoute = null; render(); },
+    'sim-start': () => simCmd({ action: 'start', from: simPrefs.from, speedKn: simPrefs.speed, timeScale: simPrefs.scale }),
+    'sim-pause': () => simCmd({ action: 'pause' }),
+    'sim-resume': () => simCmd({ action: 'resume' }),
+    'sim-stop': () => simCmd({ action: 'stop' }),
   };
+
+  // ---------- Simulazione di rotta (prove al tavolo) ----------
+  const simPrefs = { speed: 5, scale: 1, from: 'route' };
+  try { Object.assign(simPrefs, JSON.parse(localStorage.getItem('nc.simRoute') || '{}')); } catch { /* ignorato */ }
+  async function simCmd(body) {
+    try {
+      const r = await fetch('/api/v1/sim/route', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) showError(j.error || `Simulazione: errore ${r.status}`);
+    } catch { showError('Simulazione: il core non risponde.'); }
+    setTimeout(render, 400);
+  }
+  root.addEventListener('change', (e) => {
+    const k = e.target.dataset?.sim;
+    if (!k) return;
+    simPrefs[k] = k === 'from' ? e.target.value : +e.target.value;
+    try { localStorage.setItem('nc.simRoute', JSON.stringify(simPrefs)); } catch { /* ignorato */ }
+    if (store.get('sim.route')?.active && k !== 'from') simCmd({ action: 'set', speedKn: simPrefs.speed, timeScale: simPrefs.scale });
+  });
+  function renderSim() {
+    const st = store.get('sim.route');
+    const on = !!st?.active;
+    const opt = (k, list, fmt) => `<select class="rt-select" data-sim="${k}">${list.map((v) => `<option value="${v}" ${String(simPrefs[k]) === String(v) ? 'selected' : ''}>${fmt(v)}</option>`).join('')}</select>`;
+    const state = !on ? 'spenta' : st.arrived ? 'arrivata all\'ultimo waypoint' : st.paused ? 'in pausa' : `in navigazione a ${st.speedKn} nodi${st.timeScale > 1 ? `, ${st.timeScale}×` : ''}`;
+    return `<div class="rt-card${on ? ' dest' : ''}"><div class="rt-title">Prova rotta (simulazione)${on ? ' <span class="rt-tag">accesa</span>' : ''}</div>
+      <div class="rt-sub">Per le prove al tavolo: una barca inventata segue la rotta attiva (o il waypoint scelto con Vai). Il GPS vero resta collegato ma non conta finché la prova è accesa. Prua, sbandamento e beccheggio restano quelli del giroscopio. La posizione inventata non va in aria via LoRa e non entra nella traccia. Si spegne da sola se il core riparte o se premi MOB.</div>
+      <div class="rt-sub">Stato: <b>${state}</b></div>
+      <div class="rt-sim-row">
+        <label>Velocità ${opt('speed', [2, 4, 5, 6, 8, 12], (v) => `${v} nodi`)}</label>
+        <label>Tempo ${opt('scale', [1, 2, 5, 10], (v) => (v === 1 ? 'reale' : `${v}× più veloce`))}</label>
+        ${on ? '' : `<label>Partenza ${opt('from', ['route', 'boat'], (v) => (v === 'route' ? 'inizio della tappa' : 'posizione della barca'))}</label>`}
+      </div>
+      <div class="rt-btns">
+        ${on ? `${st.paused ? '<button class="set-btn primary" data-act="sim-resume">Riprendi</button>' : '<button class="set-btn" data-act="sim-pause">Pausa</button>'}
+          <button class="set-btn danger" data-act="sim-stop">Ferma</button>`
+          : `<button class="set-btn primary" data-act="sim-start" ${ud.dest === null ? 'disabled' : ''}>Avvia prova</button>`}
+      </div>
+      ${!on && ud.dest === null ? '<div class="rt-sub">Prima scegli una rotta con "Segui" (o un waypoint con "Vai").</div>' : ''}</div>`;
+  }
   root.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
@@ -216,7 +288,7 @@ export function createRoutesView(root, { mapEl }) {
         ? '<button class="set-btn primary" data-act="wp-center">Aggiungi al mirino</button><button class="set-btn" data-act="wp-cancel">Annulla</button>'
         : `<button class="set-btn primary" data-act="wp-center">+ Sulla carta</button><button class="set-btn" data-act="wp-here" ${o ? '' : 'disabled'}>+ Posizione barca</button>`}
       </div>
-      ${adding ? '<div class="rt-hint">Sposta la carta finché il mirino arancione è sul punto, poi tocca "Aggiungi al mirino".</div>' : '<div class="rt-hint">Tieni premuto sulla carta per aggiungere un waypoint in quel punto.</div>'}
+      ${adding ? '<div class="rt-hint">Sposta la carta finché il mirino arancione è sul punto, poi tocca "Aggiungi al mirino".</div>' : '<div class="rt-hint">Tieni premuto sulla carta per aggiungere un waypoint in quel punto. Tieni premuto un waypoint per spostarlo: segue il dito e si posa dove lo lasci (un secondo dito annulla).</div>'}
       ${ud.wps.length ? ud.wps.map(wpCard).join('') : '<div class="rt-empty">Nessun waypoint</div>'}`;
   }
   function renderRoutes() {
@@ -244,7 +316,8 @@ export function createRoutesView(root, { mapEl }) {
             <button class="set-btn" data-act="rt-rename" data-id="${x.id}">Rinomina</button>
             <button class="set-btn danger" data-act="rt-del" data-id="${x.id}">Elimina</button>
           </div></div>`;
-      }).join('') : '<div class="rt-empty">Nessuna rotta</div>'}`;
+      }).join('') : '<div class="rt-empty">Nessuna rotta</div>'}
+      ${renderSim()}`;
   }
   function renderTrack() {
     let nm = 0;

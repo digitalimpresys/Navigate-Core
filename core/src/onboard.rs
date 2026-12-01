@@ -167,6 +167,14 @@ impl PosTracker {
         Some(v)
     }
 
+    /// Dimentica le posizioni viste (inizio e fine della simulazione di rotta: posizioni inventate
+    /// e vere non si mescolano).
+    pub fn clear(&self) {
+        let mut g = lk(&self.hist);
+        g.0.clear();
+        g.1 = 0;
+    }
+
     /// Ultima posizione e la sua età in ms.
     pub fn get(&self) -> Option<(LatLon, u64)> {
         self.at(0)
@@ -1317,6 +1325,11 @@ impl MobStore {
         }
     }
 
+    /// C'è almeno una pressione MOB aperta (anche da decidere)?
+    pub fn any_open(&self) -> bool {
+        lk(&self.st).mob().is_some()
+    }
+
     #[cfg(test)]
     pub fn get(&self) -> Option<Mob> {
         lk(&self.st).mob()
@@ -2066,7 +2079,9 @@ pub async fn press_mob(app: &Onboard, b: Value) -> Value {
         |fid, p, ago| app.pos.find(fid, p, ago),
         now_ms(),
     );
-    point.sim = app.simulated;
+    // Durante la simulazione di rotta la posizione è inventata.
+    let route_sim = crate::routesim::active();
+    point.sim = app.simulated || route_sim;
     // Una posizione vecchia, incerta o simulata resta sulla carta, ma non diventa la destinazione.
     let dest_ok = point.pos.is_some()
         && !point.uncertain
@@ -2076,6 +2091,10 @@ pub async fn press_mob(app: &Onboard, b: Value) -> Value {
     // a parte: qui niente che possa aspettare il file dei waypoint.
     let (state, kind, wait) = app.mob.press(point.clone(), &name, &id, dest_ok);
     publish_mob(app);
+    // Un MOB ferma sempre la simulazione di rotta (la pressione resta, segnata come simulata).
+    if route_sim && crate::routesim::stop(&app.bus, Some(app)) {
+        tracing::warn!("MOB premuto durante la simulazione di rotta: simulazione fermata");
+    }
     if let Some(seq) = wait {
         wait_written(app, seq, 2000).await;
     }
@@ -2272,6 +2291,12 @@ async fn anchor(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
     app.pos.poll(&app.bus);
     let cmd = match b["action"].as_str() {
         Some("drop") => {
+            if crate::routesim::active() {
+                return err(
+                    StatusCode::CONFLICT,
+                    "Simulazione di rotta accesa: la posizione è inventata. Fermala prima di calare l'ancora",
+                );
+            }
             let Some((pos, _)) = app.pos.get().filter(|(_, age)| *age <= FRESH_MS) else {
                 return err(StatusCode::CONFLICT, "Nessuna posizione GPS");
             };
