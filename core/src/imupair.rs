@@ -152,6 +152,12 @@ fn now_ms() -> u64 {
     crate::bus::now_ms()
 }
 
+/// Quando è partito il core: lo schermo capisce che i numeri delle operazioni sono ripartiti.
+fn boot_ms() -> u64 {
+    static BOOT: OnceLock<u64> = OnceLock::new();
+    *BOOT.get_or_init(now_ms)
+}
+
 fn dir() -> Option<PathBuf> {
     DIR.get().cloned().flatten()
 }
@@ -168,6 +174,7 @@ fn prev_path() -> Option<PathBuf> {
 /// la Heltec risponde.
 pub fn init(data_dir: Option<&PathBuf>) {
     let _ = DIR.set(data_dir.cloned());
+    boot_ms();
     let mut s = st();
     if let Some(p) = pending_path() {
         match read_pending(&p) {
@@ -291,8 +298,14 @@ pub fn on_ready(text: &str) {
 
 /// Durante un cambio le frasi del giroscopio non vanno sugli schermi (potrebbe essere quello
 /// di un'altra barca).
+/// Anche con un ripristino in sospeso o il file rovinato: la Heltec potrebbe essersi agganciata
+/// da sola a un giroscopio estraneo.
 pub fn hold() -> bool {
-    BUSY.load(Ordering::SeqCst)
+    if BUSY.load(Ordering::SeqCst) {
+        return true;
+    }
+    let s = st();
+    s.restore.is_some() || s.corrupt
 }
 
 /// Una frase del giroscopio valida (checksum e campi buoni) è arrivata.
@@ -509,10 +522,15 @@ async fn clear_pending() -> Result<(), String> {
     Ok(())
 }
 
-fn save_undo(old: Option<&str>) {
+async fn save_undo(old: Option<&str>) {
     st().undo = old.map(str::to_string);
     if let Some(p) = prev_path() {
-        crate::bgwrite::write(p, json!({ "undoMac": old }).to_string().into_bytes());
+        let body = json!({ "undoMac": old }).to_string();
+        if let Err(e) = blocking(move || crate::onboard::write_atomic(&p, &body)).await {
+            tracing::warn!(
+                "giroscopio: non riesco a salvare il MAC di prima per 'torna indietro': {e}"
+            );
+        }
     }
 }
 
@@ -649,7 +667,9 @@ async fn confirm_new(old: Option<String>, new: String) {
     let cancelled = CANCEL.load(Ordering::SeqCst);
     if confirmed && data && !cancelled {
         if let Err(e) = clear_pending().await {
-            // al riavvio il vecchio file rimetterebbe il giroscopio di prima: lo si dice
+            // Nessun ripristino adesso (il nuovo è buono); al riavvio il vecchio file
+            // rimetterebbe il giroscopio di prima: lo si dice.
+            st().restore = None;
             return finish(
                 false,
                 format!(
@@ -657,7 +677,7 @@ async fn confirm_new(old: Option<String>, new: String) {
                 ),
             );
         }
-        save_undo(old.as_deref());
+        save_undo(old.as_deref()).await;
         return finish(
             true,
             format!("Associato il giroscopio {new}. Montaggio da verificare con la prova"),
@@ -674,7 +694,7 @@ async fn confirm_new(old: Option<String>, new: String) {
         Some(old) => back_to(&old, &why).await,
         None => {
             // Non c'era niente da rimettere: resta il nuovo.
-            save_undo(None);
+            save_undo(None).await;
             finish(
                 false,
                 format!(
@@ -693,8 +713,11 @@ async fn run_mac(new: String) {
             "La Heltec non risponde a IMU?: niente cambiato".into(),
         );
     };
-    let old = st0.mac;
-    if old.as_deref() == Some(&new) {
+    // Con il file rovinato il MAC attuale della Heltec può essere un estraneo agganciato da solo:
+    // non è "quello di prima" (niente ripristino verso di lui, l'avviso resta fino alla conferma).
+    let corrupt = st().corrupt;
+    let old = if corrupt { None } else { st0.mac };
+    if !corrupt && old.as_deref() == Some(&new) {
         let _ = clear_pending().await; // anche un file rovinato è risolto
         return finish(
             true,
@@ -741,6 +764,7 @@ fn state_json() -> Value {
     let link = linked();
     let s = st();
     json!({
+        "boot": boot_ms(),
         "connected": link,
         "version": s.version,
         "supported": s.version.as_deref().is_some_and(version_ok),
@@ -1098,6 +1122,42 @@ mod tests {
         assert!(st().restore.is_none(), "{:?}", st().message);
         assert_eq!(mac_of(&f).as_deref(), Some(OLD));
         assert_eq!(read_pending(&pending), Ok(None));
+
+        // 10b. file rovinato: la Heltec si è agganciata da sola a un estraneo
+        const FOREIGN: &str = "aa:aa:aa:aa:aa:01";
+        st().corrupt = true;
+        f.lock().unwrap().mac = Some(FOREIGN.into());
+        power(&f, &[FOREIGN]);
+        assert!(hold());
+        assert_eq!(
+            crate::imu::set_mount(Json(json!({ "verified": true })))
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(cmd(json!({ "action": "pair" })).await, StatusCode::CONFLICT);
+        // il MAC giusto a mano, ma la Heltec non risponde: l'estraneo non diventa "quello di prima"
+        f.lock().unwrap().deaf = true;
+        assert_eq!(
+            cmd(json!({ "action": "mac", "mac": OLD })).await,
+            StatusCode::OK
+        );
+        let (ok, msg) = done().await;
+        assert!(!ok, "{msg}");
+        assert!(st().corrupt && st().restore.is_none());
+        assert!(hold());
+        // riprova con la Heltec che risponde e il giroscopio giusto acceso
+        f.lock().unwrap().deaf = false;
+        power(&f, &[OLD]);
+        assert_eq!(
+            cmd(json!({ "action": "mac", "mac": OLD })).await,
+            StatusCode::OK
+        );
+        let (ok, msg) = done().await;
+        assert!(ok, "{msg}");
+        assert!(!st().corrupt && !hold());
+        assert_eq!(mac_of(&f).as_deref(), Some(OLD));
+        power(&f, &[]);
 
         // 11. nessun giroscopio associato: l'automatico è rifiutato (resterebbe aperto)
         f.lock().unwrap().mac = None;

@@ -145,7 +145,16 @@ fn update(cur: Mount, b: &Value) -> Result<Mount, &'static str> {
     Ok(m)
 }
 
-async fn set_mount(Json(b): Json<Value>) -> Response {
+pub(crate) async fn set_mount(Json(b): Json<Value>) -> Response {
+    // Mentre si cambia giroscopio (o un cambio è in sospeso) non si conferma il montaggio:
+    // varrebbe per un giroscopio diverso.
+    if b["verified"] == true && crate::imupair::hold() {
+        return (
+            axum::http::StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "error": "Cambio di giroscopio in corso: conferma il montaggio dopo" })),
+        )
+            .into_response();
+    }
     let mut g = lk();
     let m = match update(g.unwrap_or_default(), &b) {
         Ok(m) => m,

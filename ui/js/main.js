@@ -365,7 +365,10 @@ async function loadPair(refresh = false) {
       : await fetch(`${coreBase}/api/v1/imu/pair`, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     const j = await r.json();
     const before = gp?.atMs;
+    const boot = gp?.boot;
     gp = j.state ?? j;
+    // Core ripartito: i numeri delle operazioni ricominciano da zero.
+    if (boot && gp.boot !== boot) gpOp = 0;
     // Giroscopio cambiato: il montaggio è tornato "da verificare".
     if (gp.ok === true && gp.atMs !== before) loadImu();
     if (gpErr.startsWith('Annullamento') && !gp.busy) gpErr = '';
