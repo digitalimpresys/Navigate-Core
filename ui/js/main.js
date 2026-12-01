@@ -64,7 +64,7 @@ const boat = createBoat($('#boat-stage'));
 const heel = createHeel($('#heel'));
 const highway = createHighway($('#lp-highway'));
 const radar = createRadar($('#lp-radar'));
-createPager($('#left-pager'), () => { highway.draw(); radar.draw(); });
+createPager($('#left-pager'), (i) => { highway.setVisible(i === 1); radar.setVisible(i === 2); });
 const chart = createChart($('#chart'), {
   onFollowChange: (on) => $('#recenter').classList.toggle('on', on),
 });
@@ -190,7 +190,7 @@ function render(msg) {
 
   const hdgAny = g('nav.heading') ?? g('nav.headingMagnetic');
   boat.update({ heading: hdgAny, cog: g('nav.cog'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll') });
-  heel.update(g('nav.roll'), imuMount && !imuMount.verified ? ' · da verificare' : '');
+  heel.update(g('nav.roll'), imuMount?.verified === true ? '' : 'montaggio da verificare', imuMount?.verified === true);
   {
     // Direzione di riferimento per strada e radar: in prova di rotta la rotta simulata (la prua
     // del giroscopio è quella vera, ferma al tavolo); altrimenti la prua, poi il COG.

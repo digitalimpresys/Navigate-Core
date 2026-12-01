@@ -6,7 +6,8 @@ const NM = 1852;
 const ONLY_LORA = 'Solo barche LoRa · non è un radar: vuoto non vuol dire mare libero';
 const noteHtml = (label, info) => `<div>${label ? `<b>${esc(label)}</b>${info ? ' · ' : ''}` : ''}${esc(info)}</div><div class="lp-warn">${ONLY_LORA}</div>`;
 /** Barca ferma (o quasi): la rotta non dice dove guarda. */
-const still = (t) => !(Number.isFinite(t.sog) && t.sog > 0.3);
+const STILL_MS = 0.3;
+const still = (t) => !(Number.isFinite(t.sog) && t.sog > STILL_MS);
 const D2R = Math.PI / 180;
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const css = (name, fb) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
@@ -21,10 +22,23 @@ function relative(own, hdgRad, t) {
 
 /** Colore e stato di una barca: allarme (rosso), in avvicinamento stretto (arancio), altre. */
 function threat(t) {
-  if (t.ageS > 90) return { col: 'rgba(160,170,180,.6)', tag: `dato di ${Math.round(t.ageS / 60)} min fa` };
-  if (t.alarm) return { col: '#ff4d4d', tag: 'ALLARME' };
+  const old = t.ageS > 90 ? `dato di ${Math.max(1, Math.round(t.ageS / 60))} min fa` : '';
+  const tag = (a) => [a, old].filter(Boolean).join(' · ');
+  if (t.alarm) return { col: '#ff4d4d', tag: tag('ALLARME'), alarm: true };
+  if (old) return { col: 'rgba(160,170,180,.6)', tag: old };
   if (t.cpaValid && t.tcpa > 0 && t.tcpa < 1800 && t.cpa < 0.5) return { col: '#ff9f1a', tag: 'si avvicina' };
   return { col: css('--text-2', '#9aa4b2'), tag: '' };
+}
+
+/** Disegno alla prossima occasione utile, solo se la schermata è quella mostrata. */
+function painter(fn) {
+  let visible = false, queued = false;
+  const run = () => { queued = false; if (visible && !document.hidden) fn(); };
+  return {
+    request() { if (visible && !queued) { queued = true; requestAnimationFrame(run); } },
+    set visible(v) { visible = v; if (v) this.request(); },
+    get visible() { return visible; },
+  };
 }
 
 function fmtNm(m) {
@@ -47,7 +61,7 @@ export function createHeel(el) {
   const PY = 70, R = 62; // perno (chiglia) e raggio della scala
   const pt = (r, a) => { const t = a * D2R; return [+(Math.sin(t) * r).toFixed(1), +(PY - Math.cos(t) * r).toFixed(1)]; };
   const arc = (r, a0, a1) => { const [x0, y0] = pt(r, a0), [x1, y1] = pt(r, a1); return `M${x0},${y0} A${r},${r} 0 0 1 ${x1},${y1}`; };
-  el.innerHTML = `<svg viewBox="-100 -6 200 100" class="heel-svg" aria-label="Sbandamento">
+  el.innerHTML = `<svg viewBox="-100 -6 200 112" class="heel-svg" aria-label="Sbandamento">
     <path class="heel-arc" d="${arc(R, -45, 45)}"/>
     ${[-40, -30, -20, -10, 0, 10, 20, 30, 40].map((a) => {
       const [x1, y1] = pt(R, a), [x2, y2] = pt(R - (a % 20 === 0 ? 9 : 5), a);
@@ -62,24 +76,30 @@ export function createHeel(el) {
       <path class="heel-hull" d="M-24,56 Q-22,68 0,72 Q22,68 24,56 Z"/>
     </g>
     <text class="heel-val" id="heel-val" x="0" y="88">—</text>
+    <text class="heel-note" id="heel-note" x="0" y="104"></text>
   </svg>`;
-  const boatG = el.querySelector('#heel-boat'), val = el.querySelector('#heel-val');
-  let shown = 0, target = 0;
-  (function frame() {
+  const boatG = el.querySelector('#heel-boat'), val = el.querySelector('#heel-val'), noteEl = el.querySelector('#heel-note');
+  let shown = 0, target = 0, running = false;
+  function frame() {
     shown += (target - shown) * 0.15;
+    if (Math.abs(target - shown) < 0.05) shown = target;
     const a = Math.max(-45, Math.min(45, shown));
     // + = sbandata a dritta: vista da poppa la barca ruota in senso orario
     boatG.setAttribute('transform', `rotate(${a.toFixed(2)} 0 ${PY})`);
-    requestAnimationFrame(frame);
-  })();
+    running = shown !== target && !document.hidden;
+    if (running) requestAnimationFrame(frame);
+  }
+  const kick = () => { if (!running) { running = true; requestAnimationFrame(frame); } };
   return {
-    update(rollRad, note = '') {
-      if (!Number.isFinite(rollRad)) { target = 0; val.textContent = 'sbandamento —'; el.classList.add('off'); return; }
+    /** note: riga sotto il valore; verified: solo con il montaggio verificato si colora l'avviso. */
+    update(rollRad, note = '', verified = true) {
+      noteEl.textContent = note;
+      if (!Number.isFinite(rollRad)) { target = 0; kick(); val.textContent = 'sbandamento —'; el.classList.add('off'); el.classList.remove('warn'); return; }
       el.classList.remove('off');
       const d = rollRad / D2R;
-      target = d;
-      val.textContent = (Math.abs(d) < 0.5 ? 'dritta 0°' : `${Math.round(Math.abs(d))}° ${d > 0 ? 'a dritta' : 'a sinistra'}`) + note;
-      el.classList.toggle('warn', Math.abs(d) >= 25);
+      if (target !== d) { target = d; kick(); }
+      val.textContent = Math.abs(d) < 0.5 ? 'in piano 0°' : `${Math.round(Math.abs(d))}° ${d > 0 ? 'a dritta' : 'a sinistra'}`;
+      el.classList.toggle('warn', verified && Math.abs(d) >= 25);
     },
   };
 }
@@ -132,44 +152,59 @@ export function createHighway(el) {
 
     if (!data) { note.innerHTML = noteHtml('', 'nessuna posizione o direzione della barca'); return; }
     const { own, hdg, targets } = data;
-    let behind = 0, far = 0;
-    const list = [];
+    // Ogni barca si conta: davanti e visibile, oltre 2 NM, dietro, oppure fuori dai lati (freccia sul bordo).
+    let behind = 0, far = 0, side = 0;
+    const alarmsOut = [];
+    const list = [], edges = [];
     for (const t of targets) {
       if (!Number.isFinite(t.lat)) continue;
       const r = relative(own, hdg, t);
-      if (r.fwd < -CAM * 0.4) { behind++; continue; }
-      if (r.fwd > AHEAD || Math.abs(r.side) > HALF * 3) { far++; continue; }
-      list.push({ t, r });
+      const th = threat(t);
+      if (r.fwd > AHEAD) { far++; if (th.alarm) alarmsOut.push(`${t.name || '?'} oltre 2 NM`); continue; }
+      const [x, y] = P(r.fwd, r.side);
+      const sz = Math.max(10, 80 * scale(r.fwd));
+      if (r.fwd < 0 && y + sz * 0.3 > h) { behind++; if (th.alarm) alarmsOut.push(`${t.name || '?'} dietro`); continue; }
+      if (x - sz * 0.6 < 0 || x + sz * 0.6 > w || y + sz * 0.3 > h) {
+        side++; edges.push({ t, r, th, left: x < cx, y: Math.min(h - 24, Math.max(hz + 14, y)) });
+        if (th.alarm) alarmsOut.push(`${t.name || '?'} ${x < cx ? 'a sinistra' : 'a dritta'}`);
+        continue;
+      }
+      list.push({ t, r, th, x, y, s: sz });
     }
     // dal più lontano al più vicino
     list.sort((a, b) => b.r.fwd - a.r.fwd);
-    for (const { t, r } of list) {
-      const [x, y] = P(r.fwd, r.side);
-      const k = scale(r.fwd);
-      const s = Math.max(10, 80 * k);
-      const th = threat(t);
+    for (const { t, th, r, x, y, s } of list) {
       // ombra sull'acqua
       c.fillStyle = 'rgba(0,0,0,.35)';
-      c.beginPath(); c.ellipse(x, y + s * 0.12, s * 0.75, s * 0.22, 0, 0, Math.PI * 2); c.fill();
-      // scafo visto da poppa/prua, inclinato secondo la sua rotta rispetto alla nostra
-      const rel = ((t.cog ?? 0) - hdg);
-      c.save(); c.translate(x, y);
+      c.beginPath(); c.ellipse(x, y + s * 0.05, s * 0.6, s * 0.2, 0, 0, Math.PI * 2); c.fill();
+      // scafo visto dall'alto e schiacciato dalla prospettiva: la prua dice dove va rispetto a noi
+      const rel = (t.cog ?? 0) - hdg;
+      c.save(); c.translate(x, y - s * 0.1); c.scale(1, 0.45);
       c.fillStyle = th.col; c.globalAlpha = t.sim ? 0.7 : 1;
-      if (still(t)) {
-        c.beginPath(); c.arc(0, -s * 0.2, s * 0.28, 0, Math.PI * 2); c.fill(); c.restore();
-      } else {
       c.beginPath();
-      c.moveTo(-s * 0.5, -s * 0.15); c.quadraticCurveTo(0, s * 0.18, s * 0.5, -s * 0.15);
-      c.lineTo(s * 0.32, s * 0.05); c.quadraticCurveTo(0, s * 0.16, -s * 0.32, s * 0.05); c.closePath(); c.fill();
-      c.strokeStyle = th.col; c.lineWidth = Math.max(1, s * 0.05);
-      c.beginPath(); c.moveTo(0, -s * 0.15); c.lineTo(Math.sin(rel) * s * 0.1, -s * 0.95); c.stroke();
-      c.globalAlpha = 1;
-      c.restore();
+      if (still(t)) c.arc(0, 0, s * 0.3, 0, Math.PI * 2);
+      else {
+        c.rotate(rel);
+        const L = s * 0.55, B = s * 0.2;
+        c.moveTo(0, -L); c.quadraticCurveTo(B * 1.2, -L * 0.2, B, L * 0.8); c.lineTo(-B, L * 0.8); c.quadraticCurveTo(-B * 1.2, -L * 0.2, 0, -L);
       }
+      c.fill();
+      c.restore();
       c.fillStyle = css('--text', '#fff'); c.textAlign = 'center'; c.font = `${Math.round(Math.max(11, Math.min(15, s * 0.3)))}px system-ui`;
-      c.fillText(`${t.name || '?'}${t.sim ? ' (sim)' : ''}`, x, y - s - 6);
+      const ly = Math.max(hz + 14, y - s * 0.45 - 16);
+      c.fillText(`${t.name || '?'}${t.sim ? ' (sim)' : ''}`, x, ly);
       c.fillStyle = th.col; c.font = '11px system-ui';
-      c.fillText(`${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, x, y - s + 7);
+      c.fillText(`${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, x, ly + 13);
+    }
+    // barche fuori dai lati: freccia sul bordo con nome e distanza
+    for (const { t, r, th, left, y } of edges) {
+      const ex = left ? 6 : w - 6, dir = left ? 1 : -1;
+      c.fillStyle = th.col;
+      c.beginPath(); c.moveTo(ex, y); c.lineTo(ex + dir * 14, y - 9); c.lineTo(ex + dir * 14, y + 9); c.closePath(); c.fill();
+      c.textAlign = left ? 'left' : 'right'; c.font = '12px system-ui'; c.fillStyle = css('--text', '#fff');
+      c.fillText(`${t.name || '?'}${t.sim ? ' (sim)' : ''}`, ex + dir * 18, y - 1);
+      c.fillStyle = th.col; c.font = '11px system-ui';
+      c.fillText(`${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, ex + dir * 18, y + 12);
     }
     // la nostra barca, vista da poppa
     const ox = cx, oy = by + 2, s = Math.min(70, w * 0.14);
@@ -180,12 +215,14 @@ export function createHighway(el) {
     c.lineTo(ox + s * 0.3, oy + s * 0.06); c.quadraticCurveTo(ox, oy + s * 0.16, ox - s * 0.3, oy + s * 0.06); c.closePath(); c.fill();
     c.strokeStyle = css('--accent', '#3ea6ff'); c.lineWidth = 3;
     c.beginPath(); c.moveTo(ox, oy - s * 0.1); c.lineTo(ox, oy - s * 0.9); c.stroke();
-    note.innerHTML = noteHtml(data.label, [list.length ? '' : 'nessuna barca davanti entro 2 NM', behind ? `${behind} dietro` : '', far ? `${far} fuori dalla strada` : ''].filter(Boolean).join(' · '));
+    const info = [list.length || edges.length ? '' : 'nessuna barca davanti entro 2 NM', side ? `${side} ai lati` : '', behind ? `${behind} dietro` : '', far ? `${far} oltre 2 NM` : ''].filter(Boolean).join(' · ');
+    note.innerHTML = (alarmsOut.length ? `<div class="lp-alarm">ALLARME fuori vista: ${esc(alarmsOut.join(', '))}</div>` : '') + noteHtml(data.label, info);
   }
-  new ResizeObserver(draw).observe(cv);
+  const p = painter(draw);
+  new ResizeObserver(() => p.request()).observe(cv);
   return {
-    update(d) { data = d; if (el.offsetParent) draw(); },
-    draw,
+    update(d) { data = d; p.request(); },
+    setVisible(v) { p.visible = v; },
   };
 }
 
@@ -205,7 +242,7 @@ export function createRadar(el) {
       if (i === RANGES.length - 1) mode = 'auto'; else range = RANGES[i + 1];
     }
     try { localStorage.setItem('nc.radar.range', mode === 'auto' ? 'auto' : String(range)); } catch { /* niente */ }
-    draw();
+    if (visible) draw(performance.now());
   });
 
   function draw(now = performance.now()) {
@@ -249,14 +286,15 @@ export function createRadar(el) {
 
     // barche
     let out = 0;
+    const alarmsOut = [];
     for (const { t, r } of rel) {
       const d = r.dist * px;
-      if (d > R) { out++; continue; }
+      if (d > R) { out++; if (t.alarm) alarmsOut.push(t.name || '?'); continue; }
       const x = cx + r.side * px, y = cy - r.fwd * px;
       const th = threat(t);
       const heading = (t.cog ?? 0) - data.hdg;
       // vettore: dove sarà fra 6 minuti
-      if (Number.isFinite(t.sog) && t.sog > 0.1) {
+      if (!still(t)) {
         const L = t.sog * 360 * px;
         c.save(); c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.clip();
         c.strokeStyle = th.col; c.lineWidth = 1.5;
@@ -283,10 +321,20 @@ export function createRadar(el) {
     c.beginPath(); c.moveTo(cx, cy - 12); c.lineTo(cx + 7, cy + 9); c.lineTo(cx, cy + 5); c.lineTo(cx - 7, cy + 9); c.closePath(); c.fill();
     const info = !data ? 'nessuna posizione o direzione della barca' : [rel.length ? '' : 'nessuna barca sentita via LoRa', out ? `${out} fuori portata` : ''].filter(Boolean).join(' · ');
     const html = noteHtml(data ? data.label || 'prua in alto' : '', info);
-    if (note.dataset.h !== html) { note.innerHTML = html; note.dataset.h = html; }
+    const full = (alarmsOut.length ? `<div class="lp-alarm">ALLARME fuori portata: ${esc(alarmsOut.join(', '))}</div>` : '') + html;
+    if (note.dataset.h !== full) { note.innerHTML = full; note.dataset.h = full; }
   }
-  (function loop(now) { if (el.offsetParent) draw(now); requestAnimationFrame(loop); })(performance.now());
-  return { update(d) { data = d; }, draw };
+  // La spazzata è solo estetica: 12 disegni al secondo bastano, e solo con la schermata in vista.
+  let visible = false, timer = null;
+  const tick = () => { if (!document.hidden) draw(performance.now()); };
+  return {
+    update(d) { data = d; },
+    setVisible(v) {
+      visible = v;
+      if (visible && !timer) { tick(); timer = setInterval(tick, 83); }
+      if (!visible && timer) { clearInterval(timer); timer = null; }
+    },
+  };
 }
 
 // ---------- Scorrimento fra le schermate ----------
