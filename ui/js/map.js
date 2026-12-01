@@ -86,7 +86,8 @@ export function createMap(container, opts = {}) {
     if (!e) {
       // Poche immagini in caricamento alla volta, ognuna con un limite di tempo: le connessioni
       // del browser restano libere per il resto (MOB, ancora, waypoint).
-      if (loadingTiles >= MAX_LOADING) { missing++; return null; }
+      // in attesa del suo turno: non è "mancante" (niente avviso), arriverà
+      if (loadingTiles >= MAX_LOADING) return null;
       loadingTiles++;
       e = { img: new Image(), ok: false, bad: false, t: Date.now() };
       let done = false;

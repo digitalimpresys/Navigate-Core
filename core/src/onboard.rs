@@ -569,6 +569,8 @@ struct LogState {
     closed: HashSet<String>,
     /// conferme di chiusura lette o scritte, in ordine: (avvio, id)
     close_log: Vec<(String, Vec<String>)>,
+    /// id riaperti per prudenza (chiusi, ma con una riga rovinata o mancante dopo nello stesso avvio)
+    prudent: HashSet<String>,
     /// chiusure chieste in questo avvio
     reqs: Vec<CloseReq>,
     /// righe che non valgono (numero di riga da 1; 0 = il file era illeggibile), da confermare
@@ -687,7 +689,9 @@ impl LogState {
             for (e, ids) in &self.close_log {
                 if e == ep {
                     for i in ids {
-                        self.closed.remove(i);
+                        if self.closed.remove(i) {
+                            self.prudent.insert(i.clone());
+                        }
                     }
                 }
             }
@@ -1344,6 +1348,13 @@ impl MobStore {
         v["closing"] = json!(st.closing());
         v["linking"] = json!(st.linking());
         v["reopening"] = json!(st.reopening());
+        let mut prudent: Vec<&String> = st
+            .prudent
+            .iter()
+            .filter(|i| !st.closed.contains(*i))
+            .collect();
+        prudent.sort();
+        v["prudentReopen"] = json!(prudent);
         // la scelta in attesa per ogni pressione: "other" o l'id della pressione "stessa di"
         v["linkingTo"] = json!(
             st.linking()
@@ -2062,7 +2073,10 @@ pub async fn press_mob(app: &Onboard, b: Value) -> Value {
     }
     let saved = app.mob.saved(&id);
     if matches!(kind, Press::Repeated | Press::AlreadyClosed) {
-        return json!({ "ok": true, "id": id, "first": false, "repeated": true, "saved": saved,
+        // Stesso `first` della prima risposta per questo id (la stessa pressione arriva per due
+        // strade, WebSocket e HTTP, e lo schermo usa la risposta che arriva prima).
+        let first = kind == Press::Repeated && state.as_ref().is_some_and(|m| m.first().id == id);
+        return json!({ "ok": true, "id": id, "first": first, "repeated": true, "saved": saved,
                        "closed": kind == Press::AlreadyClosed,
                        "mob": state.map(|m| m.to_json()) });
     }
@@ -2773,6 +2787,8 @@ mod tests {
         let s2 = MobStore::new(Some(&d));
         assert!(s2.unknown());
         assert_eq!(s2.get().unwrap().ids(), ids(&[A, B]));
+        // lo schermo sa che sono riaperte per prudenza
+        assert_eq!(s2.alarm()["prudentReopen"], json!([A, B]));
     }
 
     #[test]
@@ -3015,6 +3031,34 @@ mod tests {
         let wps = n["wps"].as_array().unwrap();
         assert_eq!(wps.len(), 1);
         assert_eq!(wps[0]["mobId"], json!(A));
+    }
+
+    #[tokio::test]
+    async fn the_same_press_twice_gives_the_same_first() {
+        let app = Onboard {
+            bus: Arc::new(Bus::new(Default::default())),
+            userdata: UserStore::new(None),
+            anchor: AnchorStore::new(None),
+            mob: MobStore::new(None),
+            pos: Default::default(),
+            simulated: false,
+        };
+        let body = json!({ "id": A, "pressedAgoMs": 0, "lat": 43.7, "lon": 10.3, "fixAgeMs": 0 });
+        let r1 = press_mob(&app, body.clone()).await;
+        let r2 = press_mob(&app, body).await;
+        assert_eq!(
+            (r1["first"].clone(), r2["first"].clone()),
+            (json!(true), json!(true))
+        );
+        assert_eq!(r2["repeated"], json!(true));
+        // una seconda pressione (altro id) non è la prima, nemmeno ripetuta
+        let b2 = json!({ "id": B, "pressedAgoMs": 0 });
+        let r3 = press_mob(&app, b2.clone()).await;
+        let r4 = press_mob(&app, b2).await;
+        assert_eq!(
+            (r3["first"].clone(), r4["first"].clone()),
+            (json!(false), json!(false))
+        );
     }
 
     #[test]

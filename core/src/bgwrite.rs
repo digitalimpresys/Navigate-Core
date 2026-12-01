@@ -12,6 +12,8 @@ use std::time::Duration;
 static PENDING: Mutex<Option<HashMap<PathBuf, Vec<u8>>>> = Mutex::new(None);
 static WAKE: Condvar = Condvar::new();
 static START: Once = Once::new();
+/// ultimo errore per file (per non ripeterlo nel registro)
+static ERRORS: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
 
 fn pending() -> std::sync::MutexGuard<'static, Option<HashMap<PathBuf, Vec<u8>>>> {
     PENDING.lock().unwrap_or_else(|e| e.into_inner())
@@ -51,8 +53,26 @@ fn run() {
         for (p, b) in todo {
             let tmp = p.with_extension("tmp");
             let r = std::fs::write(&tmp, &b).and_then(|_| std::fs::rename(&tmp, &p));
-            if let Err(e) = r {
-                tracing::warn!("{}: {e} (riprovo)", p.display());
+            // Nel registro solo quando l'errore compare, cambia o finisce (non a ogni tentativo).
+            let msg = r.as_ref().err().map(|e| e.to_string());
+            let mut errs = ERRORS.lock().unwrap_or_else(|e| e.into_inner());
+            let last = errs.get_or_insert_with(HashMap::new);
+            if last.get(&p) != msg.as_ref() {
+                match &msg {
+                    Some(e) => tracing::warn!("{}: {e} (riprovo ogni 5 s)", p.display()),
+                    None => tracing::info!("{}: di nuovo salvato", p.display()),
+                }
+                match &msg {
+                    Some(e) => {
+                        last.insert(p.clone(), e.clone());
+                    }
+                    None => {
+                        last.remove(&p);
+                    }
+                }
+            }
+            drop(errs);
+            if r.is_err() {
                 failed = true;
                 // si rimette, se nel frattempo non ne è arrivata una più nuova
                 pending()

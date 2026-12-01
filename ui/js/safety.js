@@ -157,6 +157,8 @@ export function initSafety(opts = {}) {
       const closing = new Set(mob.closing || []);
       const linking = new Set(mob.linking || []);
       const reopening = new Set(mob.reopening || []);
+      const prudent = new Set(mob.prudentReopen || []);
+      const prudentText = ' · <b>RIAPERTO PER PRUDENZA</b>: era stato chiuso, ma una riga del registro di quell\'avvio del core è rovinata o mancante; controlla a bordo e, se la persona è a bordo, chiudi di nuovo';
       const personOf = (id) => mob.persons.find((x) => (x.ids || []).includes(id));
       // La scelta davvero in attesa: "altra persona" o "stessa persona" (di quale).
       const saving = (id) => {
@@ -199,6 +201,7 @@ export function initSafety(opts = {}) {
         text += pointText(x);
         if (x.ids.length > 1) text += ` · ${x.ids.length} pressioni per questa persona`;
         if (x.ids.some((id) => reopening.has(id))) text += reopenText;
+        if (x.ids.some((id) => prudent.has(id))) text += prudentText;
         const isClosing = x.ids.every((id) => closing.has(id));
         if (isClosing) text += ' · <b>chiusura in corso</b> (non ancora salvata: l\'allarme resta finché non lo è)';
         // L'id della riga contiene quello della persona: se una persona sparisce, la riga (e i suoi
@@ -218,6 +221,7 @@ export function initSafety(opts = {}) {
           text += linking.has(o.id) ? saving(o.id)
             : ' · è <b>un\'altra persona</b> in acqua? Finché non lo decidi conta come possibile persona e il MOB non si può chiudere';
           if (reopening.has(o.id)) text += reopenText;
+          if (prudent.has(o.id)) text += prudentText;
           out.push({ id: `mobq-${o.id}`, pid: o.id, point: o, sound: 'mob', level: 'mob', title: 'PRESSIONE MOB DA DECIDERE', text,
             btns: [hasPt ? ['show', 'Mostra'] : null, ['mob-other', 'Altra persona'], ['mob-same', 'Stessa persona'], ['mute', 'Silenzia']].filter(Boolean) });
         } else if (o.person === 'same') {
