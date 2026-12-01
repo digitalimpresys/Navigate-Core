@@ -331,14 +331,31 @@ export function initSafety(opts = {}) {
       list.push({ id: 'sound', level: 'info', title: 'SUONO BLOCCATO', text: 'tocca lo schermo per attivare il suono degli allarmi', btns: [['sound', 'Attiva suono']] });
     }
     bar.hidden = !list.length;
-    bar.innerHTML = list.map((a) => {
+    // Righe aggiornate al loro posto, senza ricrearle: un pulsante che si sta toccando resta lo
+    // stesso elemento (il tocco non si perde) e lo scorrimento della barra non salta.
+    const rows = new Map([...bar.children].map((el) => [el.dataset.id, el]));
+    let prev = null;
+    for (const a of list) {
       const muted = silenced[a.id] > now;
       const stale = off && a.id !== 'offline' && a.id !== 'sound' && !a.id.startsWith('mobp-') && a.id !== 'mob-bad';
-      return `<div class="alarm alarm-${a.level}${stale ? ' alarm-stale' : ''}" data-id="${esc(a.id)}">
-        <div class="alarm-text"><span class="alarm-title">${a.title}</span> ${a.text}${stale ? ' <span class="alarm-muted">· non aggiornato</span>' : ''}${muted ? ' <span class="alarm-muted">· suono silenziato</span>' : ''}</div>
-        <div class="alarm-btns">${a.btns.filter(([k]) => !(k === 'mute' && muted)).map(([k, l]) => `<button class="set-btn" data-alarm="${k}">${l}</button>`).join('')}</div>
-      </div>`;
-    }).join('');
+      const cls = `alarm alarm-${a.level}${stale ? ' alarm-stale' : ''}`;
+      const text = `<span class="alarm-title">${a.title}</span> ${a.text}${stale ? ' <span class="alarm-muted">· non aggiornato</span>' : ''}${muted ? ' <span class="alarm-muted">· suono silenziato</span>' : ''}`;
+      const btns = a.btns.filter(([k]) => !(k === 'mute' && muted)).map(([k, l]) => `<button class="set-btn" data-alarm="${k}">${l}</button>`).join('');
+      let el = rows.get(a.id);
+      rows.delete(a.id);
+      if (!el) {
+        el = document.createElement('div');
+        el.dataset.id = a.id;
+        el.innerHTML = '<div class="alarm-text"></div><div class="alarm-btns"></div>';
+      }
+      if (el.className !== cls) el.className = cls;
+      if (el._text !== text) { el.firstElementChild.innerHTML = text; el._text = text; }
+      if (el._btns !== btns) { el.lastElementChild.innerHTML = btns; el._btns = btns; }
+      const want = prev ? prev.nextElementSibling : bar.firstElementChild;
+      if (want !== el) bar.insertBefore(el, want);
+      prev = el;
+    }
+    for (const el of rows.values()) el.remove();
     document.body.classList.toggle('mob-active', list.some((a) => a.id === 'mob'));
     for (const a of list) {
       const s = SOUNDS[a.sound || a.id];

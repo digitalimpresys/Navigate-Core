@@ -48,7 +48,7 @@ impl UserStore {
                 Err(e) => Err(e),
             },
             None => {
-                let s = self.mem.lock().unwrap().clone();
+                let s = self.mem.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 Ok(if s.is_empty() { "{}".into() } else { s })
             }
         }
@@ -61,7 +61,7 @@ impl UserStore {
         &self,
         f: impl FnOnce(&mut Value) -> Option<R>,
     ) -> std::io::Result<Option<(Value, R)>> {
-        let _g = self.edit.lock().unwrap();
+        let _g = self.edit.lock().unwrap_or_else(|e| e.into_inner());
         let parsed = self.load().and_then(|text| {
             let v =
                 serde_json::from_str::<Value>(&text).map_err(|_| bad_data("JSON non valido"))?;
@@ -117,7 +117,7 @@ impl UserStore {
         match &self.path {
             Some(p) => crate::onboard::write_atomic(p, text),
             None => {
-                *self.mem.lock().unwrap() = text.to_string();
+                *self.mem.lock().unwrap_or_else(|e| e.into_inner()) = text.to_string();
                 Ok(())
             }
         }
@@ -256,12 +256,28 @@ pub fn compute(ud: &Value, pos: LatLon) -> (Vec<(&'static str, Value)>, Option<V
 
 /// Ogni secondo: posizione fresca dal bus → valori di navigazione sul bus.
 pub fn spawn(bus: Arc<Bus>, store: Arc<UserStore>) {
-    tokio::spawn(async move {
+    // Un processo a parte: legge e scrive il file dei waypoint, che può essere lento, senza
+    // fermare i processi del server.
+    std::thread::Builder::new()
+        .name("navigazione".into())
+        .spawn(move || {
+            loop {
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    nav_loop(&bus, &store)
+                }));
+                tracing::error!("navigazione ferma ({r:?}): riparte");
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        })
+        .expect("processo di navigazione");
+}
+
+fn nav_loop(bus: &Arc<Bus>, store: &Arc<UserStore>) {
+    {
         // Sotto le sorgenti NMEA (un plotter con RMB vince), sopra il derivato.
         let src = Source::new("navigazione", 20);
-        let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
-            tick.tick().await;
+            std::thread::sleep(Duration::from_secs(1));
             let Some(ud) = store
                 .load()
                 .ok()
@@ -297,7 +313,7 @@ pub fn spawn(bus: Arc<Bus>, store: Arc<UserStore>) {
                 bus.publish(&src, out);
             }
         }
-    });
+    }
 }
 
 #[cfg(test)]

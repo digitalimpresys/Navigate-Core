@@ -91,8 +91,35 @@ async fn config_post(State(app): State<NavApp>, RawQuery(q): RawQuery, body: Byt
     no_store(reply)
 }
 
+/// Le richieste che leggono o scrivono il file dei waypoint girano fuori dai processi del server
+/// (un disco lento non ferma il resto, come MOB e allarmi), al massimo poche alla volta.
+static USERDATA_IO: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+async fn userdata_io<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Response> {
+    let busy = || {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(
+                json!({ "ok": false, "error": "waypoint e rotte occupati (disco lento): riprova" }),
+            ),
+        )
+            .into_response()
+    };
+    let Ok(_permit) = USERDATA_IO.try_acquire() else {
+        return Err(busy());
+    };
+    tokio::task::spawn_blocking(f).await.map_err(|_| busy())
+}
+
 async fn userdata_get(State(app): State<NavApp>) -> Response {
-    let body = match app.userdata.load() {
+    let store = app.userdata.clone();
+    let r = match userdata_io(move || store.load()).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let body = match r {
         Ok(b) => b,
         Err(e) => {
             return (
@@ -112,6 +139,62 @@ async fn userdata_get(State(app): State<NavApp>) -> Response {
         .into_response()
 }
 
+/// Ciò che il core tiene da sé nei waypoint, qualunque cosa mandi chi salva: le pressioni MOB che
+/// hanno già avuto il loro waypoint (unione delle due liste: un waypoint MOB tolto a mano non
+/// ricompare) e, per chi salva senza `rev` (app vecchie che non conoscono i MOB), i waypoint MOB
+/// che mancano (li toglie il core quando il MOB si chiude).
+pub fn keep_core_fields(cur: &Value, new: &mut Value, with_rev: bool) {
+    let mut done: Vec<Value> = new["mobWpDone"].as_array().cloned().unwrap_or_default();
+    for i in cur["mobWpDone"].as_array().into_iter().flatten() {
+        if i.is_string() && !done.contains(i) {
+            done.push(i.clone());
+        }
+    }
+    done.retain(|i| i.is_string());
+    if !done.is_empty() {
+        new["mobWpDone"] = json!(done);
+    }
+    if with_rev {
+        return;
+    }
+    let missing: Vec<Value> = cur["wps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|w| w["mob"] == true && w["mobId"].is_string())
+        .filter(|w| {
+            !new["wps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|n| n["mobId"] == w["mobId"])
+        })
+        .cloned()
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    if !new["wps"].is_array() {
+        new["wps"] = json!([]);
+    }
+    let taken = |id: &Value, wps: &[Value]| wps.iter().any(|n| n["id"] == *id);
+    for mut w in missing {
+        let wps = new["wps"].as_array().unwrap();
+        if taken(&w["id"], wps) {
+            // id già usato da un altro waypoint: uno nuovo
+            let next = wps
+                .iter()
+                .filter_map(|n| n["id"].as_u64())
+                .max()
+                .unwrap_or(0)
+                + 1;
+            w["id"] = json!(next.max(new["nextId"].as_u64().unwrap_or(1)));
+            new["nextId"] = json!(w["id"].as_u64().unwrap() + 1);
+        }
+        new["wps"].as_array_mut().unwrap().push(w);
+    }
+}
+
 async fn userdata_post(State(app): State<NavApp>, body: Bytes) -> Response {
     if body.is_empty() || body.len() > USERDATA_MAX || body[0] != b'{' {
         return bad();
@@ -124,21 +207,26 @@ async fn userdata_post(State(app): State<NavApp>, body: Bytes) -> Response {
     }
     // Chi manda `rev` (la plancia) salva solo se nel frattempo nessuno ha cambiato i dati;
     // chi non lo manda (web app NavPlotter, app Android) sovrascrive come sui nodi ESP32.
-    let r = app.userdata.update(|cur| {
-        if let Some(rev) = new.get("rev")
-            && rev.as_u64() != Some(cur["rev"].as_u64().unwrap_or(0))
-        {
-            return None;
-        }
-        let mut new = new;
-        // Le pressioni MOB che hanno già avuto il loro waypoint restano annotate anche se chi
-        // salva non conosce il campo: un waypoint MOB tolto a mano non ricompare.
-        if new.get("mobWpDone").is_none() && !cur["mobWpDone"].is_null() {
-            new["mobWpDone"] = cur["mobWpDone"].clone();
-        }
-        *cur = new;
-        Some(())
-    });
+    let store = app.userdata.clone();
+    let r = userdata_io(move || {
+        store.update(|cur| {
+            let with_rev = new.get("rev").is_some();
+            if let Some(rev) = new.get("rev")
+                && rev.as_u64() != Some(cur["rev"].as_u64().unwrap_or(0))
+            {
+                return None;
+            }
+            let mut new = new;
+            keep_core_fields(cur, &mut new, with_rev);
+            *cur = new;
+            Some(())
+        })
+    })
+    .await;
+    let r = match r {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
     match r {
         Ok(Some((ud, ()))) => no_store(json!({ "ok": true, "rev": ud["rev"] })),
         Ok(None) => (
