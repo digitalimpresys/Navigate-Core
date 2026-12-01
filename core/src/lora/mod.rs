@@ -87,7 +87,10 @@ pub fn spawn_node_task(bus: Arc<Bus>, node: Arc<Mutex<Node>>) {
                         .filter(|t| !t.stale(now))
                         .map(|t| {
                             json!({ "mmsi": t.id, "name": t.name, "lat": t.lat, "lon": t.lon,
-                                    "cog": t.cog.to_radians(), "sog": t.sog * KN, "alarm": t.alarm })
+                                    "cog": t.cog.to_radians(), "sog": t.sog * KN, "alarm": t.alarm,
+                                    "sim": t.simulated, "cpaValid": t.cpa_valid,
+                                    "cpa": t.cpa_nm, "tcpa": t.tcpa_s,
+                                    "ageS": (now - t.last_seen).max(0.0).round() })
                         })
                         .collect();
                     let alarm = n.traffic.alarm_active.then(|| n.traffic.alarm_name.clone());

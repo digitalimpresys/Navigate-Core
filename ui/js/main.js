@@ -14,6 +14,7 @@ import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
 import * as userdata from './userdata.js';
 import { confirmBox } from './dialogs.js';
+import { createHeel, createHighway, createRadar, createPager } from './navviews.js';
 const hms = (t) => new Date(t).toLocaleTimeString('it-IT');
 
 const $ = (s) => document.querySelector(s);
@@ -60,6 +61,10 @@ tick(); setInterval(tick, 10000);
 
 // ---------- Barca e carta ----------
 const boat = createBoat($('#boat-stage'));
+const heel = createHeel($('#heel'));
+const highway = createHighway($('#lp-highway'));
+const radar = createRadar($('#lp-radar'));
+createPager($('#left-pager'), () => { highway.draw(); radar.draw(); });
 const chart = createChart($('#chart'), {
   onFollowChange: (on) => $('#recenter').classList.toggle('on', on),
 });
@@ -185,6 +190,26 @@ function render(msg) {
 
   const hdgAny = g('nav.heading') ?? g('nav.headingMagnetic');
   boat.update({ heading: hdgAny, cog: g('nav.cog'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll') });
+  heel.update(g('nav.roll'), imuMount && !imuMount.verified ? ' · da verificare' : '');
+  {
+    // Direzione di riferimento per strada e radar: in prova di rotta la rotta simulata (la prua
+    // del giroscopio è quella vera, ferma al tavolo); altrimenti la prua, poi il COG.
+    const own = g('nav.position'), cog = g('nav.cog'), sog = g('nav.sog');
+    const simOn = g('sim.route')?.active || own?.sim === true;
+    let ref = null, label = '';
+    if (simOn && Number.isFinite(cog)) { ref = cog; label = 'SIMULAZIONE · rotta simulata in alto'; }
+    else if (Number.isFinite(g('nav.heading'))) ref = g('nav.heading');
+    else if (Number.isFinite(g('nav.headingMagnetic'))) { ref = g('nav.headingMagnetic'); label = 'prua magnetica (senza declinazione)'; }
+    else if (Number.isFinite(cog) && Number.isFinite(sog) && sog > 0.5 * 0.514444) { ref = cog; label = 'rotta (COG) in alto: manca la prua'; }
+    const ok = own && Number.isFinite(own.lat);
+    const targets = g('ais.targets') || [];
+    radar.update(ok && ref !== null ? { own, hdg: ref, label, targets } : null);
+    // La strada va dove va la barca: in moto il COG, da ferma la stessa direzione del radar.
+    const moving = Number.isFinite(cog) && Number.isFinite(sog) && sog > 0.5 * 0.514444;
+    const road = simOn || !moving ? ref : cog;
+    const roadLabel = simOn ? label : moving ? 'rotta (COG) in alto' : label || 'prua in alto (barca ferma)';
+    highway.update(ok && road !== null ? { own, hdg: road, label: roadLabel, targets } : null);
+  }
 
   if (msg.values['sim.trackHistory']) chart.seedTrack(msg.values['sim.trackHistory']);
   const routeWps = g('route.active')?.waypoints;

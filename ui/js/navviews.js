@@ -1,0 +1,319 @@
+// Pannello sinistro della Navigazione: indicatore di sbandamento e tre schermate da scorrere
+// (bussola con la barca, "strada" in prospettiva con le barche davanti, radar prua in alto).
+// Le barche sono quelle sentite via LoRa (`ais.targets`). Grafica originale del progetto.
+
+const NM = 1852;
+const ONLY_LORA = 'Solo barche LoRa · non è un radar: vuoto non vuol dire mare libero';
+const noteHtml = (label, info) => `<div>${label ? `<b>${esc(label)}</b>${info ? ' · ' : ''}` : ''}${esc(info)}</div><div class="lp-warn">${ONLY_LORA}</div>`;
+/** Barca ferma (o quasi): la rotta non dice dove guarda. */
+const still = (t) => !(Number.isFinite(t.sog) && t.sog > 0.3);
+const D2R = Math.PI / 180;
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const css = (name, fb) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
+
+/** Posizione di una barca rispetto alla nostra: avanti (m, lungo la prua) e di lato (m, + = dritta). */
+function relative(own, hdgRad, t) {
+  const dy = (t.lat - own.lat) * 111320;
+  const dx = (t.lon - own.lon) * 111320 * Math.cos(own.lat * D2R);
+  const c = Math.cos(hdgRad), s = Math.sin(hdgRad);
+  return { fwd: dy * c + dx * s, side: dx * c - dy * s, dist: Math.hypot(dx, dy) };
+}
+
+/** Colore e stato di una barca: allarme (rosso), in avvicinamento stretto (arancio), altre. */
+function threat(t) {
+  if (t.ageS > 90) return { col: 'rgba(160,170,180,.6)', tag: `dato di ${Math.round(t.ageS / 60)} min fa` };
+  if (t.alarm) return { col: '#ff4d4d', tag: 'ALLARME' };
+  if (t.cpaValid && t.tcpa > 0 && t.tcpa < 1800 && t.cpa < 0.5) return { col: '#ff9f1a', tag: 'si avvicina' };
+  return { col: css('--text-2', '#9aa4b2'), tag: '' };
+}
+
+function fmtNm(m) {
+  const nm = m / NM;
+  return nm < 0.1 ? `${Math.round(m)} m` : `${nm.toFixed(nm < 10 ? 2 : 1)} NM`;
+}
+
+function fitCanvas(cv) {
+  const r = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const c = cv.getContext('2d');
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { c, w: r.width, h: r.height };
+}
+
+// ---------- Sbandamento ----------
+export function createHeel(el) {
+  const PY = 70, R = 62; // perno (chiglia) e raggio della scala
+  const pt = (r, a) => { const t = a * D2R; return [+(Math.sin(t) * r).toFixed(1), +(PY - Math.cos(t) * r).toFixed(1)]; };
+  const arc = (r, a0, a1) => { const [x0, y0] = pt(r, a0), [x1, y1] = pt(r, a1); return `M${x0},${y0} A${r},${r} 0 0 1 ${x1},${y1}`; };
+  el.innerHTML = `<svg viewBox="-100 -6 200 100" class="heel-svg" aria-label="Sbandamento">
+    <path class="heel-arc" d="${arc(R, -45, 45)}"/>
+    ${[-40, -30, -20, -10, 0, 10, 20, 30, 40].map((a) => {
+      const [x1, y1] = pt(R, a), [x2, y2] = pt(R - (a % 20 === 0 ? 9 : 5), a);
+      const [xn, yn] = pt(R + 9, a);
+      return `<line class="heel-tick${a === 0 ? ' zero' : ''}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`
+        + (a && a % 20 === 0 ? `<text class="heel-num" x="${xn}" y="${yn + 3}">${Math.abs(a)}</text>` : '');
+    }).join('')}
+    <text class="heel-side" x="-62" y="72">S</text><text class="heel-side" x="62" y="72">D</text>
+    <g class="heel-boat" id="heel-boat">
+      <line class="heel-mast" x1="0" y1="58" x2="0" y2="16"/>
+      <path class="heel-needle" d="M0,9 l-5,9 h10 z"/>
+      <path class="heel-hull" d="M-24,56 Q-22,68 0,72 Q22,68 24,56 Z"/>
+    </g>
+    <text class="heel-val" id="heel-val" x="0" y="88">—</text>
+  </svg>`;
+  const boatG = el.querySelector('#heel-boat'), val = el.querySelector('#heel-val');
+  let shown = 0, target = 0;
+  (function frame() {
+    shown += (target - shown) * 0.15;
+    const a = Math.max(-45, Math.min(45, shown));
+    // + = sbandata a dritta: vista da poppa la barca ruota in senso orario
+    boatG.setAttribute('transform', `rotate(${a.toFixed(2)} 0 ${PY})`);
+    requestAnimationFrame(frame);
+  })();
+  return {
+    update(rollRad, note = '') {
+      if (!Number.isFinite(rollRad)) { target = 0; val.textContent = 'sbandamento —'; el.classList.add('off'); return; }
+      el.classList.remove('off');
+      const d = rollRad / D2R;
+      target = d;
+      val.textContent = (Math.abs(d) < 0.5 ? 'dritta 0°' : `${Math.round(Math.abs(d))}° ${d > 0 ? 'a dritta' : 'a sinistra'}`) + note;
+      el.classList.toggle('warn', Math.abs(d) >= 25);
+    },
+  };
+}
+
+// ---------- Strada (prospettiva in avanti) ----------
+export function createHighway(el) {
+  el.innerHTML = `<canvas class="lp-canvas"></canvas>
+    <div class="lp-note" id="hw-note"></div>`;
+  const cv = el.querySelector('canvas'), note = el.querySelector('#hw-note');
+  const AHEAD = 2 * NM;  // quanto si vede davanti
+  const CAM = 0.35 * NM; // la "macchina fotografica" sta dietro la barca
+  const HALF = 0.3 * NM; // metà larghezza della strada vicino a noi
+  const LANE = 0.05 * NM; // metà della nostra corsia
+  let data = null;
+
+  function draw() {
+    const { c, w, h } = fitCanvas(cv);
+    c.clearRect(0, 0, w, h);
+    const hz = h * 0.1, by = h * 0.86, cx = w / 2;
+    const scale = (f) => CAM / (Math.max(f, -CAM * 0.9) + CAM);
+    const P = (f, s) => { const k = scale(f); return [cx + (s / HALF) * (w * 0.46) * k, hz + (by - hz) * k]; };
+
+    // cielo/mare
+    const g = c.createLinearGradient(0, hz, 0, h);
+    g.addColorStop(0, css('--water-2', '#0b2236')); g.addColorStop(1, css('--water-1', '#12406a'));
+    c.fillStyle = g; c.fillRect(0, hz, w, h - hz);
+    c.strokeStyle = 'rgba(255,255,255,.18)'; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(0, hz); c.lineTo(w, hz); c.stroke();
+
+    // corsia della nostra rotta e linee laterali tratteggiate
+    const lane = (s, dash, alpha, width) => {
+      c.setLineDash(dash); c.strokeStyle = `rgba(255,255,255,${alpha})`; c.lineWidth = width;
+      c.beginPath();
+      for (let f = -CAM * 0.5; f <= AHEAD; f += AHEAD / 60) { const [x, y] = P(f, s); f === -CAM * 0.5 ? c.moveTo(x, y) : c.lineTo(x, y); }
+      c.stroke(); c.setLineDash([]);
+    };
+    c.fillStyle = 'rgba(80,170,255,.10)';
+    c.beginPath();
+    [[-CAM * 0.5, -LANE], [AHEAD, -LANE], [AHEAD, LANE], [-CAM * 0.5, LANE]].forEach(([f, s], i) => { const [x, y] = P(f, s); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.fill();
+    lane(-LANE, [], 0.55, 2); lane(LANE, [], 0.55, 2);
+    lane(-HALF * 0.8, [10, 12], 0.22, 1.5); lane(HALF * 0.8, [10, 12], 0.22, 1.5);
+    // distanze
+    c.fillStyle = 'rgba(255,255,255,.45)'; c.font = '11px system-ui'; c.textAlign = 'left';
+    for (const d of [0.25, 0.5, 1, 2]) {
+      const [x, y] = P(d * NM, LANE * 1.3); c.fillText(`${d} NM`, x + 4, y + 3);
+      const [xa, ya] = P(d * NM, -LANE), [xb] = P(d * NM, LANE);
+      c.strokeStyle = 'rgba(255,255,255,.12)'; c.beginPath(); c.moveTo(xa, ya); c.lineTo(xb, ya); c.stroke();
+    }
+
+    if (!data) { note.innerHTML = noteHtml('', 'nessuna posizione o direzione della barca'); return; }
+    const { own, hdg, targets } = data;
+    let behind = 0, far = 0;
+    const list = [];
+    for (const t of targets) {
+      if (!Number.isFinite(t.lat)) continue;
+      const r = relative(own, hdg, t);
+      if (r.fwd < -CAM * 0.4) { behind++; continue; }
+      if (r.fwd > AHEAD || Math.abs(r.side) > HALF * 3) { far++; continue; }
+      list.push({ t, r });
+    }
+    // dal più lontano al più vicino
+    list.sort((a, b) => b.r.fwd - a.r.fwd);
+    for (const { t, r } of list) {
+      const [x, y] = P(r.fwd, r.side);
+      const k = scale(r.fwd);
+      const s = Math.max(10, 80 * k);
+      const th = threat(t);
+      // ombra sull'acqua
+      c.fillStyle = 'rgba(0,0,0,.35)';
+      c.beginPath(); c.ellipse(x, y + s * 0.12, s * 0.75, s * 0.22, 0, 0, Math.PI * 2); c.fill();
+      // scafo visto da poppa/prua, inclinato secondo la sua rotta rispetto alla nostra
+      const rel = ((t.cog ?? 0) - hdg);
+      c.save(); c.translate(x, y);
+      c.fillStyle = th.col; c.globalAlpha = t.sim ? 0.7 : 1;
+      if (still(t)) {
+        c.beginPath(); c.arc(0, -s * 0.2, s * 0.28, 0, Math.PI * 2); c.fill(); c.restore();
+      } else {
+      c.beginPath();
+      c.moveTo(-s * 0.5, -s * 0.15); c.quadraticCurveTo(0, s * 0.18, s * 0.5, -s * 0.15);
+      c.lineTo(s * 0.32, s * 0.05); c.quadraticCurveTo(0, s * 0.16, -s * 0.32, s * 0.05); c.closePath(); c.fill();
+      c.strokeStyle = th.col; c.lineWidth = Math.max(1, s * 0.05);
+      c.beginPath(); c.moveTo(0, -s * 0.15); c.lineTo(Math.sin(rel) * s * 0.1, -s * 0.95); c.stroke();
+      c.globalAlpha = 1;
+      c.restore();
+      }
+      c.fillStyle = css('--text', '#fff'); c.textAlign = 'center'; c.font = `${Math.round(Math.max(11, Math.min(15, s * 0.3)))}px system-ui`;
+      c.fillText(`${t.name || '?'}${t.sim ? ' (sim)' : ''}`, x, y - s - 6);
+      c.fillStyle = th.col; c.font = '11px system-ui';
+      c.fillText(`${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, x, y - s + 7);
+    }
+    // la nostra barca, vista da poppa
+    const ox = cx, oy = by + 2, s = Math.min(70, w * 0.14);
+    c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(ox, oy + 8, s * 0.6, s * 0.14, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = css('--accent', '#3ea6ff');
+    c.beginPath();
+    c.moveTo(ox - s * 0.45, oy - s * 0.1); c.quadraticCurveTo(ox, oy + s * 0.15, ox + s * 0.45, oy - s * 0.1);
+    c.lineTo(ox + s * 0.3, oy + s * 0.06); c.quadraticCurveTo(ox, oy + s * 0.16, ox - s * 0.3, oy + s * 0.06); c.closePath(); c.fill();
+    c.strokeStyle = css('--accent', '#3ea6ff'); c.lineWidth = 3;
+    c.beginPath(); c.moveTo(ox, oy - s * 0.1); c.lineTo(ox, oy - s * 0.9); c.stroke();
+    note.innerHTML = noteHtml(data.label, [list.length ? '' : 'nessuna barca davanti entro 2 NM', behind ? `${behind} dietro` : '', far ? `${far} fuori dalla strada` : ''].filter(Boolean).join(' · '));
+  }
+  new ResizeObserver(draw).observe(cv);
+  return {
+    update(d) { data = d; if (el.offsetParent) draw(); },
+    draw,
+  };
+}
+
+// ---------- Radar (prua in alto) ----------
+export function createRadar(el) {
+  const RANGES = [0.25, 0.5, 1, 2, 4, 8];
+  let mode = 'auto', range = 1;
+  try { const v = localStorage.getItem('nc.radar.range'); if (v && v !== 'auto') { mode = 'fixed'; range = +v; } } catch { /* niente */ }
+  el.innerHTML = `<canvas class="lp-canvas"></canvas>
+    <button class="lp-range" id="rd-range" type="button"></button>
+    <div class="lp-note" id="rd-note"></div>`;
+  const cv = el.querySelector('canvas'), btn = el.querySelector('#rd-range'), note = el.querySelector('#rd-note');
+  let data = null;
+  btn.addEventListener('click', () => {
+    if (mode === 'auto') { mode = 'fixed'; range = RANGES[0]; } else {
+      const i = RANGES.indexOf(range);
+      if (i === RANGES.length - 1) mode = 'auto'; else range = RANGES[i + 1];
+    }
+    try { localStorage.setItem('nc.radar.range', mode === 'auto' ? 'auto' : String(range)); } catch { /* niente */ }
+    draw();
+  });
+
+  function draw(now = performance.now()) {
+    const { c, w, h } = fitCanvas(cv);
+    c.clearRect(0, 0, w, h);
+    const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 16;
+    const rel = [];
+    if (data) for (const t of data.targets) if (Number.isFinite(t.lat)) rel.push({ t, r: relative(data.own, data.hdg, t) });
+    if (mode === 'auto') {
+      const near = rel.map((x) => x.r.dist / NM).filter((d) => d <= 8).sort((a, b) => a - b);
+      const need = near.length ? near[near.length - 1] * 1.1 : 0.5;
+      range = RANGES.find((r) => r >= need) ?? 8;
+    }
+    btn.textContent = `${range} NM${mode === 'auto' ? ' · auto' : ''}`;
+    const px = R / (range * NM);
+
+    // sfondo e anelli
+    const g = c.createRadialGradient(cx, cy, 0, cx, cy, R);
+    g.addColorStop(0, 'rgba(30,120,80,.30)'); g.addColorStop(1, 'rgba(10,40,30,.55)');
+    c.fillStyle = g; c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = 'rgba(120,255,180,.28)'; c.lineWidth = 1;
+    c.fillStyle = 'rgba(160,255,200,.6)'; c.font = '11px system-ui'; c.textAlign = 'left';
+    for (let i = 1; i <= 4; i++) {
+      c.beginPath(); c.arc(cx, cy, (R * i) / 4, 0, Math.PI * 2); c.stroke();
+      if (i % 2 === 0) c.fillText(`${+(range * i / 4).toFixed(3)} NM`, cx + 3, cy - (R * i) / 4 + 12);
+    }
+    c.beginPath(); c.moveTo(cx, cy - R); c.lineTo(cx, cy + R); c.moveTo(cx - R, cy); c.lineTo(cx + R, cy); c.stroke();
+    // nord sul bordo (prua in alto)
+    if (data) {
+      const a = -data.hdg;
+      const nx = cx + Math.sin(a) * (R + 9), ny = cy - Math.cos(a) * (R + 9);
+      c.fillStyle = '#ff5a5a'; c.font = 'bold 13px system-ui'; c.textAlign = 'center'; c.fillText('N', nx, ny + 4);
+    }
+    // spazzata (solo estetica)
+    const sw = ((now / 4000) % 1) * Math.PI * 2;
+    const sg = c.createConicGradient ? c.createConicGradient(sw - Math.PI / 2 - 0.6, cx, cy) : null;
+    if (sg) {
+      sg.addColorStop(0, 'rgba(120,255,180,0)'); sg.addColorStop(0.095, 'rgba(120,255,180,.22)'); sg.addColorStop(0.1, 'rgba(120,255,180,0)');
+      c.fillStyle = sg; c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.fill();
+    }
+
+    // barche
+    let out = 0;
+    for (const { t, r } of rel) {
+      const d = r.dist * px;
+      if (d > R) { out++; continue; }
+      const x = cx + r.side * px, y = cy - r.fwd * px;
+      const th = threat(t);
+      const heading = (t.cog ?? 0) - data.hdg;
+      // vettore: dove sarà fra 6 minuti
+      if (Number.isFinite(t.sog) && t.sog > 0.1) {
+        const L = t.sog * 360 * px;
+        c.save(); c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.clip();
+        c.strokeStyle = th.col; c.lineWidth = 1.5;
+        c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.sin(heading) * L, y - Math.cos(heading) * L); c.stroke();
+        c.restore();
+      }
+      c.save(); c.translate(x, y); c.rotate(heading);
+      c.fillStyle = th.col; c.globalAlpha = t.sim ? 0.7 : 1;
+      c.beginPath();
+      if (still(t)) c.arc(0, 0, 6, 0, Math.PI * 2);
+      else { c.moveTo(0, -9); c.lineTo(6, 7); c.lineTo(0, 4); c.lineTo(-6, 7); c.closePath(); }
+      c.fill();
+      c.restore();
+      // scritte sempre dentro lo schermo: a sinistra della barca se a destra non c'è posto
+      const l1 = `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, l2 = `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`;
+      c.font = '12px system-ui'; const tw = Math.max(c.measureText(l1).width, c.measureText(l2).width + 2);
+      const right = x + 10 + tw <= w - 4;
+      const lx = right ? x + 10 : Math.max(4, x - 10 - tw), ly = Math.max(12, Math.min(h - 16, y - 2));
+      c.textAlign = 'left'; c.fillStyle = css('--text', '#fff'); c.fillText(l1, lx, ly);
+      c.fillStyle = th.col; c.font = '11px system-ui'; c.fillText(l2, lx, ly + 13);
+    }
+    // noi
+    c.fillStyle = css('--accent', '#3ea6ff');
+    c.beginPath(); c.moveTo(cx, cy - 12); c.lineTo(cx + 7, cy + 9); c.lineTo(cx, cy + 5); c.lineTo(cx - 7, cy + 9); c.closePath(); c.fill();
+    const info = !data ? 'nessuna posizione o direzione della barca' : [rel.length ? '' : 'nessuna barca sentita via LoRa', out ? `${out} fuori portata` : ''].filter(Boolean).join(' · ');
+    const html = noteHtml(data ? data.label || 'prua in alto' : '', info);
+    if (note.dataset.h !== html) { note.innerHTML = html; note.dataset.h = html; }
+  }
+  (function loop(now) { if (el.offsetParent) draw(now); requestAnimationFrame(loop); })(performance.now());
+  return { update(d) { data = d; }, draw };
+}
+
+// ---------- Scorrimento fra le schermate ----------
+export function createPager(root, onChange) {
+  const track = root.querySelector('.lp-track');
+  const pages = [...track.children];
+  const dots = [...root.querySelectorAll('.lp-dots [data-p]')];
+  let cur = 0;
+  try { cur = Math.min(pages.length - 1, Math.max(0, +(localStorage.getItem('nc.nav.leftPage') || 0))); } catch { /* niente */ }
+  const go = (i) => {
+    cur = Math.max(0, Math.min(pages.length - 1, i));
+    track.style.transform = `translateX(${-cur * 100}%)`;
+    dots.forEach((d, j) => d.classList.toggle('on', j === cur));
+    pages.forEach((p, j) => p.setAttribute('aria-hidden', j === cur ? 'false' : 'true'));
+    try { localStorage.setItem('nc.nav.leftPage', String(cur)); } catch { /* niente */ }
+    onChange?.(cur);
+  };
+  dots.forEach((d) => d.addEventListener('click', () => go(+d.dataset.p)));
+  // trascinando il dito a destra/sinistra
+  let x0 = null, y0 = 0;
+  root.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; x0 = e.clientX; y0 = e.clientY; });
+  root.addEventListener('pointerup', (e) => {
+    if (x0 === null) return;
+    const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) go(cur + (dx < 0 ? 1 : -1));
+  });
+  root.addEventListener('pointercancel', () => { x0 = null; });
+  go(cur);
+  return { go, get page() { return cur; } };
+}
