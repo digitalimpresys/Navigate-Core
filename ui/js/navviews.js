@@ -31,9 +31,10 @@ function threat(t) {
 }
 
 /** Disegno alla prossima occasione utile, solo se la schermata è quella mostrata. */
-function painter(fn) {
+function painter(el, fn) {
   let visible = false, queued = false;
-  const run = () => { queued = false; if (visible && !document.hidden) fn(); };
+  // offsetParent è null quando la sezione Navigazione è nascosta (un'altra app aperta)
+  const run = () => { queued = false; if (visible && !document.hidden && el.offsetParent) fn(); };
   return {
     request() { if (visible && !queued) { queued = true; requestAnimationFrame(run); } },
     set visible(v) { visible = v; if (v) this.request(); },
@@ -118,6 +119,7 @@ export function createHighway(el) {
   function draw() {
     const { c, w, h } = fitCanvas(cv);
     c.clearRect(0, 0, w, h);
+    if (w < 40 || h < 40) return;
     const hz = h * 0.1, by = h * 0.86, cx = w / 2;
     const scale = (f) => CAM / (Math.max(f, -CAM * 0.9) + CAM);
     const P = (f, s) => { const k = scale(f); return [cx + (s / HALF) * (w * 0.46) * k, hz + (by - hz) * k]; };
@@ -196,8 +198,18 @@ export function createHighway(el) {
       c.fillStyle = th.col; c.font = '11px system-ui';
       c.fillText(`${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, x, ly + 13);
     }
-    // barche fuori dai lati: freccia sul bordo con nome e distanza
-    for (const { t, r, th, left, y } of edges) {
+    // barche fuori dai lati: freccia sul bordo con nome e distanza, senza sovrapporle
+    // (prima quelle in allarme, poi le più vicine; le altre scendono di una riga)
+    edges.sort((a, b) => (b.th.alarm ? 1 : 0) - (a.th.alarm ? 1 : 0) || a.r.dist - b.r.dist);
+    const taken = { true: [], false: [] };
+    for (const e of edges) {
+      const used = taken[e.left];
+      let y = e.y;
+      for (let i = 0; i < 40 && used.some((u) => Math.abs(u - y) < 30); i++) y = e.y + (i % 2 ? -1 : 1) * 30 * Math.ceil((i + 1) / 2);
+      e.y = Math.min(h - 18, Math.max(hz + 14, y));
+      used.push(e.y);
+    }
+    for (const { t, r, th, left, y } of [...edges].reverse()) {
       const ex = left ? 6 : w - 6, dir = left ? 1 : -1;
       c.fillStyle = th.col;
       c.beginPath(); c.moveTo(ex, y); c.lineTo(ex + dir * 14, y - 9); c.lineTo(ex + dir * 14, y + 9); c.closePath(); c.fill();
@@ -218,7 +230,7 @@ export function createHighway(el) {
     const info = [list.length || edges.length ? '' : 'nessuna barca davanti entro 2 NM', side ? `${side} ai lati` : '', behind ? `${behind} dietro` : '', far ? `${far} oltre 2 NM` : ''].filter(Boolean).join(' · ');
     note.innerHTML = (alarmsOut.length ? `<div class="lp-alarm">ALLARME fuori vista: ${esc(alarmsOut.join(', '))}</div>` : '') + noteHtml(data.label, info);
   }
-  const p = painter(draw);
+  const p = painter(el, draw);
   new ResizeObserver(() => p.request()).observe(cv);
   return {
     update(d) { data = d; p.request(); },
@@ -242,13 +254,14 @@ export function createRadar(el) {
       if (i === RANGES.length - 1) mode = 'auto'; else range = RANGES[i + 1];
     }
     try { localStorage.setItem('nc.radar.range', mode === 'auto' ? 'auto' : String(range)); } catch { /* niente */ }
-    if (visible) draw(performance.now());
+    if (visible && el.offsetParent) draw(performance.now());
   });
 
   function draw(now = performance.now()) {
     const { c, w, h } = fitCanvas(cv);
     c.clearRect(0, 0, w, h);
     const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 16;
+    if (R < 20) return;
     const rel = [];
     if (data) for (const t of data.targets) if (Number.isFinite(t.lat)) rel.push({ t, r: relative(data.own, data.hdg, t) });
     if (mode === 'auto') {
@@ -286,7 +299,7 @@ export function createRadar(el) {
 
     // barche
     let out = 0;
-    const alarmsOut = [];
+    const alarmsOut = [], labels = [];
     for (const { t, r } of rel) {
       const d = r.dist * px;
       if (d > R) { out++; if (t.alarm) alarmsOut.push(t.name || '?'); continue; }
@@ -308,11 +321,19 @@ export function createRadar(el) {
       else { c.moveTo(0, -9); c.lineTo(6, 7); c.lineTo(0, 4); c.lineTo(-6, 7); c.closePath(); }
       c.fill();
       c.restore();
-      // scritte sempre dentro lo schermo: a sinistra della barca se a destra non c'è posto
+      labels.push({ t, r, th, x, y });
+    }
+    // scritte: dentro lo schermo e senza sovrapporsi (prima quelle in allarme, poi le più vicine)
+    labels.sort((a, b) => (b.th.alarm ? 1 : 0) - (a.th.alarm ? 1 : 0) || a.r.dist - b.r.dist);
+    const boxes = [];
+    for (const { t, r, th, x, y } of labels) {
       const l1 = `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, l2 = `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`;
       c.font = '12px system-ui'; const tw = Math.max(c.measureText(l1).width, c.measureText(l2).width + 2);
-      const right = x + 10 + tw <= w - 4;
-      const lx = right ? x + 10 : Math.max(4, x - 10 - tw), ly = Math.max(12, Math.min(h - 16, y - 2));
+      const lx = x + 10 + tw <= w - 4 ? x + 10 : Math.max(4, x - 10 - tw);
+      let ly = Math.max(12, Math.min(h - 16, y - 2));
+      const hit = (yy) => boxes.some((b) => lx < b.x + b.w && b.x < lx + tw && yy - 12 < b.y + 16 && b.y - 12 < yy + 16);
+      for (let i = 1; i < 30 && hit(ly); i++) ly = Math.max(12, Math.min(h - 16, y - 2 + (i % 2 ? 1 : -1) * 28 * Math.ceil(i / 2)));
+      boxes.push({ x: lx, y: ly, w: tw });
       c.textAlign = 'left'; c.fillStyle = css('--text', '#fff'); c.fillText(l1, lx, ly);
       c.fillStyle = th.col; c.font = '11px system-ui'; c.fillText(l2, lx, ly + 13);
     }
@@ -326,7 +347,7 @@ export function createRadar(el) {
   }
   // La spazzata è solo estetica: 12 disegni al secondo bastano, e solo con la schermata in vista.
   let visible = false, timer = null;
-  const tick = () => { if (!document.hidden) draw(performance.now()); };
+  const tick = () => { if (!document.hidden && el.offsetParent) draw(performance.now()); };
   return {
     update(d) { data = d; },
     setVisible(v) {
