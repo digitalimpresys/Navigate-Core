@@ -7,6 +7,7 @@
 // - "Silenzia" toglie il suono per due minuti su questo schermo; l'allarme resta.
 // - Se il browser blocca il suono (nessun tocco dopo l'avvio) lo si dice.
 
+import { LOCALE, lang } from './i18n.js';
 import { choose, confirmBox, notice } from './dialogs.js';
 
 const D2R = Math.PI / 180;
@@ -59,7 +60,7 @@ function distBrg(a, b) {
 }
 const fmtDist = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1852).toFixed(2).replace('.', ',')} NM`);
 const fmtAge = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
-const hms = (t) => new Date(t).toLocaleTimeString('it-IT');
+const hms = (t) => new Date(t).toLocaleTimeString(LOCALE);
 
 /** Dove sta il core: stessa origine della pagina, oppure ?ws=..., oppure nessuno (file aperto da disco). */
 function coreUrls() {
@@ -570,7 +571,7 @@ export function initSafety(opts = {}) {
     const dp = own ? mono() - own.perf : null, dw = Date.now() - (own ? own.wall : rec.t);
     const unverified = !own || Math.abs(dw - dp) > 2000;
     const body = {
-      id: rec.id, name: `MOB ${new Date(rec.t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`,
+      id: rec.id, name: `MOB ${new Date(rec.t).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}`,
       pressedAgoMs: Math.round(unverified ? Math.max(dw, dp ?? 0) : dp), clockUnverified: unverified,
       lat: rec.lat ?? null, lon: rec.lon ?? null, fixAgeMs: rec.fixAgeMs ?? null, fixId: rec.fixId ?? null,
       posSim: rec.posSim === true,

@@ -1,5 +1,6 @@
 // Pagina di avvio: barca 3D, luci di navigazione e accesso alla plancia.
 
+import { LOCALE, lang, setLang, t, T } from './i18n.js';
 import * as store from './store.js';
 import { initKioskExit } from './kiosk.js';
 import { initSafety } from './safety.js';
@@ -13,10 +14,10 @@ const params = new URLSearchParams(location.search);
 // ---------- Saluto e orologio ----------
 function tick() {
   const now = new Date();
-  $('#sb-clock').textContent = now.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  $('#sb-clock').textContent = now.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
   const h = now.getHours();
   $('#g-hello').textContent = h < 5 ? 'Buona notte' : h < 13 ? 'Buongiorno' : h < 18 ? 'Buon pomeriggio' : 'Buonasera';
-  const d = now.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+  const d = now.toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' });
   $('#g-date').textContent = d.charAt(0).toUpperCase() + d.slice(1);
 }
 tick(); setInterval(tick, 10000);

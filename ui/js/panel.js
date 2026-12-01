@@ -1,5 +1,6 @@
 // Pannello elettrico: strumenti (amperometro, voltmetro), selettore batterie e 32 circuiti.
 
+import { LOCALE, lang, setLang, t, T } from './i18n.js';
 import * as store from './store.js';
 import { initKioskExit } from './kiosk.js';
 import { initSafety } from './safety.js';
@@ -13,7 +14,7 @@ const g = store.get;
 initTheme();
 initKioskExit();
 initSafety();
-const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); };
+const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }); };
 tick(); setInterval(tick, 10000);
 
 // ---------- Strumenti analogici ----------

@@ -1,5 +1,6 @@
 // Avvio dell'interfaccia: sceglie la sorgente dati, collega store, barca, carta e app.
 
+import { LOCALE, lang, setLang, t, T } from './i18n.js';
 import * as store from './store.js';
 import { fmt } from './units.js';
 import { createBoat } from './boat.js';
@@ -15,7 +16,7 @@ import { createBoatsView } from './boats.js';
 import * as userdata from './userdata.js';
 import { confirmBox } from './dialogs.js';
 import { createHeel, createHighway, createRadar, createPager } from './navviews.js';
-const hms = (t) => new Date(t).toLocaleTimeString('it-IT');
+const hms = (t) => new Date(t).toLocaleTimeString(LOCALE);
 
 const $ = (s) => document.querySelector(s);
 const g = store.get;
@@ -33,6 +34,10 @@ $('#theme-btn').addEventListener('click', () => {
   setTheme(THEMES[(i + 1) % THEMES.length][0]);
 });
 document.querySelectorAll('#theme-seg button').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.theme)));
+document.querySelectorAll('#lang-seg button').forEach((b) => {
+  b.classList.toggle('on', b.dataset.lang === lang);
+  b.addEventListener('click', () => { if (b.dataset.lang !== lang) setLang(b.dataset.lang); });
+});
 const params = new URLSearchParams(location.search);
 let savedTheme = null;
 try { savedTheme = localStorage.getItem('nc.theme'); } catch { /* ignorato */ }
@@ -56,7 +61,7 @@ document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click'
 if (params.get('app')) openApp(params.get('app'));
 
 // ---------- Orologio ----------
-const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); };
+const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }); };
 tick(); setInterval(tick, 10000);
 
 // ---------- Barca e carta ----------
@@ -132,11 +137,11 @@ const imuCheck = () => (imuMount?.verified ? '' : ' · montaggio da verificare')
 const INSTRUMENTS = [
   ['SOG', 'nodi', () => fmt.knots(g('nav.sog'))],
   ['STW', 'nodi', () => fmt.knots(g('nav.stw'))],
-  ['Prua', () => `${Number.isFinite(g('nav.heading')) ? 'vera' : Number.isFinite(g('nav.headingMagnetic')) ? 'magnetica (manca la declinazione)' : 'vera'}${imuCheck()}`,
+  [lang === 'en' ? 'Heading' : 'Prua', () => `${Number.isFinite(g('nav.heading')) ? 'vera' : Number.isFinite(g('nav.headingMagnetic')) ? 'magnetica (manca la declinazione)' : 'vera'}${imuCheck()}`,
     () => fmt.bearing(g('nav.heading') ?? g('nav.headingMagnetic'))],
-  ['Sbandamento', () => `D = dritta · S = sinistra${imuCheck()}`, () => tilt(g('nav.roll'), 'D', 'S')],
-  ['Beccheggio', () => `prua su / giù${imuCheck()}`, () => tilt(g('nav.pitch'), 'su', 'giù')],
-  ['Accostata', '°/min · D = verso dritta', () => { const r = g('nav.rateOfTurn'); return Number.isFinite(r) ? `${Math.abs(Math.round(r * 180 / Math.PI * 60))}° ${r >= 0 ? 'D' : 'S'}` : '—'; }],
+  ['Sbandamento', () => `D = dritta · S = sinistra${imuCheck()}`, () => tilt(g('nav.roll'), lang === 'en' ? 'STBD' : 'D', lang === 'en' ? 'PORT' : 'S')],
+  ['Beccheggio', () => `prua su / giù${imuCheck()}`, () => tilt(g('nav.pitch'), lang === 'en' ? 'up' : 'su', lang === 'en' ? 'down' : 'giù')],
+  ['Accostata', '°/min · D = verso dritta', () => { const r = g('nav.rateOfTurn'); return Number.isFinite(r) ? `${Math.abs(Math.round(r * 180 / Math.PI * 60))}° ${r >= 0 ? (lang === 'en' ? 'STBD' : 'D') : (lang === 'en' ? 'PORT' : 'S')}` : '—'; }],
   ['Taratura giroscopio', '0 = da tarare · 3 = buona', () => { const c = g('sys.imu.calibration'); return Number.isInteger(c) && c >= 0 && c <= 3 ? `${c} · ${IMU_CAL[c]}` : '—'; }],
   ['COG', 'vera', () => fmt.bearing(g('nav.cog'))],
   ['Profondità', 'metri', () => fmt.meters(g('nav.depth'))],
@@ -226,14 +231,14 @@ function render(msg) {
     for (const p of (mob && mob.persons) || []) {
       const tag = mob.persons.length > 1 ? ` · persona ${p.n}` : '';
       if (Number.isFinite(p.lat)) marks.push({ id: `mob-${p.id}`, name: `${p.name}${tag}`, lat: p.lat, lon: p.lon });
-      if (Number.isFinite(p.altLat)) marks.push({ id: `mob-alt-${p.id}`, name: `${p.name}${tag} · altra posizione (${p.altSrc || '?'})`, lat: p.altLat, lon: p.altLon });
+      if (Number.isFinite(p.altLat)) marks.push({ id: `mob-alt-${p.id}`, name: `${p.name}${tag} · ${t('altra posizione')} (${p.altSrc || '?'})`, lat: p.altLat, lon: p.altLon });
     }
     // Pressioni da decidere (o con una scelta in salvataggio): contano come persone possibili,
     // quindi sulla carta ci sono sempre.
     for (const o of (mob && mob.others) || []) {
       if (o.person !== 'pending') continue;
       if (Number.isFinite(o.lat)) marks.push({ id: `mob-${o.id}`, name: `MOB ${hms(o.t)} · da decidere`, lat: o.lat, lon: o.lon });
-      if (Number.isFinite(o.altLat)) marks.push({ id: `mob-alt-${o.id}`, name: `MOB ${hms(o.t)} · altra posizione (${o.altSrc || '?'})`, lat: o.altLat, lon: o.altLon });
+      if (Number.isFinite(o.altLat)) marks.push({ id: `mob-alt-${o.id}`, name: `MOB ${hms(o.t)} · ${t('altra posizione')} (${o.altSrc || '?'})`, lat: o.altLat, lon: o.altLon });
     }
     for (const m of marks) {
       const i = wps.findIndex((w) => w.lat === m.lat && w.lon === m.lon);

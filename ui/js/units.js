@@ -1,3 +1,4 @@
+import { LOCALE, lang } from './i18n.js';
 // Conversioni e formattazione. Il core usa unità SI (vedi docs/ARCHITECTURE.md §3.3):
 // velocità in m/s, angoli in radianti, distanze in metri. La UI mostra nodi, gradi, miglia.
 
@@ -43,10 +44,10 @@ export const fmt = {
   time: (ms) => {
     if (!ok(ms)) return '—';
     const d = new Date(ms);
-    return d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
   },
   lat: (lat) => (ok(lat) ? dms(lat, 'N', 'S') : '—'),
-  lon: (lon) => (ok(lon) ? dms(lon, 'E', 'O') : '—'),
+  lon: (lon) => (ok(lon) ? dms(lon, 'E', lang === 'en' ? 'W' : 'O') : '—'),
   percent: (f) => (ok(f) ? Math.round(f * 100).toString() : '—'),
   celsius: (c) => (ok(c) ? `${c.toFixed(1)}°` : '—'),
   volts: (v) => (ok(v) ? `${v.toFixed(1)} V` : '—'),

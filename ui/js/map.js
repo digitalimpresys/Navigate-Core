@@ -1,3 +1,4 @@
+import { t as tr } from './i18n.js';
 // Carta vera: mappe a tasselli (Web Mercator) su canvas, con barca, traccia, waypoint, rotta e
 // barche LoRa vicine. Mappe: "online" (OpenStreetMap, serve internet), "offline" (tasselli
 // z/x/y.jpg serviti dal core in /tiles, dalla cartella dati) o "nessuna" (sfondo semplice).
@@ -265,10 +266,10 @@ export function createMap(container, opts = {}) {
       c.fillStyle = fill; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
       c.restore();
       if (dir !== null && !Number.isFinite(o.heading)) label('COG', x + 18, y + 4, '#fff');
-      if (o.stale) label('posizione non aggiornata', x + 18, y - 14, '#ffb3b3');
+      if (o.stale) label(tr('posizione non aggiornata'), x + 18, y - 14, '#ffb3b3');
     } else {
       c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(w / 2 - 120, 14, 240, 30);
-      label('Nessuna posizione GPS', w / 2 - 82, 34, '#fff');
+      label(tr('Nessuna posizione GPS'), w / 2 - 82, 34, '#fff');
     }
 
     // Mirino al centro (per aggiungere un waypoint)
@@ -288,22 +289,22 @@ export function createMap(container, opts = {}) {
     if (src === 'online') label('© OpenStreetMap', 10, h - 10, '#fff');
     // Dove i tasselli non arrivano lo sfondo è grigio: va detto, non deve sembrare mare.
     if (missing || src === 'none') {
-      const msg = src === 'none' ? 'Nessuna mappa di sfondo: il grigio non indica né terra né mare'
+      const msg = tr(src === 'none' ? 'Nessuna mappa di sfondo: il grigio non indica né terra né mare'
         : src === 'online' ? 'Mappa non disponibile (manca internet?): le zone grigie non sono mare'
-        : 'Mappa offline mancante qui: le zone grigie non sono mare';
+        : 'Mappa offline mancante qui: le zone grigie non sono mare');
       c.font = '600 14px system-ui, sans-serif';
       const tw = c.measureText(msg).width, y0 = 84;
       c.fillStyle = 'rgba(120,60,0,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
       c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
     } else if (waiting) {
-      const msg = 'Carta in caricamento: le zone grigie non sono mare';
+      const msg = tr('Carta in caricamento: le zone grigie non sono mare');
       c.font = '600 14px system-ui, sans-serif';
       const tw = c.measureText(msg).width, y0 = 84;
       c.fillStyle = 'rgba(40,60,90,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
       c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
     }
     if (simulated) {
-      const t = simulated === 'unknown' ? 'DATI NON VERIFICATI (simulatore?)' : 'DATI SIMULATI';
+      const t = tr(simulated === 'unknown' ? 'DATI NON VERIFICATI (simulatore?)' : 'DATI SIMULATI');
       c.font = '800 16px system-ui, sans-serif';
       const tw = c.measureText(t).width + 40;
       c.fillStyle = 'rgba(217,130,0,0.92)'; c.fillRect(w / 2 - tw / 2, 44, tw, 30);

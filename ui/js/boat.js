@@ -1,3 +1,4 @@
+import { lang } from './i18n.js';
 // Scena centrale: barca a vela vista dall'alto in prospettiva, su anello bussola
 // prua-in-alto. Grafica originale del progetto, interamente SVG.
 
@@ -23,7 +24,7 @@ function compassTicks() {
     const x2 = Math.sin(t) * r1, y2 = -Math.cos(t) * r1;
     s += `<line class="tick${major ? ' major' : ''}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
     if (major) {
-      const card = { 0: 'N', 90: 'E', 180: 'S', 270: 'O' }[a];
+      const card = { 0: 'N', 90: 'E', 180: 'S', 270: lang === 'en' ? 'W' : 'O' }[a];
       const rl = R - 30;
       const x = Math.sin(t) * rl, y = -Math.cos(t) * rl;
       s += card

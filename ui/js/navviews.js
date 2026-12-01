@@ -1,3 +1,4 @@
+import { t as tr, lang } from './i18n.js';
 // Pannello sinistro della Navigazione: indicatore di sbandamento e tre schermate da scorrere
 // (bussola con la barca, "strada" in prospettiva con le barche davanti, radar prua in alto).
 // Le barche sono quelle sentite via LoRa (`ais.targets`). Grafica originale del progetto.
@@ -21,12 +22,12 @@ function relative(own, hdgRad, t) {
 }
 
 /** Colore e stato di una barca: allarme (rosso), in avvicinamento stretto (arancio), altre. */
-function threat(t) {
-  const old = t.ageS > 90 ? `dato di ${Math.max(1, Math.round(t.ageS / 60))} min fa` : '';
+function threat(tg) {
+  const old = tg.ageS > 90 ? tr(`dato di ${Math.max(1, Math.round(tg.ageS / 60))} min fa`) : '';
   const tag = (a) => [a, old].filter(Boolean).join(' · ');
-  if (t.alarm) return { col: '#ff4d4d', tag: tag('ALLARME'), alarm: true };
+  if (tg.alarm) return { col: '#ff4d4d', tag: tag(tr('ALLARME')), alarm: true };
   if (old) return { col: 'rgba(160,170,180,.6)', tag: old };
-  if (t.cpaValid && t.tcpa > 0 && t.tcpa < 1800 && t.cpa < 0.5) return { col: '#ff9f1a', tag: 'si avvicina' };
+  if (tg.cpaValid && tg.tcpa > 0 && tg.tcpa < 1800 && tg.cpa < 0.5) return { col: '#ff9f1a', tag: tr('si avvicina') };
   return { col: css('--text-2', '#9aa4b2'), tag: '' };
 }
 
@@ -83,7 +84,7 @@ export function createHeel(el) {
       return `<line class="heel-tick${a === 0 ? ' zero' : ''}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`
         + (a && a % 20 === 0 ? `<text class="heel-num" x="${xn}" y="${yn + 3}">${Math.abs(a)}</text>` : '');
     }).join('')}
-    <text class="heel-side" x="-62" y="72">S</text><text class="heel-side" x="62" y="72">D</text>
+    <text class="heel-side" x="-62" y="72">${lang === 'en' ? 'PORT' : 'S'}</text><text class="heel-side" x="62" y="72">${lang === 'en' ? 'STBD' : 'D'}</text>
     <g class="heel-boat" id="heel-boat">
       <line class="heel-mast" x1="0" y1="58" x2="0" y2="16"/>
       <path class="heel-needle" d="M0,9 l-5,9 h10 z"/>
@@ -222,13 +223,13 @@ export function createHighway(el) {
       if (!Number.isFinite(t.lat)) continue;
       const r = relative(own, hdg, t);
       const th = threat(t);
-      if (r.fwd > AHEAD) { far++; if (th.alarm) alarmsOut.push(`${t.name || '?'} oltre 2 NM`); continue; }
+      if (r.fwd > AHEAD) { far++; if (th.alarm) alarmsOut.push(`${t.name || '?'} ${tr('oltre 2 NM')}`); continue; }
       const [x, y] = P(r.fwd, r.side);
       const sz = Math.max(10, 80 * scale(r.fwd));
-      if (r.fwd < 0 && y + sz * 0.3 > h) { behind++; if (th.alarm) alarmsOut.push(`${t.name || '?'} dietro`); continue; }
+      if (r.fwd < 0 && y + sz * 0.3 > h) { behind++; if (th.alarm) alarmsOut.push(`${t.name || '?'} ${tr('dietro')}`); continue; }
       if (x - sz * 0.6 < 0 || x + sz * 0.6 > w || y + sz * 0.3 > h) {
         side++; edges.push({ t, r, th, left: x < cx, y: Math.min(h - 24, Math.max(hz + 14, y)) });
-        if (th.alarm) alarmsOut.push(`${t.name || '?'} ${x < cx ? 'a sinistra' : 'a dritta'}`);
+        if (th.alarm) alarmsOut.push(`${t.name || '?'} ${tr(x < cx ? 'a sinistra' : 'a dritta')}`);
         continue;
       }
       list.push({ t, r, th, x, y, s: sz });
@@ -274,7 +275,7 @@ export function createHighway(el) {
     }
     if (!use3d) drawOwn2d();
     const info = [list.length || edges.length ? '' : 'nessuna barca davanti entro 2 NM', side ? `${side} ai lati` : '', behind ? `${behind} dietro` : '', far ? `${far} oltre 2 NM` : ''].filter(Boolean).join(' · ');
-    note.innerHTML = (alarmsOut.length ? `<div class="lp-alarm">ALLARME fuori vista: ${esc(alarmsOut.join(', '))}</div>` : '') + noteHtml(data.label, info);
+    note.innerHTML = (alarmsOut.length ? `<div class="lp-alarm">${tr('ALLARME fuori vista:')} ${esc(alarmsOut.join(', '))}</div>` : '') + noteHtml(data.label, info);
     return;
 
     // la nostra barca, vista da poppa (disegno semplice, se manca il 3D)
@@ -401,7 +402,7 @@ export function createRadar(el) {
     c.beginPath(); c.moveTo(cx, cy - 12); c.lineTo(cx + 7, cy + 9); c.lineTo(cx, cy + 5); c.lineTo(cx - 7, cy + 9); c.closePath(); c.fill();
     const info = !data ? 'nessuna posizione o direzione della barca' : [rel.length ? '' : 'nessuna barca sentita via LoRa', out ? `${out} fuori portata` : ''].filter(Boolean).join(' · ');
     const html = noteHtml(data ? data.label || 'prua in alto' : '', info);
-    const full = (alarmsOut.length ? `<div class="lp-alarm">ALLARME fuori portata: ${esc(alarmsOut.join(', '))}</div>` : '') + html;
+    const full = (alarmsOut.length ? `<div class="lp-alarm">${tr('ALLARME fuori portata:')} ${esc(alarmsOut.join(', '))}</div>` : '') + html;
     if (note.dataset.h !== full) { note.innerHTML = full; note.dataset.h = full; }
   }
   // La spazzata è solo estetica: 12 disegni al secondo bastano, e solo con la schermata in vista.
