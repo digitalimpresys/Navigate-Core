@@ -13,6 +13,7 @@ import { initSafety } from './safety.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
 import * as userdata from './userdata.js';
+import { confirmBox } from './dialogs.js';
 const hms = (t) => new Date(t).toLocaleTimeString('it-IT');
 
 const $ = (s) => document.querySelector(s);
@@ -350,7 +351,71 @@ $('#imu-save').addEventListener('click', async () => {
   loadImu();
 });
 
+// ---------- Associazione del giroscopio alla Heltec ----------
+let gp = null;
+async function loadPair(refresh = false) {
+  if (coreBase === null) return;
+  try {
+    const r = refresh
+      ? await fetch(`${coreBase}/api/v1/imu/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"status"}', signal: AbortSignal.timeout(5000) })
+      : await fetch(`${coreBase}/api/v1/imu/pair`, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    const j = await r.json();
+    const before = gp?.atMs;
+    gp = j.state ?? j;
+    // Giroscopio cambiato: il montaggio è tornato "da verificare".
+    if (gp.ok === true && gp.atMs !== before) loadImu();
+  } catch { gp = null; }
+  renderPair();
+  // La risposta a IMU? arriva poco dopo.
+  if (refresh) setTimeout(() => loadPair(), 700);
+}
+function renderPair() {
+  const st = gp?.status;
+  $('#gp-state').textContent = !gp ? 'core non raggiungibile'
+    : !gp.connected ? 'Heltec non collegata'
+    : !gp.supported ? `firmware Heltec ${gp.version ?? '?'}: serve 0.3.1 o più`
+    : st ? `${st.mac ?? 'nessun giroscopio'} · ${st.on ? 'ricezione accesa' : 'ricezione SPENTA'} · frasi ${st.sentences}, perse ${st.dropped}, scartate ${st.bad}, altri trasmettitori ${st.foreign}`
+    : 'in lettura…';
+  const busy = !!gp?.busy;
+  const can = !!gp?.connected && !!gp?.supported && !busy && !gp?.restorePending;
+  $('#gp-pair').disabled = !can; $('#gp-setmac').disabled = !can;
+  $('#gp-cancel').hidden = !(busy || gp?.restorePending);
+  $('#gp-cancel').textContent = busy ? 'Annulla' : 'Riprova a rimettere il giroscopio di prima';
+  $('#gp-undo').hidden = !gp?.undo || busy;
+  if (gp?.undo) $('#gp-undo').textContent = `Torna al giroscopio di prima (${gp.undo})`;
+  const msg = gp?.message ? (gp.ok === true ? '✓ ' : gp.ok === false ? '⚠ ' : '… ') + gp.message : '';
+  $('#gp-msg').textContent = gp?.restorePending && !busy ? `⚠ Da rimettere il giroscopio di prima (${gp.restorePending}). ${msg}` : msg;
+}
+async function pairCmd(body) {
+  try {
+    const r = await fetch(`${coreBase}/api/v1/imu/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) $('#gp-msg').textContent = `⚠ ${j.error ?? 'il core ha rifiutato'}`;
+    else { gp = j.state ?? gp; renderPair(); }
+  } catch { $('#gp-msg').textContent = '⚠ Esito sconosciuto: il core non ha risposto. Ricontrollo…'; }
+  loadPair();
+}
+$('#gp-pair').addEventListener('click', async () => {
+  const ok = await confirmBox('Associa nuovo giroscopio: spegni il giroscopio vecchio e accendi SOLO quello nuovo (la Heltec prende il primo che sente, anche di un\'altra barca). Barca ferma. Fino a 2 minuti; se non arriva, torna quello di prima.', 'Associa');
+  if (ok) pairCmd({ action: 'pair' });
+});
+$('#gp-setmac').addEventListener('click', async () => {
+  const mac = $('#gp-mac').value.trim();
+  if (!/^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$/.test(mac)) { $('#gp-msg').textContent = '⚠ MAC non valido: scrivilo come aa:bb:cc:dd:ee:ff'; return; }
+  const ok = await confirmBox(`Associare il giroscopio ${mac}? Deve essere acceso: se non manda dati entro 15 secondi torna quello di prima.`, 'Associa');
+  if (ok) pairCmd({ action: 'mac', mac });
+});
+$('#gp-cancel').addEventListener('click', () => pairCmd({ action: 'cancel' }));
+$('#gp-undo').addEventListener('click', async () => {
+  const ok = await confirmBox(`Tornare al giroscopio di prima (${gp?.undo})? Deve essere acceso.`, 'Torna');
+  if (ok) pairCmd({ action: 'undo' });
+});
+// Durante un'associazione si segue da vicino; altrimenti ogni tanto (i contatori aiutano a capire le pause).
+setInterval(() => { if (gp?.busy || gp?.restorePending) loadPair(); }, 1000);
+setInterval(() => { if (document.querySelector('#gp-row')?.offsetParent) loadPair(true); }, 15000);
+
 async function loadNodeSettings() {
+  loadPair(true);
   loadImu();
   if (coreBase === null) return;
   try {

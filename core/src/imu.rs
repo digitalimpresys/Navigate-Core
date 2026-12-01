@@ -104,6 +104,20 @@ fn correct_with(updates: &mut Updates, m: Mount) {
     }
 }
 
+/// Giroscopio cambiato: il montaggio va riverificato.
+pub fn mark_unverified() {
+    let m = {
+        let mut g = lk();
+        let mut m = g.unwrap_or_default();
+        m.verified = false;
+        *g = Some(m);
+        m
+    };
+    if let Some(Some(p)) = PATH.get() {
+        crate::bgwrite::write(p.clone(), m.to_json().to_string().into_bytes());
+    }
+}
+
 async fn get_mount() -> Json<Value> {
     Json(get().to_json())
 }

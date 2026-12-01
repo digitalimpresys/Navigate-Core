@@ -217,6 +217,17 @@
               <button class="set-btn" id="imu-save" type="button">Salva</button>
             </div>
           </div>
+          <div class="set-row" id="gp-row">
+            <span>Giroscopio: associazione<br><span class="muted" id="gp-state">—</span></span>
+            <div class="imu-set">
+              <span class="muted" id="gp-msg"></span>
+              <button class="set-btn" id="gp-pair" type="button">Associa nuovo giroscopio</button>
+              <label>MAC del nuovo <input class="set-input" id="gp-mac" type="text" maxlength="17" placeholder="aa:bb:cc:dd:ee:ff"></label>
+              <button class="set-btn" id="gp-setmac" type="button">Associa questo MAC</button>
+              <button class="set-btn" id="gp-cancel" type="button" hidden>Annulla</button>
+              <button class="set-btn" id="gp-undo" type="button" hidden>Torna al giroscopio di prima</button>
+            </div>
+          </div>
           <div class="set-row">
             <span>Sensori<br><span class="muted">configurazione: /etc/navigate/core.toml</span></span>
             <div class="src-list" id="set-sensors"><span class="muted">—</span></div>

@@ -87,10 +87,14 @@ impl Input {
             self.line(nmea.as_bytes());
         } else if let Some(nmea) = text.strip_prefix("IMU ") {
             // giroscopio Esp-Now: corretto secondo il montaggio
+            crate::imupair::on_sentence();
             self.parse_and_publish(nmea.as_bytes(), true);
+        } else if text.starts_with("# imu ") {
+            crate::imupair::on_line(text);
         } else if text.starts_with("READY") {
             info!("{}: {text}", self.source.name);
             *self.stats.device_info.lock().unwrap() = Some(text.to_string());
+            crate::imupair::on_ready(text);
             if let Some((node, link)) = lora {
                 let id = text
                     .split_whitespace()
@@ -309,6 +313,9 @@ async fn run_modem(
                 while tx_queue.try_recv().is_ok() {}
                 link.tx_waiting_ms.store(0, Ordering::Relaxed);
                 input.set_connected(true, None);
+                // Comandi del giroscopio (IMU?, IMU PAIR, IMU MAC): stessa porta, coda a parte.
+                let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
+                crate::imupair::set_link(Some(cmd_tx));
                 let (reader, mut writer) = tokio::io::split(port);
                 let read = read_lines_with(reader, None, |l| input.modem_line(l));
                 let write = async {
@@ -333,6 +340,11 @@ async fn run_modem(
                                     return "la Heltec non risponde ai comandi (TX senza risposta)".to_string();
                                 }
                             }
+                            Some(cmd) = cmd_rx.recv() => {
+                                if let Err(e) = write_modem(&mut writer, cmd.as_bytes()).await {
+                                    return e;
+                                }
+                            }
                             pkt = tx_queue.recv() => {
                                 let Some(pkt) = pkt else { return "coda chiusa".to_string() };
                                 let line = format!("TX {}\n", pkt.iter().map(|b| format!("{b:02X}")).collect::<String>());
@@ -348,6 +360,7 @@ async fn run_modem(
                 tokio::pin!(read, write);
                 let err = tokio::select! { e = &mut read => e, e = &mut write => e };
                 warn!("{}: {path}: {err}", input.source.name);
+                crate::imupair::set_link(None);
                 link.ready.store(false, Ordering::Relaxed);
                 link.tx_waiting_ms.store(0, Ordering::Relaxed);
                 if let Some((node, _)) = input.lora.as_ref() {
