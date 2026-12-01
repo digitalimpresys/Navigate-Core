@@ -171,6 +171,7 @@ async fn main() {
         inputs: Arc::new(inputs),
         simulator: cfg.simulator.enabled,
         kiosk_exit_file,
+        onboard: Some(onboard_app.clone()),
     };
     if let Some(dir) = &cfg.server.ui_dir {
         info!("interfaccia: {}", dir.display());

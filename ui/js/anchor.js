@@ -40,10 +40,10 @@ export function createAnchorView(root, { mapEl, coreBase }) {
     if (base === null) { error = 'Lo schermo non è collegato al core.'; render(); return; }
     busy = true; error = ''; render();
     try {
-      const r = await fetch(`${base}/api/v1/anchor`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const r = await fetch(`${base}/api/v1/anchor`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) error = j.error || `Errore ${r.status}`;
-    } catch { error = 'Il core non risponde.'; }
+    } catch (e) { error = e.name === 'TimeoutError' ? 'Il core non ha risposto in tempo: guarda lo stato dell\'ancora qui sopra per sapere com\'è andata.' : 'Il core non risponde.'; }
     busy = false; render();
   }
 

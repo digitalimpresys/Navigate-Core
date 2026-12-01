@@ -27,9 +27,16 @@ export const ready = () => ud !== null;
 export function onChange(f) { listeners.add(f); return () => listeners.delete(f); }
 export function onError(f) { errListeners.add(f); return () => errListeners.delete(f); }
 
-export async function load() {
+// Una lettura alla volta, con un limite di tempo: con il disco del core lento le richieste non
+// si accumulano e non occupano tutte le connessioni del browser.
+let loading = null;
+export function load() {
+  if (!loading) loading = doLoad().finally(() => { loading = null; });
+  return loading;
+}
+async function doLoad() {
   try {
-    const r = await fetch('/api/userdata', { cache: 'no-store' });
+    const r = await fetch('/api/userdata', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (!r.ok) throw new Error(r.status);
     const j = await r.json();
     if (j && typeof j === 'object') {
@@ -45,7 +52,7 @@ export async function load() {
 }
 
 async function post(data) {
-  const r = await fetch('/api/userdata', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(data) });
+  const r = await fetch('/api/userdata', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(data), signal: AbortSignal.timeout(10000) });
   if (r.status === 409) return 'conflict';
   if (!r.ok) throw new Error(`errore ${r.status}`);
   const j = await r.json();

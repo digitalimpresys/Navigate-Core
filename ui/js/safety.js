@@ -96,6 +96,10 @@ export function initSafety(opts = {}) {
   }
 
   // ---------- Stato dal core ----------
+  // Il collegamento WebSocket già aperto: MOB passa anche da qui, così parte anche quando tutte le
+  // connessioni HTTP del browser sono occupate (carta, waypoint, disco del core lento).
+  let sock = null;
+  const wsWaiters = new Map();
   // Età con due orologi: quello monotono della pagina (un cambio dell'ora non lo falsa) e l'ora
   // di sistema (va avanti anche se la pagina è stata sospesa). Vale la più grande; un'ora tornata
   // indietro rende il dato vecchio.
@@ -120,9 +124,14 @@ export function initSafety(opts = {}) {
     let retry = 1000;
     const open = () => {
       const ws = new WebSocket(core.ws);
-      ws.onopen = () => { retry = 1000; connected = true; everConnected = true; ws.send(JSON.stringify({ type: 'subscribe', paths: PATHS })); };
-      ws.onmessage = (ev) => { try { apply(JSON.parse(ev.data)); } catch { /* ignorato */ } };
-      ws.onclose = () => { connected = false; setTimeout(open, retry); retry = Math.min(retry * 2, 10000); render(); };
+      ws.onopen = () => { retry = 1000; connected = true; everConnected = true; sock = ws; ws.send(JSON.stringify({ type: 'subscribe', paths: PATHS })); };
+      ws.onmessage = (ev) => {
+        let m;
+        try { m = JSON.parse(ev.data); } catch { return; }
+        if (m.type === 'mobResult') { wsWaiters.get(m.body?.id)?.(m.body); return; }
+        try { apply(m); } catch { /* ignorato */ }
+      };
+      ws.onclose = () => { connected = false; if (sock === ws) sock = null; setTimeout(open, retry); retry = Math.min(retry * 2, 10000); render(); };
     };
     open();
   }
@@ -192,7 +201,9 @@ export function initSafety(opts = {}) {
         if (x.ids.some((id) => reopening.has(id))) text += reopenText;
         const isClosing = x.ids.every((id) => closing.has(id));
         if (isClosing) text += ' · <b>chiusura in corso</b> (non ancora salvata: l\'allarme resta finché non lo è)';
-        out.push({ id: i === 0 ? 'mob' : `mobx-${x.id}`, pid: x.id, sound: 'mob', level: 'mob',
+        // L'id della riga contiene quello della persona: se una persona sparisce, la riga (e i suoi
+        // pulsanti) non passa a un'altra.
+        out.push({ id: `mobx-${x.id}`, pid: x.id, sound: 'mob', level: 'mob',
           title: many ? `UOMO A MARE · PERSONA ${x.n}` : 'UOMO A MARE', text, person: x,
           btns: [hasPt ? ['show', 'Mostra'] : null, ['mute', 'Silenzia'], i > 0 ? ['mob-same', 'Era la stessa persona'] : null,
             isClosing ? null : ['mob-clear', many ? 'Persona a bordo' : 'Chiudi MOB']].filter(Boolean) });
@@ -380,7 +391,7 @@ export function initSafety(opts = {}) {
       if (want !== el) bar.insertBefore(el, want);
       prev = el;
     }
-    document.body.classList.toggle('mob-active', list.some((a) => a.id === 'mob'));
+    document.body.classList.toggle('mob-active', list.some((a) => a.id.startsWith('mobx-')));
     for (const a of list) {
       const s = SOUNDS[a.sound || a.id];
       if (!s) continue;
@@ -536,17 +547,31 @@ export function initSafety(opts = {}) {
     const own = mine.get(rec.id);
     const dp = own ? mono() - own.perf : null, dw = Date.now() - (own ? own.wall : rec.t);
     const unverified = !own || Math.abs(dw - dp) > 2000;
-    try {
+    const body = {
+      id: rec.id, name: `MOB ${new Date(rec.t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`,
+      pressedAgoMs: Math.round(unverified ? Math.max(dw, dp ?? 0) : dp), clockUnverified: unverified,
+      lat: rec.lat ?? null, lon: rec.lon ?? null, fixAgeMs: rec.fixAgeMs ?? null, fixId: rec.fixId ?? null,
+    };
+    // Per due strade insieme (stesso id: il core non fa doppioni): vale la prima risposta.
+    const viaWs = new Promise((resolve, reject) => {
+      if (!sock || sock.readyState !== WebSocket.OPEN) { reject(new Error('collegamento non aperto')); return; }
+      const t = setTimeout(() => { wsWaiters.delete(rec.id); reject(Object.assign(new Error('timeout'), { name: 'AbortError' })); }, 4000);
+      wsWaiters.set(rec.id, (j) => { clearTimeout(t); wsWaiters.delete(rec.id); j?.ok ? resolve(j) : reject(new Error(j?.error || 'errore')); });
+      try { sock.send(JSON.stringify({ type: 'mob', body })); } catch (e) { clearTimeout(t); wsWaiters.delete(rec.id); reject(e); }
+    });
+    const viaHttp = (async () => {
       const r = await fetch(`${core.http}/api/v1/mob`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctl.signal, keepalive: true,
-        body: JSON.stringify({
-          id: rec.id, name: `MOB ${new Date(rec.t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`,
-          pressedAgoMs: Math.round(unverified ? Math.max(dw, dp ?? 0) : dp), clockUnverified: unverified,
-          lat: rec.lat ?? null, lon: rec.lon ?? null, fixAgeMs: rec.fixAgeMs ?? null, fixId: rec.fixId ?? null,
-        }),
+        body: JSON.stringify(body),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) throw new Error(j.error || `errore ${r.status}`);
+      return j;
+    })();
+    try {
+      let j;
+      try { j = await Promise.any([viaWs, viaHttp]); } catch (agg) { throw agg.errors?.find((e) => e.name !== 'AbortError' && e.message !== 'collegamento non aperto') || agg.errors?.[0] || agg; }
+      ctl.abort();
       // Il core ha sostituito un id non valido: si continua con il suo.
       const id = typeof j.id === 'string' && j.id ? j.id : rec.id;
       const wasClosed = rec.state === 'closed';

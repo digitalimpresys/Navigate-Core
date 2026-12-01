@@ -47,6 +47,8 @@ export function setSimulated(on) {
 }
 /** Un tassello che non arriva si richiede di nuovo dopo questo tempo. */
 const RETRY_MS = 20000;
+const MAX_LOADING = 3;
+let loadingTiles = 0;
 /** Dove manca la mappa: grigio neutro, mai l'azzurro del mare. */
 const NO_MAP = '#7d8288';
 
@@ -82,9 +84,16 @@ export function createMap(container, opts = {}) {
     let e = tiles.get(url);
     if (e && e.bad && Date.now() - e.t > RETRY_MS) { tiles.delete(url); e = null; }
     if (!e) {
+      // Poche immagini in caricamento alla volta, ognuna con un limite di tempo: le connessioni
+      // del browser restano libere per il resto (MOB, ancora, waypoint).
+      if (loadingTiles >= MAX_LOADING) { missing++; return null; }
+      loadingTiles++;
       e = { img: new Image(), ok: false, bad: false, t: Date.now() };
-      e.img.onload = () => { e.ok = true; dirty = true; };
-      e.img.onerror = () => { e.bad = true; e.t = Date.now(); dirty = true; };
+      let done = false;
+      const end = () => { if (!done) { done = true; loadingTiles--; dirty = true; } };
+      e.img.onload = () => { e.ok = true; end(); };
+      e.img.onerror = () => { e.bad = true; e.t = Date.now(); end(); };
+      setTimeout(() => { if (!done) { e.bad = true; e.t = Date.now(); e.img.src = ''; end(); } }, 10000);
       e.img.src = url;
       tiles.set(url, e);
       if (tiles.size > 200) tiles.delete(tiles.keys().next().value);

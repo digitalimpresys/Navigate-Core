@@ -522,6 +522,8 @@ struct CloseReq {
     qid: u64,
     ids: Vec<String>,
     state: ReqState,
+    /// riapertura già in coda (correzione arrivata con la conferma già tentata)
+    reopen: Option<u64>,
 }
 
 /// Esito di una chiusura chiesta.
@@ -565,6 +567,8 @@ struct LogState {
     distrust_before: u64,
     /// id chiusi (conferme scritte)
     closed: HashSet<String>,
+    /// conferme di chiusura lette o scritte, in ordine: (avvio, id)
+    close_log: Vec<(String, Vec<String>)>,
     /// chiusure chieste in questo avvio
     reqs: Vec<CloseReq>,
     /// righe che non valgono (numero di riga da 1; 0 = il file era illeggibile), da confermare
@@ -629,10 +633,31 @@ impl LogState {
                 };
                 self.link_order += 1;
                 self.links.insert(id.into(), (k, self.link_order));
+                // Il core accetta scelte solo su pressioni aperte: una scelta scritta dopo la
+                // chiusura della sua pressione vuol dire che quella chiusura era stata fermata
+                // (la riapertura può mancare, per un arresto): la si riapre tutta.
+                if self.closed.contains(id)
+                    && let Some((_, ids)) = self
+                        .close_log
+                        .iter()
+                        .rev()
+                        .find(|(_, c)| c.iter().any(|x| x == id))
+                {
+                    for i in ids.clone() {
+                        self.closed.remove(&i);
+                    }
+                }
             }
             // una richiesta da sola non chiude niente (e non cambia la versione)
             Some("closereq") => return,
-            Some("close") => self.closed.extend(ids(ev)),
+            Some("close") => {
+                let ids = ids(ev);
+                self.close_log.push((
+                    ev["ep"].as_str().unwrap_or_default().to_string(),
+                    ids.clone(),
+                ));
+                self.closed.extend(ids);
+            }
             Some("reopen") => {
                 for i in ids(ev) {
                     self.closed.remove(&i);
@@ -654,8 +679,19 @@ impl LogState {
     /// (poteva esserci una correzione), anche dopo la conferma dell'avviso. Le chiusure no: una
     /// conferma si scrive solo se nessuna scelta l'ha preceduta, quindi nessuna riga successiva
     /// poteva annullarla.
-    fn distrust(&mut self) {
+    fn distrust(&mut self, ep: Option<&str>) {
         self.distrust_before = self.link_order + 1;
+        // La riga che manca poteva essere la riapertura di una chiusura di quell'avvio (si scrive
+        // solo nello stesso avvio): le chiusure di quell'avvio tornano aperte, per prudenza.
+        if let Some(ep) = ep {
+            for (e, ids) in &self.close_log {
+                if e == ep {
+                    for i in ids {
+                        self.closed.remove(i);
+                    }
+                }
+            }
+        }
     }
 
     /// Scelta in attesa di essere scritta per una pressione (l'ultima).
@@ -807,6 +843,7 @@ fn read_log(p: &Path) -> std::io::Result<LogState> {
     // errore, stessa riga) e righe mancanti in mezzo
     let mut seen: HashMap<(String, u64), u32> = Default::default();
     let mut high: HashMap<String, u64> = Default::default();
+    let mut last_ep: Option<String> = None;
     for (n, line) in bytes.split(|b| *b == b'\n').enumerate() {
         let n = n as u64 + 1;
         if line.iter().all(|b| b.is_ascii_whitespace()) {
@@ -825,15 +862,16 @@ fn read_log(p: &Path) -> std::io::Result<LogState> {
         })();
         let Some((ep, seq, crc, ev)) = parsed else {
             st.damaged.push(n);
-            st.distrust();
+            st.distrust(last_ep.as_deref());
             continue;
         };
+        last_ep = Some(ep.clone());
         match seen.get(&(ep.clone(), seq)) {
             Some(&c) if c == crc => continue,
             // stesso numero, contenuto diverso: non vale (il primo resta com'era)
             Some(_) => {
                 st.damaged.push(n);
-                st.distrust();
+                st.distrust(Some(&ep));
                 continue;
             }
             None => {}
@@ -841,7 +879,7 @@ fn read_log(p: &Path) -> std::io::Result<LogState> {
         let hi = high.get(&ep).copied().unwrap_or(0);
         if seq != hi + 1 {
             st.damaged.push(n);
-            st.distrust();
+            st.distrust(Some(&ep));
         }
         seen.insert((ep.clone(), seq), crc);
         high.insert(ep, hi.max(seq));
@@ -1099,14 +1137,13 @@ impl MobStore {
                     match st.reqs[i].state {
                         ReqState::Committing(c) if c == q.qid => st.reqs[i].state = ReqState::Done,
                         ReqState::Objected(c) if c == q.qid => {
-                            // Una correzione l'ha fermata: in memoria resta aperto, e su disco si
-                            // scrive subito la riapertura.
+                            // Una correzione l'ha fermata: in memoria resta aperta; la
+                            // riapertura è già in coda subito dopo.
                             let ids = st.reqs[i].ids.clone();
                             for id in &ids {
                                 st.closed.remove(id);
                             }
-                            let rq = self.enqueue(st, json!({ "ev": "reopen", "ids": ids }));
-                            st.reqs[i].state = ReqState::Reopening(rq.unwrap_or(0));
+                            st.reqs[i].state = ReqState::Reopening(st.reqs[i].reopen.unwrap_or(0));
                         }
                         _ => {}
                     }
@@ -1114,7 +1151,7 @@ impl MobStore {
             }
             Some("reopen") => {
                 for r in st.reqs.iter_mut() {
-                    if r.state == ReqState::Reopening(q.qid) {
+                    if r.reopen == Some(q.qid) {
                         r.state = ReqState::Cancelled;
                     }
                 }
@@ -1182,6 +1219,18 @@ impl MobStore {
             }
         }
         fresh.closed.extend(st.closed.iter().cloned());
+        // Chiusure non ancora valide (conferma non confermata dal disco) o fermate da una
+        // correzione: anche se la conferma è già nel file, restano aperte.
+        for r in &st.reqs {
+            if matches!(
+                r.state,
+                ReqState::Committing(_) | ReqState::Objected(_) | ReqState::Reopening(_)
+            ) {
+                for i in &r.ids {
+                    fresh.closed.remove(i);
+                }
+            }
+        }
         fresh.damaged.insert(0, 0);
         fresh.rev = st.rev.max(fresh.rev) + 1;
         fresh.next_seq = st.next_seq;
@@ -1418,7 +1467,12 @@ impl MobStore {
                 ReqState::Committing(cq)
                     if st.queue.iter().any(|q| q.qid == cq && q.seq.is_some()) =>
                 {
+                    // La riapertura va in coda subito, prima della scelta: su disco viene dopo
+                    // la conferma (già davanti in coda) e prima della scelta.
+                    let ids = st.reqs[i].ids.clone();
+                    let rq = self.enqueue(&mut st, json!({ "ev": "reopen", "ids": ids }));
                     st.reqs[i].state = ReqState::Objected(cq);
+                    st.reqs[i].reopen = rq;
                     out = Linked::Reopening;
                 }
                 ReqState::Committing(cq) => {
@@ -1492,6 +1546,7 @@ impl MobStore {
                     qid,
                     ids: want,
                     state: ReqState::Writing,
+                    reopen: None,
                 });
                 st.op_put(op, &req, json!({ "qid": qid }));
                 Closing::Queued(qid)
@@ -1971,10 +2026,16 @@ async fn wait_written(app: &Onboard, seq: u64, ms: u64) -> bool {
 }
 
 async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response {
+    let b = body.map(|Json(v)| v).unwrap_or(Value::Null);
+    Json(press_mob(&app, b).await).into_response()
+}
+
+/// Una pressione MOB (dalla richiesta HTTP o dal collegamento WebSocket già aperto dello schermo,
+/// che non aspetta connessioni libere): la risposta è la stessa.
+pub async fn press_mob(app: &Onboard, b: Value) -> Value {
     if let Some(fix) = app.pos.poll(&app.bus) {
         app.bus.publish(&Source::new("mob", 20), [("nav.fix", fix)]);
     }
-    let b = body.map(|Json(v)| v).unwrap_or(Value::Null);
     let name = b["name"]
         .as_str()
         .map(|n| n.chars().take(20).collect::<String>())
@@ -1995,18 +2056,15 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
     // Prima l'allarme (in memoria, pubblicato subito), poi il disco. I waypoint li fa un processo
     // a parte: qui niente che possa aspettare il file dei waypoint.
     let (state, kind, wait) = app.mob.press(point.clone(), &name, &id, dest_ok);
-    publish_mob(&app);
+    publish_mob(app);
     if let Some(seq) = wait {
-        wait_written(&app, seq, 2000).await;
+        wait_written(app, seq, 2000).await;
     }
     let saved = app.mob.saved(&id);
     if matches!(kind, Press::Repeated | Press::AlreadyClosed) {
-        return Json(
-            json!({ "ok": true, "id": id, "first": false, "repeated": true, "saved": saved,
-                    "closed": kind == Press::AlreadyClosed,
-                    "mob": state.map(|m| m.to_json()) }),
-        )
-        .into_response();
+        return json!({ "ok": true, "id": id, "first": false, "repeated": true, "saved": saved,
+                       "closed": kind == Press::AlreadyClosed,
+                       "mob": state.map(|m| m.to_json()) });
     }
     let first = kind == Press::First;
     tracing::warn!(
@@ -2031,11 +2089,8 @@ async fn mob(State(app): State<Onboard>, body: Option<Json<Value>>) -> Response 
             _ => String::new(),
         }
     );
-    Json(
-        json!({ "ok": true, "id": id, "first": first, "saved": saved,
-                "mob": state.map(|m| m.to_json()) }),
-    )
-    .into_response()
+    json!({ "ok": true, "id": id, "first": first, "saved": saved,
+            "mob": state.map(|m| m.to_json()) })
 }
 
 fn refused(r: Refused) -> Response {
@@ -2570,7 +2625,7 @@ mod tests {
 
     fn log_without(d: &Path, kind: &str) -> PathBuf {
         // Copia del registro senza le righe di un tipo: come se il blackout fosse arrivato prima.
-        let d2 = d.with_extension("crash");
+        let d2 = PathBuf::from(format!("{}-senza-{kind}", d.display()));
         let _ = std::fs::remove_dir_all(&d2);
         std::fs::create_dir_all(&d2).unwrap();
         let text: String = log_lines(d)
@@ -2658,10 +2713,82 @@ mod tests {
         let s2 = MobStore::new(Some(&d));
         assert_eq!(s2.get().unwrap().groups, vec![ids(&[A, B])]);
         assert!(!s2.unknown(), "{}", s2.alarm());
-        // blackout dopo la conferma ma prima della riapertura: B risulta chiusa (lo schermo lo
-        // aveva detto: "riapertura in salvataggio, se serve premi di nuovo MOB")
+        // riapertura persa (blackout) ma scelta scritta dopo la chiusura: la chiusura era stata
+        // fermata, B torna aperta
         let s3 = MobStore::new(Some(&log_without(&d, "reopen")));
-        assert_eq!(s3.get().unwrap().ids(), ids(&[A]));
+        assert_eq!(s3.get().unwrap().ids(), ids(&[A, B]));
+    }
+
+    /// Chiusura di A+B (una persona) con la conferma tentata e fallita, poi "B altra persona".
+    fn objected(name: &str) -> (PathBuf, Arc<MobStore>) {
+        let (d, s) = two_as_one(name);
+        s.close(&ids(&[A, B]), &s.rev(), None).unwrap();
+        assert!(s.step()); // richiesta su disco
+        s.fail.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(!s.step()); // conferma tentata, non riuscita
+        assert_eq!(s.link(B, None, &s.rev(), None), Ok(Linked::Reopening));
+        let kinds: Vec<String> = lk(&s.st)
+            .queue
+            .iter()
+            .map(|q| q.ev["ev"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(kinds, ["close", "reopen", "link"]);
+        s.fail.store(false, std::sync::atomic::Ordering::Relaxed);
+        (d, s)
+    }
+
+    #[test]
+    fn the_reopen_is_written_with_the_close() {
+        let (d, s) = objected("reopen1");
+        flush(&s);
+        assert_eq!(s.get().unwrap().groups, vec![ids(&[A]), ids(&[B])]);
+        // arresto dopo conferma e scelta ma senza riapertura: la scelta dopo la chiusura basta
+        let s2 = MobStore::new(Some(&log_without(&d, "reopen")));
+        assert_eq!(s2.get().unwrap().groups, vec![ids(&[A]), ids(&[B])]);
+        // arresto dopo la sola conferma (né riapertura né scelta): chiuse (lo schermo l'aveva detto)
+        let d3 = log_without(&log_without(&d, "reopen"), "link");
+        assert!(MobStore::new(Some(&d3)).get().is_none());
+    }
+
+    #[test]
+    fn a_damaged_reopen_keeps_the_presses_open() {
+        let (d, s) = objected("reopen2");
+        flush(&s);
+        let log = d.join("mob-log.jsonl");
+        let text = std::fs::read_to_string(&log).unwrap();
+        let bad: String = text
+            .lines()
+            .map(|l| {
+                if l.contains("\"ev\":\"reopen\"")
+                    || l.contains("\"ev\":\"link\",\"id\":\"bbbbbbbb\",\"other\"")
+                {
+                    l.replacen(|c: char| c.is_ascii_hexdigit(), "z", 1)
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&log, bad).unwrap();
+        let s2 = MobStore::new(Some(&d));
+        assert!(s2.unknown());
+        assert_eq!(s2.get().unwrap().ids(), ids(&[A, B]));
+    }
+
+    #[test]
+    fn rereading_never_applies_a_stopped_close() {
+        let (_d, s) = objected("reopen3");
+        assert!(s.step()); // conferma (e riapertura, scelta) scritte
+        // stato forzato: registro da rileggere con la conferma già nel file
+        let (_d2, s) = objected("reopen4");
+        let batch = s.take_batch(false);
+        let r = s.write_lines(&_d2.join("mob-log.jsonl"), &batch, &mut false);
+        assert!(r.is_ok()); // tutto nel file, ma non ancora confermato
+        lk(&s.st).read_error = true;
+        s.retry_read();
+        assert_eq!(s.get().unwrap().ids(), ids(&[A, B]));
+        s.finish(&batch, Ok(()), false);
+        assert_eq!(s.get().unwrap().ids(), ids(&[A, B]));
     }
 
     #[test]
@@ -2873,6 +3000,21 @@ mod tests {
         let mut n = json!({ "wps": [{ "id": 5, "name": "X" }], "nextId": 2 });
         keep_core_fields(&cur, &mut n, true);
         assert_eq!(n["nextId"], json!(6));
+    }
+
+    #[test]
+    fn stripped_copies_of_mob_waypoints_are_not_duplicated() {
+        use crate::navplotter_api::keep_core_fields;
+        let cur = json!({ "wps": [{ "id": 4, "name": "MOB", "lat": 43.7, "lon": 10.3, "mob": true, "mobId": A }] });
+        let mut n = json!({ "wps": [{ "id": 4, "name": "MOB", "lat": 43.7, "lon": 10.3 }] });
+        for _ in 0..3 {
+            keep_core_fields(&cur, &mut n, false);
+            let c = n.clone();
+            n = c;
+        }
+        let wps = n["wps"].as_array().unwrap();
+        assert_eq!(wps.len(), 1);
+        assert_eq!(wps[0]["mobId"], json!(A));
     }
 
     #[test]

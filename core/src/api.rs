@@ -30,6 +30,8 @@ pub struct App {
     pub inputs: Arc<Vec<Arc<Input>>>,
     pub simulator: bool,
     pub kiosk_exit_file: PathBuf,
+    /// MOB anche dal WebSocket (non serve una connessione HTTP libera)
+    pub onboard: Option<crate::onboard::Onboard>,
 }
 
 pub fn router(app: App, ui_dir: Option<PathBuf>) -> Router {
@@ -107,8 +109,17 @@ async fn stream(
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum ClientMsg {
-    Subscribe { paths: Vec<String> },
-    Command { path: String, value: Value },
+    Subscribe {
+        paths: Vec<String>,
+    },
+    Command {
+        path: String,
+        value: Value,
+    },
+    /// pressione MOB: `body` come per `POST /api/v1/mob`; risposta `{type: "mobResult", body}`
+    Mob {
+        body: Value,
+    },
 }
 
 struct Filter(Vec<String>);
@@ -131,6 +142,8 @@ async fn client(socket: WebSocket, app: App, addr: SocketAddr) {
     let mut filter = Filter(Vec::new());
     let mut pending: HashMap<String, Value> = HashMap::new();
     let mut flush = tokio::time::interval(FLUSH);
+    // risposte ai MOB (preparate in un task a parte: il collegamento non si ferma ad aspettarle)
+    let (rtx, mut rrx) = tokio::sync::mpsc::unbounded_channel::<String>();
     flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let snapshot = |filter: &Filter| {
@@ -156,8 +169,19 @@ async fn client(socket: WebSocket, app: App, addr: SocketAddr) {
                             "message": format!("Comando non ancora disponibile: {path}") });
                         if tx.send(Message::Text(alarm.to_string().into())).await.is_err() { break }
                     }
+                    Ok(ClientMsg::Mob { body }) => {
+                        let Some(ob) = app.onboard.clone() else { continue };
+                        let rtx = rtx.clone();
+                        tokio::spawn(async move {
+                            let r = crate::onboard::press_mob(&ob, body).await;
+                            let _ = rtx.send(json!({ "type": "mobResult", "body": r }).to_string());
+                        });
+                    }
                     Err(e) => debug!("messaggio non valido da {addr}: {e}"),
                 }
+            }
+            Some(reply) = rrx.recv() => {
+                if tx.send(Message::Text(reply.into())).await.is_err() { break }
             }
             delta = updates.recv() => match delta {
                 Ok(delta) => {

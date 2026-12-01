@@ -160,11 +160,26 @@ pub fn keep_core_fields(cur: &Value, new: &mut Value, with_rev: bool) {
     }
     if !with_rev {
         let is_mob = |w: &Value| w["mob"] == true;
+        // Copia di un waypoint MOB del core senza i campi mob/mobId (un'app che non li conosce):
+        // stesso id e stessa posizione. Non è un waypoint nuovo: resta solo quello del core.
+        let same_pos = |a: &Value, b: &Value| {
+            let d = |k: &str| {
+                (a[k].as_f64().unwrap_or(f64::NAN) - b[k].as_f64().unwrap_or(f64::NAN)).abs()
+            };
+            d("lat") <= 1e-7 && d("lon") <= 1e-7
+        };
+        let core_copy = |w: &Value| {
+            cur["wps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|c| is_mob(c) && c["id"] == w["id"] && same_pos(c, w))
+        };
         let mut wps: Vec<Value> = new["wps"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|w| !is_mob(w))
+            .filter(|w| !is_mob(w) && !core_copy(w))
             .cloned()
             .collect();
         for w in cur["wps"]
