@@ -1,0 +1,124 @@
+// Simulatore NMEA 2000 per le prove a banco di Navigate Core.
+//
+// Trasmette a 250 kbit/s i messaggi che manderebbero gli strumenti di una barca a vela:
+//   130306 vento apparente          128267 profondità
+//   128259 velocità sull'acqua      127250 prua magnetica
+//   127245 angolo di barra          130316 temperatura dell'acqua
+//   127508 batteria                 127257 assetto (sbandamento, beccheggio)
+// La posizione (129025, 129026) è spenta: così non si mescola con il GPS vero del plotter.
+// Si accende dal monitor seriale con il comando "pos on" (posizione inventata, vedi sotto).
+//
+// Comandi dal monitor seriale (115200): "pos on", "pos off", "calma", "vento", "stato".
+// È un simulatore: non va collegato alla rete NMEA 2000 di una barca in navigazione.
+
+#include <Arduino.h>
+#include <NMEA2000_CAN.h>
+#include <N2kMessages.h>
+
+static const unsigned long PRODUCT_CODE = 9001;
+
+// Stato della barca finta
+static double hdgDeg = 40;       // prua magnetica
+static double stwKn = 5.2;       // velocità sull'acqua
+static double twdDeg = 300;      // da dove viene il vento reale
+static double twsKn = 12;        // vento reale
+static double depthM = 18;
+static double lat = 10.0, lon = 10.0;   // posizione inventata, lontana da ogni costa vera
+static bool sendPos = false, calm = false;
+static unsigned long t0 = 0;
+
+static double wrap360(double d) { d = fmod(d, 360.0); return d < 0 ? d + 360 : d; }
+static double wrap180(double d) { d = wrap360(d); return d > 180 ? d - 360 : d; }
+
+// Vento apparente dal vento reale e dalla velocità della barca
+static void apparent(double &awaDeg, double &awsKn) {
+  const double twa = DegToRad(wrap180(twdDeg - hdgDeg));
+  const double x = twsKn * sin(twa), y = twsKn * cos(twa) + stwKn;
+  awsKn = sqrt(x * x + y * y);
+  awaDeg = wrap360(RadToDeg(atan2(x, y)));
+}
+
+static void step(double dt) {
+  const double t = (millis() - t0) / 1000.0;
+  // la barca fa un largo giro e ogni tanto vira; il vento oscilla e rinforza piano
+  hdgDeg = wrap360(40 + 35 * sin(t / 90.0) + (fmod(t, 600.0) > 300 ? 90 : 0));
+  twsKn = calm ? 3 + sin(t / 40.0) : 12 + 4 * sin(t / 120.0) + 1.5 * sin(t / 7.0);
+  twdDeg = wrap360(300 + 15 * sin(t / 200.0));
+  const double twa = fabs(wrap180(twdDeg - hdgDeg));
+  const double target = twa < 35 ? 1.5 : min(7.5, twsKn * (twa < 60 ? 0.42 : 0.5));
+  stwKn += (target - stwKn) * min(1.0, dt / 8.0);
+  depthM = 18 + 10 * sin(t / 150.0) + 2 * sin(t / 11.0);
+  if (sendPos) {
+    const double d = stwKn * dt / 3600.0 / 60.0;   // gradi di latitudine percorsi
+    lat += d * cos(DegToRad(hdgDeg));
+    lon += d * sin(DegToRad(hdgDeg)) / cos(DegToRad(lat));
+  }
+}
+
+static void send(const tN2kMsg &m) { NMEA2000.SendMsg(m); }
+
+static void fast() {   // 10 volte al secondo
+  tN2kMsg m;
+  double awa, aws; apparent(awa, aws);
+  SetN2kWindSpeed(m, 1, KnotsToms(aws), DegToRad(awa), N2kWind_Apparent); send(m);
+  SetN2kMagneticHeading(m, 1, DegToRad(hdgDeg)); send(m);
+  const double heel = constrain(aws * 1.4 * sin(DegToRad(awa)), -30.0, 30.0);
+  SetN2kAttitude(m, 1, N2kDoubleNA, DegToRad(1.5 * sin(millis() / 1700.0)), DegToRad(-heel)); send(m);
+  SetN2kRudder(m, DegToRad(4 * sin(millis() / 2300.0))); send(m);
+  if (sendPos) { SetN2kLatLonRapid(m, lat, lon); send(m); SetN2kCOGSOGRapid(m, 1, N2khr_magnetic, DegToRad(hdgDeg), KnotsToms(stwKn)); send(m); }
+}
+
+static void slow() {   // una volta al secondo
+  tN2kMsg m;
+  SetN2kWaterDepth(m, 1, depthM, 0.4); send(m);
+  SetN2kBoatSpeed(m, 1, KnotsToms(stwKn), N2kDoubleNA, N2kSWRT_Paddle_wheel); send(m);
+  SetN2kTemperatureExt(m, 1, 1, N2kts_SeaTemperature, CToKelvin(17.5 + sin(millis() / 60000.0))); send(m);
+  SetN2kDCBatStatus(m, 0, 12.6 + 0.2 * sin(millis() / 30000.0), 4.2, CToKelvin(21), 1); send(m);
+}
+
+static void status() {
+  double awa, aws; apparent(awa, aws);
+  Serial.printf("prua %03.0f  STW %.1f kn  vento app. %03.0f/%.1f kn  fondale %.1f m  posizione %s\n",
+                hdgDeg, stwKn, awa, aws, depthM, sendPos ? "accesa (inventata)" : "spenta");
+}
+
+static void commands() {
+  static String line;
+  while (Serial.available()) {
+    const char ch = Serial.read();
+    if (ch != '\n' && ch != '\r') { line += ch; continue; }
+    line.trim(); line.toLowerCase();
+    if (line == "pos on") sendPos = true;
+    else if (line == "pos off") sendPos = false;
+    else if (line == "calma") calm = true;
+    else if (line == "vento") calm = false;
+    if (line.length()) status();
+    line = "";
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+  Serial.println("\nSimulatore NMEA 2000 di Navigate Core (solo per prove a banco)");
+  NMEA2000.SetProductInformation("00000001", PRODUCT_CODE, "SIMULATORE N2K", "0.1.0", "Navigate Core SIM");
+  // dispositivo di classe 75 (sensori), funzione 130 (atmosfera/vento), codice costruttore di prova
+  NMEA2000.SetDeviceInformation(1, 130, 75, 2046);
+  NMEA2000.SetMode(tNMEA2000::N2km_NodeOnly, 35);
+  NMEA2000.EnableForward(false);
+  const unsigned long pgns[] PROGMEM = {130306L, 128267L, 128259L, 127250L, 127245L, 130316L, 127508L, 127257L, 129025L, 129026L, 0};
+  NMEA2000.ExtendTransmitMessages(pgns);
+  if (!NMEA2000.Open()) Serial.println("CAN non ancora aperto: riprova da solo");
+  t0 = millis();
+}
+
+void loop() {
+  static unsigned long tFast = 0, tSlow = 0, tStat = 0, tStep = 0;
+  const unsigned long now = millis();
+  if (now - tStep >= 100) { step((now - tStep) / 1000.0); tStep = now; }
+  if (now - tFast >= 100) { tFast = now; fast(); }
+  if (now - tSlow >= 1000) { tSlow = now; slow(); }
+  if (now - tStat >= 5000) { tStat = now; status(); }
+  commands();
+  NMEA2000.ParseMessages();
+}

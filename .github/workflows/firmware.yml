@@ -52,3 +52,19 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --target "$SHA" \
             --title "Firmware modem Heltec ($BRANCH)" --notes "Immagini del modem Heltec V2 e V4 dal ramo $BRANCH, da scrivere all'indirizzo 0x0."
           gh release upload "$TAG" heltec-v2-modem.bin heltec-v4-modem.bin --clobber
+
+  sim-n2k:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installa PlatformIO
+        run: pip install platformio
+      - name: Compila il simulatore NMEA 2000 per ESP32
+        run: pio run -d firmware/sim-n2k
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sim-n2k
+          path: firmware/sim-n2k/.pio/build/esp32dev/*.bin
