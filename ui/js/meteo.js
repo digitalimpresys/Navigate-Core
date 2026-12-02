@@ -814,7 +814,7 @@ export function createMeteo(env) {
     if (!r || plan.routeId !== plan.route) return '';
     const lv = (g) => (g.level ? ` mx-w${g.level}` : '');
     const turns = (a) => (a.tacks ? `, ${a.tacks} ${a.tacks === 1 ? L('virata', 'tack') : L('virate', 'tacks')}` : '') + (a.gybes ? `, ${a.gybes} ${a.gybes === 1 ? L('strambata', 'gybe') : L('strambate', 'gybes')}` : '');
-    let h = `<div class="rt-card${lv(r)}"><div class="rt-title">${esc(plan.name)}</div>
+    let h = `<div class="rt-card${lv(r)}"><div class="rt-title" data-i18n-skip>${esc(plan.name)}</div>
       <div class="mx-kv"><span>${L('Distanza', 'Distance')}</span><span>${fmtNm(r.nm)} NM</span>
       <span>${L('Partenza', 'Departure')}</span><span>${esc(fmtWhen(r.dep))}</span>
       <span>${L('Arrivo stimato', 'Estimated arrival')}</span><span><b>${esc(fmtWhen(r.end))}</b></span>

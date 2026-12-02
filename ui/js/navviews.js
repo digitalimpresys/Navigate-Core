@@ -296,16 +296,22 @@ export function createHighway(el) {
       const deg = Math.round(Math.abs(rel));
       const side = deg === 0 || deg === 180 ? '' : ' ' + tr(rel > 0 ? 'a dritta' : 'a sinistra');
       const txt = behind ? `WP ${deg}°${side}` : (wp.name ? String(wp.name) : 'WP');
-      tc.font = 'bold 11px system-ui';
+      // tutto nella fascia sopra l'orizzonte: se è bassa (schermi piccoli) nome e triangolino
+      // stanno sulla stessa riga invece che uno sopra l'altro
+      const roomy = hz >= 34;
+      tc.font = `bold ${roomy ? 11 : 10}px system-ui`;
       const tw = tc.measureText(txt).width;
-      const lx = Math.max(4, Math.min(w - tw - 10, x - tw / 2 - 3)), ly = 3;
-      tc.fillStyle = 'rgba(8,14,22,.72)'; tc.fillRect(lx, ly, tw + 6, 15);
-      tc.fillStyle = col; tc.textAlign = 'left'; tc.fillText(txt, lx + 3, ly + 11);
-      const y = ly + 18;
+      const bh = roomy ? 15 : Math.max(11, Math.min(14, hz - 5));
+      const ly = roomy ? 2 : Math.max(1, (hz - bh) / 2 - 1);
+      const y = roomy ? ly + bh + 1 : 2;
+      const dep = Math.max(6, Math.min(14, hz - 3 - y)), hw = roomy ? 9 : 7;
+      const lx = roomy ? Math.max(4, Math.min(w - tw - 10, x - tw / 2 - 3)) : (x > cx ? x - hw - 8 - tw - 6 : x + hw + 8);
+      tc.fillStyle = 'rgba(8,14,22,.72)'; tc.fillRect(lx, ly, tw + 6, bh);
+      tc.fillStyle = col; tc.textAlign = 'left'; tc.textBaseline = 'middle'; tc.fillText(txt, lx + 3, ly + bh / 2 + 0.5); tc.textBaseline = 'alphabetic';
       tc.fillStyle = col; tc.strokeStyle = 'rgba(0,0,0,.55)'; tc.lineWidth = 1.5;
       tc.beginPath();
-      if (behind) { const d = rel > 0 ? 1 : -1; tc.moveTo(x + d * 12, y + 9); tc.lineTo(x - d * 4, y); tc.lineTo(x - d * 4, y + 18); }
-      else { tc.moveTo(x - 9, y); tc.lineTo(x + 9, y); tc.lineTo(x, y + 14); }
+      if (behind) { const d = rel > 0 ? 1 : -1; tc.moveTo(x + d * 10, y + dep / 2); tc.lineTo(x - d * 4, y); tc.lineTo(x - d * 4, y + dep); }
+      else { tc.moveTo(x - hw, y); tc.lineTo(x + hw, y); tc.lineTo(x, y + dep); }
       tc.closePath(); tc.stroke(); tc.fill();
     }
 
