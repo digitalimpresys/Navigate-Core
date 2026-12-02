@@ -28,14 +28,14 @@ export function createSternView(canvas) {
   camera.position.set(0, 5.6, 37);
   camera.lookAt(0, 7.2, -3);
 
-  let roll = 0, boom = 0, jib = 0, belly = 0.15, theme = '', w = 0, h = 0, last = '', lost = false;
+  let roll = 0, boom = 0, jib = 0, belly = 0.15, up = true, theme = '', w = 0, h = 0, last = '', lost = false;
   // La GPU può perdere il contesto: intanto si usa il disegno 2D, poi si ridisegna.
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; last = ''; });
   canvas.addEventListener('webglcontextrestored', () => { lost = false; last = ''; });
   function render() {
     const r = canvas.getBoundingClientRect();
     if (lost || r.width < 10 || r.height < 10) return;
-    const key = `${r.width}x${r.height} ${roll.toFixed(3)} ${boom.toFixed(3)} ${jib.toFixed(3)} ${belly} ${theme}`;
+    const key = `${r.width}x${r.height} ${roll.toFixed(3)} ${boom.toFixed(3)} ${jib.toFixed(3)} ${belly} ${up} ${theme}`;
     if (key === last) return; // niente di nuovo da disegnare
     last = key;
     if (r.width !== w || r.height !== h) {
@@ -50,12 +50,16 @@ export function createSternView(canvas) {
     m.jibPivot.rotation.y = jib;
     // la pancia delle vele va sottovento: si specchia quando le vele sono a sinistra
     m.main.scale.x = m.jib.scale.x = belly;
+    // vele ammainate come nella Home: con luce di fonda o fanale di via (motore) accesi
+    m.main.visible = m.jib.visible = up;
+    m.cover.visible = m.furled.visible = !up;
     renderer.render(scene, camera);
   }
 
   return {
     /** rollRad: null se non si deve inclinare; awaRad: null se il vento non c'è (vele al centro). */
-    set({ rollRad, awaRad }) {
+    set({ rollRad, awaRad, sailsUp }) {
+      up = sailsUp !== false;
       roll = Number.isFinite(rollRad) ? Math.max(-0.6, Math.min(0.6, rollRad)) : 0;
       if (Number.isFinite(awaRad)) {
         // Vento da dritta (awa > 0): vele a sinistra; più largo il vento, più aperte le vele.

@@ -300,6 +300,8 @@ export const EN = {
   // ---------- Impostazioni ----------
   'Tema': 'Theme',
   'Lingua': 'Language',
+  'Meteo': 'Weather',
+  'Pianifica': 'Plan',
   'Versione installata': 'Installed version',
   'Simulazione locale': 'Local simulation',
   'Schermo di bordo': 'On-board screen',

@@ -59,6 +59,8 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
  * opts.onFollowChange(on), opts.onTapWaypoint(id), opts.onLongPress({lat, lon}),
  * opts.onMoveWaypoint(id, {lat, lon}, from): se c'è, un waypoint (non MOB) tenuto premuto mezzo
  * secondo si solleva, segue il dito e si posa dove il dito si alza; la carta intanto resta ferma.
+ * opts.onTap({lat, lon}): tocco sul mare, lontano dai waypoint.
+ * api.setOverlay(fn): fn(ctx, {w, h, px(lat, lon), ll(x, y)}) disegna sopra la carta (meteo, piano).
  */
 export function createMap(container, opts = {}) {
   const cv = document.createElement('canvas');
@@ -287,6 +289,11 @@ export function createMap(container, opts = {}) {
     c.beginPath(); c.moveTo(w - 20 - px, h - 26); c.lineTo(w - 20 - px, h - 20); c.lineTo(w - 20, h - 20); c.lineTo(w - 20, h - 26); c.stroke();
     label(m >= 926 ? `${(m / 1852).toFixed(m >= 1852 ? 0 : 1)} NM` : `${m} m`, w - 20 - px, h - 30, '#fff');
     if (src === 'online') label('© OpenStreetMap', 10, h - 10, '#fff');
+    if (overlay) {
+      c.save();
+      try { overlay(c, { w, h, px: proj, ll: unproj }); } catch (err) { console.warn('overlay', err); }
+      c.restore();
+    }
     // Dove i tasselli non arrivano lo sfondo è grigio: va detto, non deve sembrare mare.
     if (missing || src === 'none') {
       const msg = tr(src === 'none' ? 'Nessuna mappa di sfondo: il grigio non indica né terra né mare'
@@ -312,7 +319,7 @@ export function createMap(container, opts = {}) {
     }
   }
 
-  let alive = true;
+  let alive = true, overlay = null;
   function loop() { if (!alive) return; if (dirty) { dirty = false; draw(); } requestAnimationFrame(loop); }
   requestAnimationFrame(loop);
   new ResizeObserver(() => { dirty = true; }).observe(container);
@@ -431,6 +438,7 @@ export function createMap(container, opts = {}) {
         if (d < bd) { bd = d; best = wp; }
       }
       if (best) opts.onTapWaypoint?.(best.id);
+      else opts.onTap?.(unproj(e.offsetX, e.offsetY));
     }
   };
   cv.addEventListener('pointerup', up);
@@ -463,6 +471,16 @@ export function createMap(container, opts = {}) {
     clearPlaced: () => { placed = null; dirty = true; },
     source: () => src,
     redraw: () => { dirty = true; },
+    setOverlay: (fn) => { overlay = fn; dirty = true; },
+    /** Inquadra un'area (es. il piano di traversata). */
+    fitBounds: (la0, la1, lo0, lo1) => {
+      const w = cv.clientWidth || 600, h = cv.clientHeight || 400;
+      let z = 16;
+      while (z > 4 && (lonToX(lo1, z) - lonToX(lo0, z) > w * 0.8 || latToY(la0, z) - latToY(la1, z) > h * 0.7)) z--;
+      setFollow(false);
+      view.lat = (la0 + la1) / 2; view.lon = (lo0 + lo1) / 2;
+      setZoom(z);
+    },
     /** Dati da disegnare: passa solo le chiavi che cambiano. */
     update(d) {
       Object.assign(data, d);

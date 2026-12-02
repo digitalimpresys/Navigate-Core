@@ -25,6 +25,13 @@ function load() {
   return structuredClone(DEFAULT);
 }
 
+/** Luci accese secondo il quadro salvato nel browser, senza avviare la simulazione (Plancia). */
+export function savedLights() {
+  const state = load(), circuits = loadCircuits();
+  if (state.selector === 'off') return new Set();
+  return new Set(circuits.filter((c) => c.role && state.on[c.id]).flatMap((c) => ROLES[c.role]?.lights ?? []));
+}
+
 export function startElectricalMock(onMessage) {
   let state = load();
   let circuits = loadCircuits();

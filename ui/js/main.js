@@ -15,6 +15,16 @@ import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
 import * as userdata from './userdata.js';
 import { confirmBox, notice } from './dialogs.js';
+import { savedLights } from './electrical-source.js';
+// Vele alzate o ammainate come nella Home: giù con luce di fonda o fanale di via (motore) accesi.
+// Le luci vengono dal bus se ci sono, altrimenti dal quadro salvato in questo browser.
+let litCache = { t: 0, set: new Set() };
+function sailsUp() {
+  const bus = ['steaming', 'anchor'].map((id) => store.get(`lights.nav.${id}`));
+  if (bus.some((v) => typeof v === 'boolean')) return !bus.includes(true);
+  if (Date.now() - litCache.t > 2000) litCache = { t: Date.now(), set: savedLights() };
+  return !litCache.set.has('steaming') && !litCache.set.has('anchor');
+}
 import { createHeel, createHighway, createRadar, createPager } from './navviews.js';
 const hms = (t) => new Date(t).toLocaleTimeString(LOCALE);
 
@@ -233,7 +243,7 @@ function render(msg) {
     const road = simOn || !moving ? ref : cog;
     const roadLabel = simOn ? label : moving ? 'rotta (COG) in alto' : label || 'prua in alto (barca ferma)';
     // La barca 3D si inclina solo con il montaggio del giroscopio verificato; senza vento, vele al centro.
-    const boatInfo = { sog, roll: imuMount?.verified === true ? g('nav.roll') : null, awa: g('wind.awa') };
+    const boatInfo = { sog, roll: imuMount?.verified === true ? g('nav.roll') : null, awa: g('wind.awa'), sailsUp: sailsUp() };
     const wp = { btw: g('route.btw'), name: g('route.nextWp')?.name };
     highway.update(ok && road !== null ? { own, hdg: road, label: roadLabel, targets, boat: boatInfo, wp } : { boat: boatInfo, none: true });
   }

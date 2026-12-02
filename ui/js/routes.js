@@ -24,6 +24,7 @@ const fmtLon = (v) => `${Math.abs(v).toFixed(5)}° ${v >= 0 ? 'E' : 'W'}`;
 
 import { ask, confirmBox } from './dialogs.js';
 import { keep, lang } from './i18n.js';
+import { createMeteo } from './meteo.js';
 export { ask, confirmBox };
 
 export function createRoutesView(root, { mapEl }) {
@@ -40,7 +41,9 @@ export function createRoutesView(root, { mapEl }) {
     onTapWaypoint: (id) => { tab = 'wp'; render(); const el = $(`[data-wp="${id}"]`, root); el?.scrollIntoView({ block: 'nearest' }); el?.classList.add('flash'); setTimeout(() => el?.classList.remove('flash'), 1200); },
     onLongPress: (ll) => addWaypoint(ll),
     onMoveWaypoint: (id, to, from) => moveWaypoint(id, to, from),
+    onTap: (ll) => meteo?.tap(ll),
   });
+  let meteo = null;
   $('#rt-follow', root).classList.add('on');
   $('#rt-zoom-in', root).onclick = () => map.zoom(1);
   $('#rt-zoom-out', root).onclick = () => map.zoom(-1);
@@ -111,6 +114,7 @@ export function createRoutesView(root, { mapEl }) {
     if (inUse && !(await confirmBox(`Spostare ${p.name}? ${inUse[0].toUpperCase()}${inUse.slice(1)}: distanza e rotta da seguire cambiano.`, 'Sposta'))) { map.clearPlaced(); return; }
     const ok = await setPos(id, to, from);
     if (!ok) { map.clearPlaced(); return; }
+    for (const x of ud.routes) if (x.wps.includes(id)) meteo?.routeChanged(x.id);
     const d = distBrg(from, to);
     $('span', undoEl).textContent = `${p.name} spostato di ${d.nm < 0.1 ? `${Math.round(d.nm * 1852)} m` : `${fmtNm(d.nm)} NM`}`;
     undoEl.hidden = false;
@@ -344,9 +348,20 @@ export function createRoutesView(root, { mapEl }) {
   }
 
   const panel = $('#rt-panel', root);
+  // Meteo e navigazione predittiva: schede proprie, disegno sopra la carta.
+  meteo = createMeteo({
+    map, panel, mapBox: mapEl,
+    getUd: () => ud,
+    routeWps,
+    followRoute: (id) => { if (ud.route !== id) actions['rt-follow'](id); },
+    isShown: (k) => tab === k && root.classList.contains('active'),
+  });
+  map.setOverlay((c, v) => meteo.overlay(c, v));
   function render() {
     root.classList.toggle('rt-loading', !userdata.ready());
     root.querySelectorAll('[data-act="tab"]').forEach((b) => b.classList.toggle('on', b.dataset.id === tab));
+    if (tab === 'meteo' || tab === 'plan') { meteo.render(tab); updateMap(); return; }
+    meteo.hide();
     panel.innerHTML = (userdata.ready() ? '' : '<div class="rt-hint">Caricamento di waypoint e rotte dal core…</div>') + (tab === 'wp' ? renderWp() : tab === 'rt' ? renderRoutes() : tab === 'trk' ? renderTrack() : renderMaps());
     panel.querySelectorAll('input[name="tiles"]').forEach((i) => i.addEventListener('change', () => map.setSource(i.value)));
     updateMap();
@@ -382,7 +397,7 @@ export function createRoutesView(root, { mapEl }) {
   store.onUpdate(() => {
     if (!root.classList.contains('active')) return;
     updateMap();
-    if (Date.now() - lastPanel > 2000 && !panel.contains(document.activeElement)) { lastPanel = Date.now(); if (tab !== 'maps') render(); }
+    if (Date.now() - lastPanel > 2000 && !panel.contains(document.activeElement)) { lastPanel = Date.now(); if (tab !== 'maps' && tab !== 'meteo' && tab !== 'plan') render(); }
   });
 
   userdata.start();

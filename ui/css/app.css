@@ -705,3 +705,45 @@ body.osk-open .setup-list { padding-bottom: 340px; }
   .tiles { padding: 6px 0 8px; }
 }
 .heel.warn .heel-hull, .heel.warn .heel-needle { fill: #ff9f1a; }
+
+/* ---------- Meteo e Pianifica (vista Rotte) ---------- */
+.rt-tabs { flex-wrap: wrap; }
+.rt-tabs button { flex: 1 1 30%; min-height: 42px; }
+.mx-layers { width: 100%; margin-top: 10px; flex-wrap: wrap; }
+.mx-layers button { flex: 1; padding: 0 8px; min-height: 44px; }
+.mx-time { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.mx-time b { flex: 1; text-align: center; font-size: 15px; }
+.mx-time .set-btn { min-height: 40px; min-width: 44px; padding: 0 10px; }
+.mx-slide { width: 100%; margin: 8px 0 2px; accent-color: var(--accent); min-height: 28px; }
+.mx-leg { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; color: var(--text-2); font-size: 13px; }
+.mx-leg i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.mx-note, .mx-plan-note { display: flex; gap: 10px; align-items: center; margin-top: 10px; font-size: 13px; color: var(--text-2); }
+.mx-note span, .mx-plan-note span { flex: 1; }
+.mx-plan-note { color: #ffb74d; }
+.mx-note .set-btn, .mx-plan-note .set-btn { min-height: 40px; padding: 0 12px; font-size: 13px; }
+.mx-warn { color: #ffb74d; }
+.mx-bad { color: #ff6b6b; }
+.mx-form { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.mx-form > label, .mx-row label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--text-2); }
+.mx-form .rt-radio { flex-direction: row; color: var(--text); }
+.mx-in { width: 100%; min-height: 46px; box-sizing: border-box; color-scheme: dark; }
+[data-theme="day"] .mx-in { color-scheme: light; }
+.mx-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.mx-row label { flex: 1 1 140px; }
+.mx-polcv { width: 100%; height: 260px; display: block; margin-top: 8px; }
+.mx-poltxt { width: 100%; box-sizing: border-box; height: 180px; margin-top: 10px; font: 13px/1.3 ui-monospace, monospace; padding: 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); }
+.mx-file { cursor: pointer; }
+.mx-kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin-top: 8px; font-size: 14px; }
+.mx-kv span:nth-child(odd) { color: var(--text-2); }
+.rt-card.mx-w1 { border-color: #ef6c00; }
+.rt-card.mx-w2 { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad) inset; }
+.mx-w { margin-top: 6px; font-size: 14px; }
+.mx-w.mx-w1, b.mx-w1 { color: #ffb74d; }
+.mx-w.mx-w2, b.mx-w2 { color: #ff6b6b; font-weight: 700; }
+.mx-alt { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: 14px; min-height: 48px; }
+.mx-alt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.mx-alt span { flex: 1; }
+.mx-tip { position: absolute; left: 16px; bottom: 16px; z-index: 3; max-width: min(360px, calc(100% - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 10px 14px; font-size: 14px; display: grid; gap: 4px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+.mx-tip[hidden] { display: none; }
+.mx-tip-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mx-tip-head .set-btn { min-height: 36px; min-width: 40px; padding: 0 8px; }

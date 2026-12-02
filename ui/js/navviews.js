@@ -209,7 +209,7 @@ export function createHighway(el) {
     if (use3d) {
       const bh = Math.min(h * 0.95, w * 0.95), bw = bh * 0.9;
       Object.assign(glc.style, { width: `${bw}px`, height: `${bh}px`, left: `${cx - bw / 2}px`, top: `${by + bh * 0.08 - bh}px` });
-      stern.set({ rollRad: boatInfo?.roll, awaRad: boatInfo?.awa });
+      stern.set({ rollRad: boatInfo?.roll, awaRad: boatInfo?.awa, sailsUp: boatInfo?.sailsUp });
       stern.render();
     }
     // barche e scritte sul livello sopra la nostra barca, così non le nascondono le vele
@@ -290,21 +290,23 @@ export function createHighway(el) {
       if (rel > 180) rel -= 360; if (rel < -180) rel += 360;
       const behind = Math.abs(rel) > 90;
       const m = 22, half = w / 2 - m;
-      const x = cx + Math.max(-1, Math.min(1, rel / 90)) * half, y = 3;
+      const x = cx + Math.max(-1, Math.min(1, rel / 90)) * half;
       const tc = top.c, col = '#ff9f1a';
-      tc.fillStyle = col; tc.strokeStyle = 'rgba(0,0,0,.55)'; tc.lineWidth = 1.5;
-      tc.beginPath();
-      if (behind) { const d = rel > 0 ? 1 : -1; tc.moveTo(x + d * 12, y + 10); tc.lineTo(x - d * 4, y + 1); tc.lineTo(x - d * 4, y + 19); }
-      else { tc.moveTo(x - 9, y); tc.lineTo(x + 9, y); tc.lineTo(x, y + 14); }
-      tc.closePath(); tc.stroke(); tc.fill();
+      // in alto il nome (o "WP 135° a dritta" se è dietro), sotto il triangolino
       const deg = Math.round(Math.abs(rel));
       const side = deg === 0 || deg === 180 ? '' : ' ' + tr(rel > 0 ? 'a dritta' : 'a sinistra');
       const txt = behind ? `WP ${deg}°${side}` : (wp.name ? String(wp.name) : 'WP');
       tc.font = 'bold 11px system-ui';
       const tw = tc.measureText(txt).width;
-      const lx = Math.max(4, Math.min(w - tw - 10, x - tw / 2 - 3)), ly = y + (behind ? 23 : 18);
+      const lx = Math.max(4, Math.min(w - tw - 10, x - tw / 2 - 3)), ly = 3;
       tc.fillStyle = 'rgba(8,14,22,.72)'; tc.fillRect(lx, ly, tw + 6, 15);
       tc.fillStyle = col; tc.textAlign = 'left'; tc.fillText(txt, lx + 3, ly + 11);
+      const y = ly + 18;
+      tc.fillStyle = col; tc.strokeStyle = 'rgba(0,0,0,.55)'; tc.lineWidth = 1.5;
+      tc.beginPath();
+      if (behind) { const d = rel > 0 ? 1 : -1; tc.moveTo(x + d * 12, y + 9); tc.lineTo(x - d * 4, y); tc.lineTo(x - d * 4, y + 18); }
+      else { tc.moveTo(x - 9, y); tc.lineTo(x + 9, y); tc.lineTo(x, y + 14); }
+      tc.closePath(); tc.stroke(); tc.fill();
     }
 
     // la nostra barca, vista da poppa (disegno semplice, se manca il 3D)
