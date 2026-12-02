@@ -47,6 +47,13 @@ say "Copia dell'interfaccia in $PREFIX/ui"
 sudo mkdir -p "$PREFIX"
 sudo rm -rf "$PREFIX/ui.new"
 sudo cp -r "$REPO/ui" "$PREFIX/ui.new"
+# Versione installata, mostrata in Impostazioni: commit, data del commit e dell'installazione.
+GIT_COMMIT="$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || echo '?')"
+GIT_DATE="$(git -C "$REPO" log -1 --format=%cI 2>/dev/null || echo '')"
+GIT_DIRTY=false
+[ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ] && GIT_DIRTY=true
+printf '{"commit":"%s","commitDate":"%s","installed":"%s","localChanges":%s}\n' \
+  "$GIT_COMMIT" "$GIT_DATE" "$(date -Iseconds)" "$GIT_DIRTY" | sudo tee "$PREFIX/ui.new/version.json" >/dev/null
 sudo rm -rf "$PREFIX/ui"
 sudo mv "$PREFIX/ui.new" "$PREFIX/ui"
 sudo install -m 755 "$HERE/navigate-kiosk.sh" "$PREFIX/navigate-kiosk.sh"

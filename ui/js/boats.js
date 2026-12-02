@@ -2,7 +2,7 @@
 // core (/api/messages, lo stesso formato dei nodi ESP32): qui si leggono e si scrivono.
 
 import * as store from './store.js';
-import { keep, lang } from './i18n.js';
+import { keep, lang, t } from './i18n.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -43,7 +43,7 @@ export function createBoatsView(root, { coreBase, onUnread }) {
 
   const convOf = (m) => (m.all ? ALL : m.peer);
   function conversations() {
-    const c = new Map([[ALL, { id: ALL, name: 'Tutte le barche', unread: 0, last: null }]]);
+    const c = new Map([[ALL, { id: ALL, name: t('Tutte le barche'), unread: 0, last: null }]]);
     for (const t of store.get('ais.targets') || []) {
       const id = hex(t.mmsi);
       c.set(id, { id, name: t.name || id, unread: 0, last: null, target: t });

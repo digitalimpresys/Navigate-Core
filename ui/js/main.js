@@ -351,6 +351,23 @@ if (location.hash === '#mob') {
 
 // Stato dei sensori in Impostazioni.
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+// Versione installata: version.json scritto da install.sh, più la versione del core.
+async function loadVersion() {
+  const el = $('#set-version');
+  if (!el) return;
+  const get = async (u) => { try { const r = await fetch(u, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch { return null; } };
+  const [v, info] = await Promise.all([get('version.json'), get('/api/v1/info')]);
+  const when = (iso) => { const d = new Date(iso); return Number.isNaN(+d) ? '' : d.toLocaleString(LOCALE, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+  const parts = [];
+  if (v?.commit) {
+    parts.push(v.commit + (v.localChanges ? (lang === 'en' ? ' + local changes' : ' + modifiche locali') : ''));
+    if (v.installed) parts.push(`${lang === 'en' ? 'installed' : 'installata il'} ${when(v.installed)}`);
+  } else parts.push(lang === 'en' ? 'not recorded (copy not installed with install.sh)' : 'non registrata (copia non installata con install.sh)');
+  if (info?.version) parts.push(`core ${info.version}`);
+  el.textContent = parts.join(' · ');
+}
+loadVersion();
+
 async function refreshSensors() {
   if (coreBase === null || !document.querySelector('.view[data-view="settings"].active')) return;
   const info = await fetchInfo(coreBase);

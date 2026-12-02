@@ -178,14 +178,15 @@ export function createHighway(el) {
     c.beginPath();
     [[-CAM * 0.5, -LANE], [AHEAD, -LANE], [AHEAD, LANE], [-CAM * 0.5, LANE]].forEach(([f, s], i) => { const [x, y] = P(f, s); i ? c.lineTo(x, y) : c.moveTo(x, y); });
     c.fill();
-    lane(-LANE, [], 0.55, 2); lane(LANE, [], 0.55, 2);
-    lane(-HALF * 0.8, [10, 12], 0.22, 1.5); lane(HALF * 0.8, [10, 12], 0.22, 1.5);
-    // distanze
-    c.fillStyle = `rgba(${ink},${th0 === 'day' ? 0.85 : 0.6})`; c.font = '11px system-ui'; c.textAlign = 'left';
+    // solo le due linee tratteggiate; le distanze stanno lungo quella di destra
+    const EDGE = HALF * 0.8;
+    lane(-EDGE, [10, 12], 0.3, 1.5); lane(EDGE, [10, 12], 0.3, 1.5);
+    c.font = '11px system-ui'; c.textAlign = 'left';
     for (const d of [0.25, 0.5, 1, 2]) {
-      const [x, y] = P(d * NM, LANE * 1.3); c.fillText(`${d} NM`, x + 4, y + 3);
-      const [xa, ya] = P(d * NM, -LANE), [xb] = P(d * NM, LANE);
-      c.strokeStyle = `rgba(${ink},${0.12 * inkK})`; c.beginPath(); c.moveTo(xa, ya); c.lineTo(xb, ya); c.stroke();
+      const [xa, ya] = P(d * NM, -EDGE), [xb] = P(d * NM, EDGE);
+      c.strokeStyle = `rgba(${ink},${0.1 * inkK})`; c.beginPath(); c.moveTo(xa, ya); c.lineTo(xb, ya); c.stroke();
+      c.strokeStyle = `rgba(${ink},${0.5 * inkK})`; c.lineWidth = 2; c.beginPath(); c.moveTo(xb - 5, ya); c.lineTo(xb + 5, ya); c.stroke(); c.lineWidth = 1;
+      c.fillStyle = `rgba(${ink},${th0 === 'day' ? 0.85 : 0.7})`; c.fillText(`${d} NM`, xb + 8, ya + 4);
     }
 
     // scia: più lunga e chiara con la velocità

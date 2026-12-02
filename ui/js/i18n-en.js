@@ -300,6 +300,7 @@ export const EN = {
   // ---------- Impostazioni ----------
   'Tema': 'Theme',
   'Lingua': 'Language',
+  'Versione installata': 'Installed version',
   'Simulazione locale': 'Local simulation',
   'Schermo di bordo': 'On-board screen',
   'anche: tieni premuto il logo Navigate': 'also: press and hold the Navigate logo',
