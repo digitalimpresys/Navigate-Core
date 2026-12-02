@@ -371,6 +371,10 @@ export const EN = {
   'Lato sinistro': 'Left side',
   'Lato destro': 'Right side',
   // ---------- Setup protetto ----------
+  'scheda non collegata': 'board not connected',
+  'acceso': 'on',
+  'il core non risponde': 'the core does not answer',
+  'comando rifiutato': 'command refused',
   'Navigate Core · Setup': 'Navigate Core · Setup',
   'ANTEPRIMA: niente viene salvato': 'PREVIEW: nothing is saved',
   'Esci': 'Log out',

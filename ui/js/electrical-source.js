@@ -32,7 +32,8 @@ export function savedLights() {
   return new Set(circuits.filter((c) => c.role && state.on[c.id]).flatMap((c) => ROLES[c.role]?.lights ?? []));
 }
 
-export function startElectricalMock(onMessage) {
+// `isReal(id)`: uscite comandate davvero da una scheda (lo stato arriva dal core, non da qui).
+export function startElectricalMock(onMessage, isReal = () => false) {
   let state = load();
   let circuits = loadCircuits();
   let t = 0;
@@ -42,6 +43,7 @@ export function startElectricalMock(onMessage) {
     const v = {};
     let total = 0;
     for (const c of circuits) {
+      if (isReal(c.id)) continue;
       const on = !!state.on[c.id];
       const powered = on && live;
       let amps = 0;
@@ -54,7 +56,7 @@ export function startElectricalMock(onMessage) {
       v[`elec.circuit.${c.id}.powered`] = powered;
       v[`elec.circuit.${c.id}.current`] = +amps.toFixed(2);
     }
-    const lit = new Set(circuits.filter((c) => c.role && state.on[c.id] && live).flatMap((c) => ROLES[c.role]?.lights ?? []));
+    const lit = new Set(circuits.filter((c) => !isReal(c.id) && c.role && state.on[c.id] && live).flatMap((c) => ROLES[c.role]?.lights ?? []));
     for (const id of LIGHT_IDS) v[`lights.nav.${id}`] = lit.has(id);
     const sag = total * 0.018;
     v['elec.selector'] = state.selector;

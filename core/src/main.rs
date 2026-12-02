@@ -10,6 +10,7 @@ mod config;
 mod derived;
 mod imu;
 mod imupair;
+mod io;
 mod lora;
 mod navplotter_api;
 mod nmea0183;
@@ -222,6 +223,7 @@ async fn main() {
         .merge(navplotter_api::router(nav, tiles_dir))
         .merge(routesim::router(onboard_app.clone()))
         .merge(imu::router())
+        .merge(io::router())
         .merge(setup::router())
         .merge(imupair::router())
         .merge(onboard::router(onboard_app));

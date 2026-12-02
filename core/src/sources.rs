@@ -65,6 +65,26 @@ pub struct Input {
     lora: Option<(Arc<Mutex<Node>>, Arc<ModemLink>)>,
     /// Frame NMEA 2000 che arrivano da una scheda I/O (ponte CAN → Ethernet).
     n2k_asm: Mutex<nmea2000::Assembler>,
+    /// Scheda I/O collegata: righe di comando da mandarle (uscite).
+    io_tx: Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>,
+    /// Scheda I/O: ultimo stato ricevuto (ingressi, uscite), "" finché non arriva.
+    io_bits: Mutex<(String, String)>,
+}
+
+/// Le schede I/O configurate, per nome (es. "master" = 8DI8DO).
+static IO_BOARDS: Mutex<Vec<Arc<Input>>> = Mutex::new(Vec::new());
+
+pub fn io_board(name: &str) -> Option<Arc<Input>> {
+    IO_BOARDS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|i| *i.source.name == *name)
+        .cloned()
+}
+
+pub fn io_boards() -> Vec<Arc<Input>> {
+    IO_BOARDS.lock().unwrap().clone()
 }
 
 impl Input {
@@ -76,7 +96,23 @@ impl Input {
             bus,
             lora: None,
             n2k_asm: Mutex::default(),
+            io_tx: Mutex::default(),
+            io_bits: Mutex::default(),
         })
+    }
+
+    /// Manda una riga alla scheda I/O; false se la scheda non è collegata.
+    pub fn io_send(&self, line: String) -> bool {
+        self.io_tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|tx| tx.send(line).is_ok())
+    }
+
+    /// Ultimo stato della scheda I/O: (ingressi, uscite) come stringhe di 0 e 1.
+    pub fn io_bits(&self) -> (String, String) {
+        self.io_bits.lock().unwrap().clone()
     }
 
     /// Riga dal modem Heltec (Navplotter-Linux docs/PROTOCOL.md §10): `GPS <frase>` e
@@ -236,6 +272,10 @@ impl Input {
                     self.stats.errors.fetch_add(1, Ordering::Relaxed);
                     return;
                 }
+                *self.io_bits.lock().unwrap() = (
+                    v["di"].as_str().unwrap_or("").to_string(),
+                    v["do"].as_str().unwrap_or("").to_string(),
+                );
                 if v["expander"] == serde_json::Value::Bool(false) {
                     self.set_connected(true, Some("uscite: l'expander I2C non risponde".into()));
                 }
@@ -334,11 +374,16 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
             bus,
             lora: Some((node.clone(), link)),
             n2k_asm: Mutex::default(),
+            io_tx: Mutex::default(),
+            io_bits: Mutex::default(),
         });
         tokio::spawn(run_modem(input.clone(), device.clone(), tx_queue));
         return input;
     }
     let input = Input::new(bus, source, cfg.kind.label());
+    if matches!(cfg.kind, SourceKind::Io { .. }) {
+        IO_BOARDS.lock().unwrap().push(input.clone());
+    }
     let task = input.clone();
     let kind = cfg.kind.clone();
     tokio::spawn(async move {
@@ -653,10 +698,23 @@ async fn run_io(input: Arc<Input>, addr: String) {
             Ok(Ok(stream)) => {
                 let _ = stream.set_nodelay(true);
                 input.set_connected(true, None);
+                let (rd, mut wr) = stream.into_split();
+                // Comandi verso la scheda (uscite): una riga alla volta.
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                *input.io_tx.lock().unwrap() = Some(tx);
+                let writer = tokio::spawn(async move {
+                    while let Some(line) = rx.recv().await {
+                        if wr.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                });
                 // La scheda manda lo stato ogni secondo: 5 s di silenzio vuol dire scheda persa.
                 let err =
-                    read_lines_with(stream, Some(Duration::from_secs(5)), |l| input.io_line(l))
-                        .await;
+                    read_lines_with(rd, Some(Duration::from_secs(5)), |l| input.io_line(l)).await;
+                *input.io_tx.lock().unwrap() = None;
+                *input.io_bits.lock().unwrap() = Default::default();
+                writer.abort();
                 input.set_connected(false, Some(format!("{addr}: {err}")));
             }
             Ok(Err(e)) => input.set_connected(false, Some(format!("{addr}: {e}"))),

@@ -126,6 +126,22 @@ pub fn allowed(headers: &HeaderMap) -> bool {
     with(|s| !has_account(s) || session_ok(s, headers))
 }
 
+/// L'uscita (es. "M1") è in uno dei posti del pannello di guida scelti dall'amministratore.
+pub fn in_panel(id: &str) -> bool {
+    with(|s| {
+        s.data
+            .get("panel")
+            .and_then(|p| p.get("slots"))
+            .and_then(Value::as_array)
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(id)))
+    })
+}
+
+/// C'è una sessione del Setup aperta (amministratore).
+pub fn admin(headers: &HeaderMap) -> bool {
+    with(|s| has_account(s) && session_ok(s, headers))
+}
+
 pub fn denied() -> Response {
     (
         StatusCode::UNAUTHORIZED,

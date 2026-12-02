@@ -53,7 +53,43 @@ const voltGauge = gauge($('#volt-gauge'), { min: 0, max: 15, step: 1, major: 5, 
 const SEL_LABEL = { engine: 'Batteria motore', off: 'Spento: nessuna alimentazione', house: 'Batteria servizi' };
 const SEL_ANGLE = { engine: -90, off: 0, house: 90 };
 store.onUpdate(render);
-const panel = startElectricalMock(store.apply);
+// Uscite vere: M1…M8 della 8DI8DO, comandate dal core quando la pagina arriva dal Raspberry.
+// Le altre (KC868-A16 non ancora collegata) restano simulate.
+const LIVE = location.protocol.startsWith('http') && new URLSearchParams(location.search).get('mock') !== '1';
+const BOARD_OF = { M: 'master' };
+const isReal = (id) => LIVE && /^M\d+$/.test(id);
+const panel = startElectricalMock(store.apply, isReal);
+const outErr = new Map(); // uscita → [messaggio, scadenza]
+
+// Stato vero delle schede, letto ogni secondo.
+async function pollIo() {
+  const ids = loadCircuits().map((c) => c.id).filter(isReal);
+  if (!ids.length) return;
+  let boards = null;
+  try { boards = await (await fetch('/api/v1/io', { cache: 'no-store', signal: AbortSignal.timeout(2500) })).json(); } catch { /* sotto */ }
+  const v = {};
+  for (const id of ids) {
+    const b = boards?.[BOARD_OF[id[0]]];
+    const ok = !!b?.connected;
+    const on = ok && b.do?.[+id.slice(1) - 1] === '1';
+    v[`elec.circuit.${id}.on`] = on;
+    v[`elec.circuit.${id}.powered`] = on;
+    v[`elec.circuit.${id}.offline`] = !ok;
+  }
+  store.apply({ type: 'delta', values: v });
+}
+if (LIVE) { pollIo(); setInterval(pollIo, 1000); }
+
+async function setReal(id, on) {
+  let msg = '';
+  try {
+    const r = await fetch('/api/v1/io/out', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, on }), signal: AbortSignal.timeout(4000) });
+    if (!r.ok) msg = (await r.json().catch(() => ({}))).error || 'comando rifiutato';
+  } catch { msg = 'il core non risponde'; }
+  if (msg) outErr.set(id, [msg, Date.now() + 5000]);
+  pollIo(); setTimeout(pollIo, 300);
+  render();
+}
 
 // Il pannello di guida mostra solo gli interruttori che l'amministratore ha messo nei 16 posti
 // del Setup; qui si accendono e si spengono e basta.
@@ -76,7 +112,8 @@ function build() {
   }
   document.querySelectorAll('.circuit[data-id]').forEach((row) => row.addEventListener('click', () => {
     const id = row.dataset.id;
-    panel.setCircuit(id, g(`elec.circuit.${id}.on`) !== true);
+    const on = g(`elec.circuit.${id}.on`) !== true;
+    if (isReal(id)) setReal(id, on); else panel.setCircuit(id, on);
   }));
   render();
 }
@@ -111,6 +148,13 @@ function render() {
     row.classList.toggle('on', on);
     row.classList.toggle('powered', powered);
     row.setAttribute('aria-pressed', String(on));
+    if (isReal(id)) {
+      const e = outErr.get(id);
+      const offline = g(`elec.circuit.${id}.offline`) !== false;
+      row.classList.toggle('offline', offline);
+      row.querySelector('.c-amp').textContent = e && e[1] > Date.now() ? `⚠ ${e[0]}` : offline ? 'scheda non collegata' : on ? 'acceso' : 'spento';
+      continue;
+    }
     row.querySelector('.c-amp').textContent = powered && Number.isFinite(amps) ? `${amps.toFixed(1)} A` : on ? 'senza alimentazione' : 'spento';
   }
   const sel = g('elec.selector') ?? 'off';

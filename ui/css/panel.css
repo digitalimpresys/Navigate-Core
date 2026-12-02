@@ -131,4 +131,5 @@
 }
 
 /* Posto del pannello lasciato vuoto dall'amministratore */
+.circuit.offline .c-amp { color: var(--warn); }
 .circuit.empty { background: transparent; border-style: dashed; opacity: 0.35; pointer-events: none; }
