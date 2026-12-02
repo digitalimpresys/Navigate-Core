@@ -75,3 +75,10 @@ time_scale = 1.0
 # kind = "can"
 # interface = "can0"
 # priority = 2
+
+# Scheda master 8DI8DO (firmware/io-8di8do) collegata in Ethernet: legge ingressi e uscite.
+# [[source]]
+# name = "master"
+# kind = "io"
+# connect = "192.168.10.40:4210"
+# priority = 3

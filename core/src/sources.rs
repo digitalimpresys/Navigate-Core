@@ -181,6 +181,57 @@ impl Input {
         }
     }
 
+    /// Riga JSON da una scheda I/O (firmware `firmware/io-8di8do`): `hello` la identifica,
+    /// `state` porta ingressi e uscite come stringhe di 8 caratteri '0'/'1' (primo = canale 1).
+    pub fn io_line(&self, raw: &[u8]) {
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(raw) else {
+            self.stats.errors.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        match v["t"].as_str() {
+            Some("hello") => {
+                let info = format!(
+                    "{} fw {} mac {}",
+                    v["board"].as_str().unwrap_or("?"),
+                    v["fw"].as_str().unwrap_or("?"),
+                    v["mac"].as_str().unwrap_or("?")
+                );
+                info!("{}: {info}", self.source.name);
+                *self.stats.device_info.lock().unwrap() = Some(info);
+            }
+            Some("state") => {
+                let base = format!("io.{}", self.source.name);
+                let mut updates: Vec<(String, serde_json::Value)> = Vec::new();
+                for key in ["di", "do"] {
+                    let Some(bits) = v[key].as_str() else {
+                        continue;
+                    };
+                    for (i, c) in bits.chars().take(16).enumerate() {
+                        updates.push((format!("{base}.{key}{}", i + 1), (c == '1').into()));
+                    }
+                }
+                if updates.is_empty() {
+                    self.stats.errors.fetch_add(1, Ordering::Relaxed);
+                    return;
+                }
+                if v["expander"] == serde_json::Value::Bool(false) {
+                    self.set_connected(true, Some("uscite: l'expander I2C non risponde".into()));
+                }
+                self.stats.sentences.fetch_add(1, Ordering::Relaxed);
+                self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
+                self.bus.publish(&self.source, updates);
+            }
+            Some("err") => {
+                self.stats.errors.fetch_add(1, Ordering::Relaxed);
+                let msg = v["msg"].as_str().unwrap_or("errore").to_string();
+                self.set_connected(true, Some(msg));
+            }
+            _ => {
+                self.stats.unsupported.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
     /// Messaggio NMEA 2000 completo: decodifica e pubblicazione sul bus.
     pub fn n2k_message(&self, pgn: u32, data: &[u8]) {
         // Un simulatore sulla rete si dichiara ogni pochi secondi: gli schermi lo scrivono.
@@ -270,6 +321,7 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
             SourceKind::Udp { listen } => run_udp(task, listen).await,
             SourceKind::Tcp { connect } => run_tcp(task, connect).await,
             SourceKind::Can { interface } => run_can(task, interface).await,
+            SourceKind::Io { connect } => run_io(task, connect).await,
             SourceKind::Modem { .. } => unreachable!(),
         }
     });
@@ -568,6 +620,26 @@ async fn run_tcp(input: Arc<Input>, addr: String) {
     }
 }
 
+/// Scheda I/O via TCP. Per ora solo lettura: il core non comanda ancora le uscite.
+async fn run_io(input: Arc<Input>, addr: String) {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&addr)).await {
+            Ok(Ok(stream)) => {
+                let _ = stream.set_nodelay(true);
+                input.set_connected(true, None);
+                // La scheda manda lo stato ogni secondo: 5 s di silenzio vuol dire scheda persa.
+                let err =
+                    read_lines_with(stream, Some(Duration::from_secs(5)), |l| input.io_line(l))
+                        .await;
+                input.set_connected(false, Some(format!("{addr}: {err}")));
+            }
+            Ok(Err(e)) => input.set_connected(false, Some(format!("{addr}: {e}"))),
+            Err(_) => input.set_connected(false, Some(format!("{addr}: nessuna risposta"))),
+        }
+        tokio::time::sleep(RETRY).await;
+    }
+}
+
 async fn run_udp(input: Arc<Input>, addr: String) {
     loop {
         match UdpSocket::bind(&addr).await {
@@ -637,6 +709,25 @@ async fn read_lines_with<R: AsyncRead + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn io_lines() {
+        let bus = Arc::new(Bus::new(Default::default()));
+        let input = Input::new(bus.clone(), Source::new("master", 3), "io".into());
+        input.io_line(br#"{"t":"hello","board":"8di8do","fw":"0.1.0","mac":"aa:bb","ip":"x"}"#);
+        input.io_line(br#"{"t":"state","di":"10000001","do":"01000000","up":5}"#);
+        input.io_line(b"non json");
+        let v = input.view();
+        assert_eq!(v.sentences, 1);
+        assert_eq!(v.errors, 1);
+        assert!(v.device_info.unwrap().contains("8di8do"));
+        let snap = bus.snapshot(|p| p.starts_with("io.master."));
+        assert_eq!(snap.len(), 16);
+        assert_eq!(snap["io.master.di1"], serde_json::json!(true));
+        assert_eq!(snap["io.master.di2"], serde_json::json!(false));
+        assert_eq!(snap["io.master.di8"], serde_json::json!(true));
+        assert_eq!(snap["io.master.do2"], serde_json::json!(true));
+    }
 
     #[test]
     fn modem_lines() {

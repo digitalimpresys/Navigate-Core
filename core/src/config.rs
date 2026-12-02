@@ -105,6 +105,9 @@ pub enum SourceKind {
         #[serde(default = "default_can")]
         interface: String,
     },
+    /// Scheda di ingressi e uscite con il firmware Navigate (per ora la Waveshare 8DI8DO):
+    /// `connect = "192.168.10.40:4210"`. Pubblica `io.<nome>.di1…8` e `io.<nome>.do1…8`.
+    Io { connect: String },
 }
 
 fn default_can() -> String {
@@ -127,6 +130,7 @@ impl SourceKind {
             SourceKind::Tcp { connect } => format!("TCP {connect}"),
             SourceKind::Modem { device } => format!("Heltec modem {device}"),
             SourceKind::Can { interface } => format!("NMEA 2000 {interface}"),
+            SourceKind::Io { connect } => format!("scheda I/O {connect}"),
         }
     }
 }
