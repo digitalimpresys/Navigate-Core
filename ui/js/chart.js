@@ -4,6 +4,7 @@
 import { LAND, SHALLOW, CONTOURS, PLACES, ROUTE, toXY } from './world.js';
 import { deg } from './units.js';
 
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const polyPath = (pts) => 'M' + pts.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join('L') + 'Z';
 
 export function createChart(container, { onFollowChange } = {}) {
@@ -28,10 +29,16 @@ export function createChart(container, { onFollowChange } = {}) {
   const trackEl = svg.querySelector('#track');
 
   const view = { cx: 0, cy: 0, scale: 70, follow: true };
-  const boat = { x: 0, y: 0, cog: 0, sog: 0, heading: 0 };
+  // cog/sog/heading: null quando non arrivano (o sono scaduti); stale = posizione non aggiornata.
+  const boat = { x: 0, y: 0, cog: null, sog: null, heading: null, stale: true };
+  const MOVING_MS = 0.5 * 0.514444;   // sotto mezzo nodo la rotta GPS non dice dove punta la barca
   let track = [];
   let ais = [];
   let nextWp = 1;
+  let nextWpReal = null;
+  // demo = geografia inventata (isola, rotta) per la simulazione. Con dati veri
+  // non si mostra: le carte reali arrivano in fase 3.
+  let demo = true;
 
   const size = () => ({ w: container.clientWidth, h: container.clientHeight });
   const toScreen = (x, y) => {
@@ -62,19 +69,27 @@ export function createChart(container, { onFollowChange } = {}) {
     trackEl.setAttribute('d', track.length > 1 ? 'M' + track.map(([x, y]) => `${x.toFixed(4)},${y.toFixed(4)}`).join('L') : '');
 
     let s = '';
-    for (const p of PLACES) {
-      const [px, py] = toScreen(p.x, p.y);
-      s += `<text class="place" x="${px}" y="${py}" text-anchor="middle">${p.name}</text>`;
+    if (demo) {
+      for (const p of PLACES) {
+        const [px, py] = toScreen(p.x, p.y);
+        s += `<text class="place" x="${px}" y="${py}" text-anchor="middle">${p.name}</text>`;
+      }
+      for (const l of LAND.slice(0, 2)) {
+        const [px, py] = toScreen(...l.label);
+        s += `<text class="place" x="${px}" y="${py}" text-anchor="middle">${l.name}</text>`;
+      }
+      ROUTE.waypoints.forEach((wp, i) => {
+        const [px, py] = toScreen(wp.x, wp.y);
+        s += `<circle class="wp${i === nextWp ? ' next' : ''}" cx="${px}" cy="${py}" r="${i === nextWp ? 8 : 6}"/>`;
+        s += `<text class="wp-label" data-i18n-skip x="${px + 12}" y="${py - 10}">${esc(wp.name)}</text>`;
+      });
+    } else if (nextWpReal && Number.isFinite(nextWpReal.lat)) {
+      // Waypoint attivo inviato dal plotter (frase RMB).
+      const q = toXY(nextWpReal.lat, nextWpReal.lon);
+      const [px, py] = toScreen(q.x, q.y);
+      s += `<circle class="wp next" cx="${px}" cy="${py}" r="8"/>`;
+      s += `<text class="wp-label" data-i18n-skip x="${px + 12}" y="${py - 10}">${esc(nextWpReal.name ?? '')}</text>`;
     }
-    for (const l of LAND.slice(0, 2)) {
-      const [px, py] = toScreen(...l.label);
-      s += `<text class="place" x="${px}" y="${py}" text-anchor="middle">${l.name}</text>`;
-    }
-    ROUTE.waypoints.forEach((wp, i) => {
-      const [px, py] = toScreen(wp.x, wp.y);
-      s += `<circle class="wp${i === nextWp ? ' next' : ''}" cx="${px}" cy="${py}" r="${i === nextWp ? 8 : 6}"/>`;
-      s += `<text class="wp-label" x="${px + 12}" y="${py - 10}">${wp.name}</text>`;
-    });
 
     // Bersagli AIS.
     for (const a of ais) {
@@ -84,16 +99,30 @@ export function createChart(container, { onFollowChange } = {}) {
       s += `<g transform="translate(${px} ${py}) rotate(${deg(a.cog)})">
         <line class="ais-vec" x1="0" y1="0" x2="0" y2="${-len}"/>
         <path class="ais" d="M0,-10 L6,8 L0,4 L-6,8 Z"/></g>
-        <text class="ais-label" x="${px + 10}" y="${py + 16}">${a.name}</text>`;
+        <text class="ais-label" data-i18n-skip x="${px + 10}" y="${py + 16}">${esc(a.name ?? '')}</text>`;
     }
 
-    // Barca: vettore COG 10 minuti + sagoma orientata secondo la prua.
+    // Barca: vettore COG 10 minuti (solo con COG e SOG validi), sagoma orientata secondo la prua
+    // vera; senza prua, se la barca si muove, secondo il COG (scritto accanto); ferma e senza prua,
+    // un simbolo senza direzione.
     const [bx, by] = toScreen(boat.x, boat.y);
-    const vlen = (boat.sog * 1.943844 / 6) * view.scale;
-    s += `<g transform="translate(${bx} ${by}) rotate(${deg(boat.cog)})"><line class="cog-vec" x1="0" y1="0" x2="0" y2="${-vlen}"/></g>`;
-    s += `<g transform="translate(${bx} ${by}) rotate(${deg(boat.heading)})">
-      <circle r="22" fill="var(--accent)" opacity="0.15"/>
-      <path class="ownship" d="M0,-16 C6,-10 8,0 7,9 L5,14 L-5,14 L-7,9 C-8,0 -6,-10 0,-16 Z"/></g>`;
+    const moving = Number.isFinite(boat.cog) && Number.isFinite(boat.sog) && boat.sog >= MOVING_MS;
+    if (moving && !boat.stale) {
+      const vlen = (boat.sog * 1.943844 / 6) * view.scale;
+      s += `<g transform="translate(${bx} ${by}) rotate(${deg(boat.cog)})"><line class="cog-vec" x1="0" y1="0" x2="0" y2="${-vlen}"/></g>`;
+    }
+    const dir = Number.isFinite(boat.heading) ? boat.heading : (moving ? boat.cog : null);
+    const cls = boat.stale ? 'ownship stale' : 'ownship';
+    if (dir === null) {
+      s += `<g transform="translate(${bx} ${by})"><circle r="22" fill="var(--accent)" opacity="0.15"/>
+        <circle class="${cls}" r="7"/></g>`;
+    } else {
+      s += `<g transform="translate(${bx} ${by}) rotate(${deg(dir)})">
+        <circle r="22" fill="var(--accent)" opacity="0.15"/>
+        <path class="${cls}" d="M0,-16 C6,-10 8,0 7,9 L5,14 L-5,14 L-7,9 C-8,0 -6,-10 0,-16 Z"/></g>`;
+      if (!Number.isFinite(boat.heading)) s += `<text class="ais-label" x="${bx + 18}" y="${by + 4}">COG</text>`;
+    }
+    if (boat.stale) s += `<text class="ais-label" x="${bx + 18}" y="${by - 12}">posizione non aggiornata</text>`;
 
     // Barra di scala.
     const nmPx = view.scale >= 40 ? view.scale : view.scale * 5;
@@ -147,8 +176,18 @@ export function createChart(container, { onFollowChange } = {}) {
   return {
     zoom: (f) => zoomTo(view.scale * f),
     recenter: () => { setFollow(true); render(); },
+    // Mostra o nasconde la geografia inventata della simulazione.
+    setDemo(on) {
+      demo = on;
+      svg.classList.toggle('no-demo', !on);
+      render();
+    },
     seedTrack(points) { track = points.map((p) => { const q = toXY(p.lat, p.lon); return [q.x, q.y]; }); },
-    update({ position, cog, sog, heading, aisTargets, nextWpIndex }) {
+    update({ position, cog, sog, heading, aisTargets, nextWpIndex, nextWpPos }) {
+      nextWpReal = nextWpPos ?? null;
+      const named = ROUTE.waypoints.findIndex((w) => w.name === nextWpPos?.name);
+      if (named >= 0) nextWp = named;
+      boat.stale = !position;
       if (position) {
         const p = toXY(position.lat, position.lon);
         boat.x = p.x; boat.y = p.y;
@@ -158,9 +197,10 @@ export function createChart(container, { onFollowChange } = {}) {
           if (track.length > 3000) track.shift();
         }
       }
-      if (Number.isFinite(cog)) boat.cog = cog;
-      if (Number.isFinite(sog)) boat.sog = sog;
-      if (Number.isFinite(heading)) boat.heading = heading;
+      // Un valore scaduto arriva come undefined: non si tiene l'ultimo, sembrerebbe ancora valido.
+      boat.cog = Number.isFinite(cog) ? cog : null;
+      boat.sog = Number.isFinite(sog) ? sog : null;
+      boat.heading = Number.isFinite(heading) ? heading : null;
       if (aisTargets) ais = aisTargets;
       if (Number.isInteger(nextWpIndex)) nextWp = nextWpIndex;
       render();

@@ -1,0 +1,498 @@
+import { t as tr } from './i18n.js';
+// Carta vera: mappe a tasselli (Web Mercator) su canvas, con barca, traccia, waypoint, rotta e
+// barche LoRa vicine. Mappe: "online" (OpenStreetMap, serve internet), "offline" (tasselli
+// z/x/y.jpg serviti dal core in /tiles, dalla cartella dati) o "nessuna" (sfondo semplice).
+// Le mappe di sfondo non sono carte nautiche: servono a orientarsi, non a navigare.
+
+const D2R = Math.PI / 180;
+const TILE = 256;
+const MOVING_MS = 0.5 * 0.514444;   // sotto mezzo nodo il COG non dice dove punta la barca
+
+export const TILE_SOURCES = [
+  ['online', 'Online (OpenStreetMap, serve internet)'],
+  ['offline', 'Offline (mappe nel Raspberry)'],
+  ['none', 'Nessuna (sfondo semplice)'],
+];
+
+function tileUrl(src, z, x, y) {
+  if (src === 'online') return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+  if (src === 'offline') return `/tiles/${z}/${x}/${y}.jpg`;
+  return null;
+}
+
+const world = (z) => TILE * 2 ** z;
+const lonToX = (lon, z) => (lon + 180) / 360 * world(z);
+const latToY = (lat, z) => {
+  const r = Math.max(-85.0511, Math.min(85.0511, lat)) * D2R;
+  return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * world(z);
+};
+const xToLon = (x, z) => x / world(z) * 360 - 180;
+const yToLat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / world(z)))) / D2R;
+
+// Tutte le carte aperte usano la stessa mappa di sfondo: cambiarla in una vista cambia anche le altre.
+const instances = new Set();
+let src = 'online';
+try { src = localStorage.getItem('nc.tiles') || 'online'; } catch { /* ignorato */ }
+export function setTileSource(s) {
+  src = s;
+  try { localStorage.setItem('nc.tiles', s); } catch { /* ignorato */ }
+  for (const m of instances) m.sourceChanged();
+}
+export const tileSource = () => src;
+/** Dati del simulatore (o non verificati): ogni carta lo scrive ben visibile. false | 'sim' | 'unknown' */
+let simulated = false;
+export function setSimulated(on) {
+  if (on === simulated) return;
+  simulated = on;
+  for (const m of instances) m.redraw();
+}
+/** Un tassello che non arriva si richiede di nuovo dopo questo tempo. */
+const RETRY_MS = 20000;
+const MAX_LOADING = 3;
+let loadingTiles = 0;
+/** Dove manca la mappa: grigio neutro, mai l'azzurro del mare. */
+const NO_MAP = '#7d8288';
+
+const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+
+/**
+ * opts.onFollowChange(on), opts.onTapWaypoint(id), opts.onLongPress({lat, lon}),
+ * opts.onMoveWaypoint(id, {lat, lon}, from): se c'è, un waypoint (non MOB) tenuto premuto mezzo
+ * secondo si solleva, segue il dito e si posa dove il dito si alza; la carta intanto resta ferma.
+ * opts.onTap({lat, lon}): tocco sul mare, lontano dai waypoint.
+ * api.setOverlay(fn): fn(ctx, {w, h, px(lat, lon), ll(x, y)}) disegna sopra la carta (meteo, piano).
+ */
+export function createMap(container, opts = {}) {
+  const cv = document.createElement('canvas');
+  cv.className = 'map-canvas';
+  container.appendChild(cv);
+  const c = cv.getContext('2d');
+
+  const view = { lat: 43.7, lon: 10.3, z: 13, follow: true, crosshair: false };
+  const data = {
+    own: null,          // { lat, lon, heading rad, cog rad, sog m/s, stale }
+    targets: [],        // barche LoRa (ais.targets): { name, lat, lon, cog rad, sog m/s, alarm }
+    wps: [], dest: null, route: [], track: [], showTrack: true,
+    anchor: null,       // { lat, lon, radius m, alarm }
+  };
+  const tiles = new Map();
+  let dirty = true;
+  // Waypoint in spostamento (segue il dito) e appena posato (finché il salvataggio non torna).
+  let drag = null, placed = null;
+  const at = (p) => (drag && p.id === drag.id ? drag : placed && p.id === placed.id ? placed : p);
+  let missing = 0;      // tasselli visibili che non sono arrivati
+  let waiting = 0;      // tasselli visibili in attesa del loro turno per caricarsi
+  // Si ridisegna ogni tanto anche da fermi, per riprovare i tasselli mancanti.
+  setInterval(() => { if (missing) dirty = true; }, RETRY_MS / 2);
+
+  function getTile(z, x, y) {
+    const n = 2 ** z;
+    if (y < 0 || y >= n) return null;
+    const url = tileUrl(src, z, ((x % n) + n) % n, y);
+    if (!url) return null;
+    let e = tiles.get(url);
+    if (e && e.bad && Date.now() - e.t > RETRY_MS) { tiles.delete(url); e = null; }
+    if (!e) {
+      // Poche immagini in caricamento alla volta, ognuna con un limite di tempo: le connessioni
+      // del browser restano libere per il resto (MOB, ancora, waypoint).
+      // in attesa del suo turno: non è "mancante" (niente avviso), arriverà
+      if (loadingTiles >= MAX_LOADING) { waiting++; return null; }
+      loadingTiles++;
+      e = { img: new Image(), ok: false, bad: false, t: Date.now() };
+      let done = false;
+      // un posto libero: tutte le carte ridisegnano, così i tasselli in attesa partono
+      const end = () => { if (!done) { done = true; loadingTiles--; dirty = true; for (const m of instances) m.redraw(); } };
+      e.img.onload = () => { e.ok = true; end(); };
+      e.img.onerror = () => { e.bad = true; e.t = Date.now(); end(); };
+      setTimeout(() => { if (!done) { e.bad = true; e.t = Date.now(); e.img.src = ''; end(); } }, 10000);
+      e.img.src = url;
+      tiles.set(url, e);
+      if (tiles.size > 200) tiles.delete(tiles.keys().next().value);
+    }
+    if (e.bad) missing++;
+    else if (!e.ok) waiting++;
+    return e.ok ? e.img : null;
+  }
+
+  // Coordinate schermo di un punto, rispetto al centro della vista.
+  function proj(lat, lon) {
+    const cx = lonToX(view.lon, view.z), cy = latToY(view.lat, view.z);
+    return [cv.clientWidth / 2 + lonToX(lon, view.z) - cx, cv.clientHeight / 2 + latToY(lat, view.z) - cy];
+  }
+  function unproj(px, py) {
+    const cx = lonToX(view.lon, view.z) + px - cv.clientWidth / 2;
+    const cy = latToY(view.lat, view.z) + py - cv.clientHeight / 2;
+    return { lat: yToLat(cy, view.z), lon: xToLon(cx, view.z) };
+  }
+
+  function fit() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = container.clientWidth, h = container.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+      cv.style.width = w + 'px'; cv.style.height = h + 'px';
+    }
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return [w, h];
+  }
+
+  function boatPath(s) {
+    c.beginPath();
+    c.moveTo(0, -16 * s); c.bezierCurveTo(6 * s, -10 * s, 8 * s, 0, 7 * s, 9 * s);
+    c.lineTo(5 * s, 14 * s); c.lineTo(-5 * s, 14 * s); c.lineTo(-7 * s, 9 * s);
+    c.bezierCurveTo(-8 * s, 0, -6 * s, -10 * s, 0, -16 * s); c.closePath();
+  }
+
+  function label(text, x, y, color) {
+    c.font = '600 13px system-ui, sans-serif';
+    c.lineJoin = 'round'; c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,0.55)'; c.strokeText(text, x, y);
+    c.fillStyle = color; c.fillText(text, x, y);
+  }
+
+  function draw() {
+    if (!container.isConnected || !container.offsetParent) return;
+    const [w, h] = fit();
+    const accent = css('--accent', '#3aa0ff');
+    c.fillStyle = NO_MAP;
+    c.fillRect(0, 0, w, h);
+    missing = 0;
+    waiting = 0;
+
+    // Tasselli
+    if (src !== 'none') {
+      const z = view.z;
+      const cx = lonToX(view.lon, z) - w / 2, cy = latToY(view.lat, z) - h / 2;
+      for (let tx = Math.floor(cx / TILE); tx * TILE < cx + w; tx++) {
+        for (let ty = Math.floor(cy / TILE); ty * TILE < cy + h; ty++) {
+          const img = getTile(z, tx, ty);
+          if (img) c.drawImage(img, tx * TILE - cx, ty * TILE - cy, TILE, TILE);
+        }
+      }
+    }
+
+    const line = (pts, color, width, dash) => {
+      if (pts.length < 2) return;
+      c.beginPath();
+      pts.forEach((p, i) => { const q = at(p); const [x, y] = proj(q.lat, q.lon); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+      c.setLineDash(dash || []); c.strokeStyle = color; c.lineWidth = width; c.stroke(); c.setLineDash([]);
+    };
+
+    // Traccia
+    if (data.showTrack) line(data.track, '#e0457b', 2.5);
+    // Rotta seguita
+    line(data.route, '#7b3fe4', 3, [10, 6]);
+    // Linea verso la destinazione
+    const dest = data.wps.find((p) => p.id === data.dest);
+    if (dest && data.own) line([data.own, at(dest)], '#ff8a00', 2.5, [6, 6]);
+    // Cerchio di arrivo (0,05 NM, 50 m in simulazione): entrandoci la navigazione passa al waypoint successivo.
+    if (dest && data.route.length > 1) {
+      const q = at(dest); const [x, y] = proj(q.lat, q.lon);
+      const r = (data.arrivalM || 0.05 * 1852) / (156543.03 * Math.cos(q.lat * D2R) / 2 ** view.z);
+      if (r > 6) { c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.setLineDash([4, 4]); c.strokeStyle = 'rgba(255,138,0,.7)'; c.lineWidth = 1.5; c.stroke(); c.setLineDash([]); }
+    }
+
+    // Ancora: cerchio di guardia
+    const a = data.anchor;
+    if (a && Number.isFinite(a.lat)) {
+      const [x, y] = proj(a.lat, a.lon);
+      const r = a.radius / (156543.03 * Math.cos(a.lat * D2R) / 2 ** view.z);
+      const col = a.alarm ? '#ff4d4d' : '#3fd07f';
+      c.beginPath(); c.arc(x, y, Math.max(r, 4), 0, Math.PI * 2);
+      c.fillStyle = a.alarm ? 'rgba(255,77,77,0.18)' : 'rgba(63,208,127,0.14)'; c.fill();
+      c.lineWidth = 2.5; c.strokeStyle = col; c.setLineDash([8, 5]); c.stroke(); c.setLineDash([]);
+      c.font = '700 20px system-ui, sans-serif'; c.textAlign = 'center';
+      c.fillStyle = col; c.fillText('⚓', x, y + 7); c.textAlign = 'start';
+    }
+
+    // Waypoint (MOB in rosso, ben visibile)
+    for (const p0 of data.wps) {
+      const p = { ...p0, ...(at(p0) !== p0 ? { lat: at(p0).lat, lon: at(p0).lon } : {}) };
+      const [x, y] = proj(p.lat, p.lon);
+      if (x < -50 || y < -50 || x > w + 50 || y > h + 50) continue;
+      if (p.mob) {
+        c.beginPath(); c.arc(x, y, 16, 0, Math.PI * 2); c.lineWidth = 3; c.strokeStyle = '#ff2d2d'; c.stroke();
+        c.beginPath(); c.arc(x, y, 9, 0, Math.PI * 2); c.fillStyle = '#ff2d2d'; c.fill();
+        c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
+        label(p.name, x + 20, y + 5, '#ffb3b3');
+        continue;
+      }
+      if (drag && p.id === drag.id) {
+        c.beginPath(); c.arc(x, y, 22, 0, Math.PI * 2); c.fillStyle = 'rgba(255,210,63,0.25)'; c.fill();
+        c.lineWidth = 2; c.strokeStyle = '#ffd23f'; c.stroke();
+      }
+      c.beginPath(); c.arc(x, y, p.id === data.dest ? 9 : 7, 0, Math.PI * 2);
+      c.fillStyle = p.id === data.dest ? '#ff8a00' : '#ffd23f'; c.fill();
+      c.lineWidth = 2; c.strokeStyle = '#1a1a1a'; c.stroke();
+      label(p.name, x + 11, y + 5, '#fff');
+    }
+
+    // Barche LoRa vicine
+    for (const t of data.targets) {
+      if (!Number.isFinite(t.lat)) continue;
+      const [x, y] = proj(t.lat, t.lon);
+      const color = t.alarm ? '#ff4d4d' : '#3fd07f';
+      c.save(); c.translate(x, y);
+      if (Number.isFinite(t.cog) && t.sog > MOVING_MS) {   // cog in radianti, sog in m/s
+        c.rotate(t.cog);
+        c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -Math.min(120, t.sog * 1.943844 * 10));
+        c.strokeStyle = color; c.lineWidth = 2; c.stroke();
+        c.beginPath(); c.moveTo(0, -11); c.lineTo(7, 8); c.lineTo(-7, 8); c.closePath();
+      } else {
+        c.beginPath(); c.arc(0, 0, 7, 0, Math.PI * 2);
+      }
+      c.fillStyle = color; c.fill(); c.lineWidth = 2; c.strokeStyle = '#111'; c.stroke();
+      c.restore();
+      label(t.name || '?', x + 12, y - 8, color);
+    }
+
+    // La nostra barca: prua se c'è, altrimenti COG in movimento, altrimenti un cerchio.
+    const o = data.own;
+    if (o && Number.isFinite(o.lat)) {
+      const [x, y] = proj(o.lat, o.lon);
+      const moving = Number.isFinite(o.cog) && Number.isFinite(o.sog) && o.sog >= MOVING_MS;
+      const dir = Number.isFinite(o.heading) ? o.heading : moving ? o.cog : null;
+      const fill = o.stale ? '#8a8f98' : accent;
+      if (moving && !o.stale) {
+        const len = Math.min(200, o.sog * 1.943844 * 10);
+        c.save(); c.translate(x, y); c.rotate(o.cog);
+        c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -len); c.strokeStyle = fill; c.lineWidth = 2; c.setLineDash([4, 4]); c.stroke();
+        c.restore(); c.setLineDash([]);
+      }
+      c.save(); c.translate(x, y);
+      c.beginPath(); c.arc(0, 0, 22, 0, Math.PI * 2); c.fillStyle = 'rgba(58,160,255,0.18)'; c.fill();
+      if (dir === null) {
+        c.beginPath(); c.arc(0, 0, 8, 0, Math.PI * 2);
+      } else {
+        c.rotate(dir); boatPath(1.1);
+      }
+      c.fillStyle = fill; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
+      c.restore();
+      if (dir !== null && !Number.isFinite(o.heading)) label('COG', x + 18, y + 4, '#fff');
+      if (o.stale) label(tr('posizione non aggiornata'), x + 18, y - 14, '#ffb3b3');
+    } else {
+      c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(w / 2 - 120, 14, 240, 30);
+      label(tr('Nessuna posizione GPS'), w / 2 - 82, 34, '#fff');
+    }
+
+    // Mirino al centro (per aggiungere un waypoint)
+    if (view.crosshair) {
+      c.strokeStyle = '#ff8a00'; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(w / 2 - 16, h / 2); c.lineTo(w / 2 + 16, h / 2); c.moveTo(w / 2, h / 2 - 16); c.lineTo(w / 2, h / 2 + 16); c.stroke();
+    }
+
+    // Scala
+    const mPerPx = 156543.03 * Math.cos(view.lat * D2R) / 2 ** view.z;
+    const steps = [10, 20, 50, 100, 200, 500, 926, 1852, 3704, 9260, 18520, 37040, 92600];
+    const m = steps.find((s) => s / mPerPx >= 70) || steps[steps.length - 1];
+    const px = m / mPerPx;
+    c.strokeStyle = '#fff'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(w - 20 - px, h - 26); c.lineTo(w - 20 - px, h - 20); c.lineTo(w - 20, h - 20); c.lineTo(w - 20, h - 26); c.stroke();
+    label(m >= 926 ? `${(m / 1852).toFixed(m >= 1852 ? 0 : 1)} NM` : `${m} m`, w - 20 - px, h - 30, '#fff');
+    if (src === 'online') label('© OpenStreetMap', 10, h - 10, '#fff');
+    if (overlay) {
+      c.save();
+      try { overlay(c, { w, h, px: proj, ll: unproj }); } catch (err) { console.warn('overlay', err); }
+      c.restore();
+    }
+    // Dove i tasselli non arrivano lo sfondo è grigio: va detto, non deve sembrare mare.
+    if (missing || src === 'none') {
+      const msg = tr(src === 'none' ? 'Nessuna mappa di sfondo: il grigio non indica né terra né mare'
+        : src === 'online' ? 'Mappa non disponibile (manca internet?): le zone grigie non sono mare'
+        : 'Mappa offline mancante qui: le zone grigie non sono mare');
+      c.font = '600 14px system-ui, sans-serif';
+      const tw = c.measureText(msg).width, y0 = 84;
+      c.fillStyle = 'rgba(120,60,0,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
+      c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
+    } else if (waiting) {
+      const msg = tr('Carta in caricamento: le zone grigie non sono mare');
+      c.font = '600 14px system-ui, sans-serif';
+      const tw = c.measureText(msg).width, y0 = 84;
+      c.fillStyle = 'rgba(40,60,90,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
+      c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
+    }
+    if (simulated) {
+      const t = tr(simulated === 'unknown' ? 'DATI NON VERIFICATI (simulatore?)' : 'DATI SIMULATI');
+      c.font = '800 16px system-ui, sans-serif';
+      const tw = c.measureText(t).width + 40;
+      c.fillStyle = 'rgba(217,130,0,0.92)'; c.fillRect(w / 2 - tw / 2, 44, tw, 30);
+      c.fillStyle = '#000'; c.textAlign = 'center'; c.fillText(t, w / 2, 65); c.textAlign = 'start';
+    }
+  }
+
+  let alive = true, overlay = null;
+  function loop() { if (!alive) return; if (dirty) { dirty = false; draw(); } requestAnimationFrame(loop); }
+  requestAnimationFrame(loop);
+  new ResizeObserver(() => { dirty = true; }).observe(container);
+
+  function setFollow(on) {
+    view.follow = on;
+    if (on && data.own) { view.lat = data.own.lat; view.lon = data.own.lon; }
+    opts.onFollowChange?.(on);
+    dirty = true;
+  }
+
+  // ---- Tocco: trascina, pizzica, rotella, tocco su waypoint, pressione lunga ----
+  const pts = new Map();
+  let pinch = null, moved = false, press = null;
+  // Waypoint spostabile sotto il dito (entro 24 px): mai i punti MOB.
+  const wpAt = (x, y, movable) => {
+    let best = null, bd = 24;
+    for (const wp of data.wps) {
+      if (movable && (wp.mob || !Number.isFinite(wp.id))) continue;
+      const [px, py] = proj(wp.lat, wp.lon);
+      const d = Math.hypot(px - x, py - y);
+      if (d < bd) { bd = d; best = wp; }
+    }
+    return best;
+  };
+  const movableAt = (x, y) => (opts.onMoveWaypoint ? wpAt(x, y, true) : null);
+  const cancelDrag = () => { if (drag) { drag = null; dirty = true; } };
+  cv.addEventListener('pointerdown', (e) => {
+    cv.setPointerCapture(e.pointerId);
+    // Un secondo dito mentre si sposta un waypoint: lo spostamento si annulla.
+    if (drag) { cancelDrag(); moved = true; clearTimeout(press); pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); return; }
+    pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+    moved = false;
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: view.z };
+    }
+    clearTimeout(press);
+    if (pts.size === 1) {
+      const wp = movableAt(e.offsetX, e.offsetY);
+      if (!wp && wpAt(e.offsetX, e.offsetY, false)?.mob) {
+        // Tenuto premuto su un punto MOB: niente (non si sposta e non si aggiunge un waypoint).
+      } else if (wp) {
+        // Tenuto premuto su un waypoint: si solleva (non se ne aggiunge un altro).
+        press = setTimeout(() => {
+          if (moved || pts.size !== 1) return;
+          moved = true;
+          // La carta si ferma (niente "segui la barca" sotto il dito) e il waypoint mantiene la
+          // distanza iniziale dal dito: senza muovere il dito non si sposta.
+          if (view.follow) setFollow(false);
+          const [wx, wy] = proj(wp.lat, wp.lon);
+          drag = { id: wp.id, lat: wp.lat, lon: wp.lon, from: { lat: wp.lat, lon: wp.lon }, pid: e.pointerId,
+            x0: e.offsetX, y0: e.offsetY, dx: wx - e.offsetX, dy: wy - e.offsetY, moved: false };
+          try { navigator.vibrate?.(30); } catch { /* ignorato */ }
+          dirty = true;
+        }, 500);
+      } else {
+        press = setTimeout(() => { if (!moved && pts.size === 1) { moved = true; opts.onLongPress?.(unproj(e.offsetX, e.offsetY)); } }, 700);
+      }
+    }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    const dx = e.offsetX - p.x, dy = e.offsetY - p.y;
+    if (drag) {
+      // Il waypoint segue il dito; la carta resta ferma.
+      if (e.pointerId === drag.pid) {
+        if (!drag.moved && Math.hypot(e.offsetX - drag.x0, e.offsetY - drag.y0) < 10) return;
+        drag.moved = true;
+        const ll = unproj(e.offsetX + drag.dx, e.offsetY + drag.dy);
+        drag.lat = ll.lat; drag.lon = ll.lon; dirty = true;
+      }
+      return;
+    }
+    if (pts.size === 1) {
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      moved = true;
+      if (view.follow) setFollow(false);
+      const cx = lonToX(view.lon, view.z) - dx, cy = latToY(view.lat, view.z) - dy;
+      view.lon = xToLon(cx, view.z); view.lat = yToLat(cy, view.z);
+      p.x = e.offsetX; p.y = e.offsetY;
+      dirty = true;
+    } else if (pinch) {
+      moved = true;
+      p.x = e.offsetX; p.y = e.offsetY;
+      const [a, b] = [...pts.values()];
+      const z = Math.round(pinch.z + Math.log2(Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+      if (z !== view.z) setZoom(z);
+    }
+  });
+  const up = (e) => {
+    const p = pts.get(e.pointerId);
+    pts.delete(e.pointerId);
+    clearTimeout(press);
+    if (pts.size < 2) pinch = null;
+    if (drag && e.pointerId === drag.pid) {
+      const d = drag;
+      drag = null;
+      dirty = true;
+      // Annullato, o dito mai mosso (almeno 10 px): niente da salvare.
+      if (e.type === 'pointercancel' || !d.moved) return;
+      const to = { lat: Math.round(d.lat * 1e6) / 1e6, lon: Math.round(d.lon * 1e6) / 1e6 };
+      // Resta disegnato dove è stato posato finché i dati salvati non lo confermano (al più 30 s).
+      placed = { id: d.id, ...to, until: Date.now() + 30000 };
+      setTimeout(() => { if (placed && Date.now() >= placed.until) { placed = null; dirty = true; } }, 30100);
+      opts.onMoveWaypoint(d.id, to, d.from);
+      return;
+    }
+    if (p && !moved) {
+      // Tocco: waypoint più vicino entro 24 px
+      let best = null, bd = 24;
+      for (const wp of data.wps) {
+        const [x, y] = proj(wp.lat, wp.lon);
+        const d = Math.hypot(x - e.offsetX, y - e.offsetY);
+        if (d < bd) { bd = d; best = wp; }
+      }
+      if (best) opts.onTapWaypoint?.(best.id);
+      else opts.onTap?.(unproj(e.offsetX, e.offsetY));
+    }
+  };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); setZoom(view.z + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+
+  function setZoom(z) {
+    view.z = Math.max(3, Math.min(18, z));
+    try { localStorage.setItem('nc.mapZoom', String(view.z)); } catch { /* ignorato */ }
+    dirty = true;
+  }
+  try { const z = Number(localStorage.getItem('nc.mapZoom')); if (z >= 3 && z <= 18) view.z = z; } catch { /* ignorato */ }
+
+  const api = {
+    sourceChanged: () => { tiles.clear(); dirty = true; },
+    destroy: () => { instances.delete(api); cv.remove(); alive = false; },
+    zoom: (d) => setZoom(view.z + d),
+    recenter: () => setFollow(true),
+    setFollow,
+    center: (lat, lon) => { setFollow(false); view.lat = lat; view.lon = lon; dirty = true; },
+    /** Zoom che fa stare un cerchio di raggio `m` metri (l'ancora) in metà carta. */
+    fitRadius: (lat, m) => {
+      const px = Math.min(cv.clientWidth || 600, cv.clientHeight || 400) / 4;
+      setZoom(Math.floor(Math.log2(156543.03 * Math.cos(lat * D2R) * px / Math.max(m, 5))));
+    },
+    centerPoint: () => ({ lat: view.lat, lon: view.lon }),
+    setCrosshair: (on) => { view.crosshair = on; dirty = true; },
+    setSource: setTileSource,
+    /** Toglie il waypoint appena posato (salvataggio non riuscito o annullato). */
+    clearPlaced: () => { placed = null; dirty = true; },
+    source: () => src,
+    redraw: () => { dirty = true; },
+    setOverlay: (fn) => { overlay = fn; dirty = true; },
+    /** Inquadra un'area (es. il piano di traversata). */
+    fitBounds: (la0, la1, lo0, lo1) => {
+      const w = cv.clientWidth || 600, h = cv.clientHeight || 400;
+      let z = 16;
+      while (z > 4 && (lonToX(lo1, z) - lonToX(lo0, z) > w * 0.8 || latToY(la0, z) - latToY(la1, z) > h * 0.7)) z--;
+      setFollow(false);
+      view.lat = (la0 + la1) / 2; view.lon = (lo0 + lo1) / 2;
+      setZoom(z);
+    },
+    /** Dati da disegnare: passa solo le chiavi che cambiano. */
+    update(d) {
+      Object.assign(data, d);
+      if (drag) { dirty = true; return; }   // durante lo spostamento la carta resta ferma
+      if (placed && d.wps) {
+        const w = d.wps.find((x) => x.id === placed.id);
+        if (!w || (Math.abs(w.lat - placed.lat) < 1e-6 && Math.abs(w.lon - placed.lon) < 1e-6)) placed = null;
+      }
+      if (view.follow && data.own && Number.isFinite(data.own.lat)) { view.lat = data.own.lat; view.lon = data.own.lon; }
+      dirty = true;
+    },
+  };
+  instances.add(api);
+  return api;
+}

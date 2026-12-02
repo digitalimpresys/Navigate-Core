@@ -1,7 +1,9 @@
 // Setup del pannello elettrico: nomi, descrizioni, simboli, ruolo luci e assorbimento
 // di ciascuno dei 32 canali (schede KC868-A16 A e B).
 
+import { LOCALE, lang, setLang, t, T } from './i18n.js';
 import { initKioskExit } from './kiosk.js';
+import { initSafety } from './safety.js';
 import { initTheme } from './theme.js';
 import { initOnScreenKeyboard } from './osk.js';
 import { loadCircuits, saveCircuits, resetCircuits, ICONS, ICON_NAMES, ROLES } from './circuits.js';
@@ -9,8 +11,9 @@ import { loadCircuits, saveCircuits, resetCircuits, ICONS, ICON_NAMES, ROLES } f
 const $ = (s) => document.querySelector(s);
 initTheme();
 initKioskExit();
+initSafety();
 initOnScreenKeyboard();
-const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); };
+const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }); };
 tick(); setInterval(tick, 10000);
 
 let circuits = loadCircuits();
@@ -56,7 +59,7 @@ $('#setup-list').addEventListener('change', (e) => {
 
 document.querySelectorAll('#board-seg button').forEach((b) => b.addEventListener('click', () => { board = b.dataset.board; render(); }));
 $('#reset-btn').addEventListener('click', () => {
-  if (!confirm('Ripristinare nomi, simboli e ruoli predefiniti per tutti i 32 canali?')) return;
+  if (!confirm(t('Ripristinare nomi, simboli e ruoli predefiniti per tutti i 32 canali?'))) return;
   resetCircuits();
   circuits = loadCircuits();
   render();

@@ -2,3 +2,5 @@ node_modules/
 target/
 .DS_Store
 *.log
+.pio/
+ui/version.json

@@ -52,6 +52,7 @@ while [ ! -f "$STOP_FLAG" ]; do
     --disable-session-crashed-bubble \
     --disable-features=Translate,TranslateUI \
     --disable-pinch \
+    --autoplay-policy=no-user-gesture-required \
     --overscroll-history-navigation=0 \
     --check-for-update-interval=31536000 \
     --password-store=basic \

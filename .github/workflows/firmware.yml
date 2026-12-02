@@ -1,0 +1,54 @@
+name: Firmware
+
+on:
+  push:
+    branches: [main]
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  pull_request:
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+
+jobs:
+  heltec-modem:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write     # per pubblicare le immagini come pre-release (ultimo passo)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installa PlatformIO
+        run: pip install platformio
+      - name: Compila il modem per Heltec V2 e V4
+        run: pio run -d firmware/heltec-modem
+      # Un'immagine unica da scrivere all'indirizzo 0
+      - name: Immagine V2
+        run: |
+          B=firmware/heltec-modem/.pio/build/heltec_wifi_lora_32_V2
+          python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32 merge_bin -o heltec-v2-modem.bin \
+            0x1000 $B/bootloader.bin 0x8000 $B/partitions.bin \
+            0xe000 ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
+            0x10000 $B/firmware.bin
+      - name: Immagine V4
+        run: |
+          B=firmware/heltec-modem/.pio/build/heltec_wifi_lora_32_V4
+          python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 merge_bin -o heltec-v4-modem.bin \
+            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin \
+            0xe000 ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
+            0x10000 $B/firmware.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: heltec-modem
+          path: heltec-v*-modem.bin
+      # Link di download semplice (gli artifact richiedono il login): pre-release modem-<ramo>
+      - name: Pubblica le immagini
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          TAG=modem-${BRANCH//\//-}
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --target "$SHA" \
+            --title "Firmware modem Heltec ($BRANCH)" --notes "Immagini del modem Heltec V2 e V4 dal ramo $BRANCH, da scrivere all'indirizzo 0x0."
+          gh release upload "$TAG" heltec-v2-modem.bin heltec-v4-modem.bin --clobber

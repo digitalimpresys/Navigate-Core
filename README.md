@@ -13,8 +13,68 @@ sono del progetto.
 
 ## Stato
 
-**Fase 0** — architettura e starter dell'interfaccia con dati simulati.
+- **Fase 0** (completata): architettura, interfaccia touch, pannello elettrico, kiosk su Raspberry Pi.
+- **Fase 1** (quasi completa, manca la prova a bordo): core in Rust che legge GPS e strumenti
+  NMEA 0183 (USB/seriale, UDP, TCP) e la Heltec con il firmware modem (GPS, rete LoRa,
+  giroscopio), e li manda all'interfaccia via WebSocket. Include un simulatore NMEA. La plancia
+  ha navigazione, rotte, meteo e pianificazione, barche LoRa, ancora, MOB, italiano e inglese.
+
 Vedi [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) per stack, bus dati, hardware e fasi.
+
+## Il core di bordo
+
+```bash
+cd core
+cargo run -- --ui ../ui --sim
+# poi aprire http://localhost:8080
+```
+
+Il core serve l'interfaccia e i dati sulla stessa porta. Le pagine capiscono da sole se
+sono servite dal core (in alto compare **CORE**, oppure **CORE · SIM** con il simulatore)
+o da un server statico (compare **SIMULAZIONE**, dati generati nel browser).
+
+I sensori si configurano in `/etc/navigate/core.toml` (esempio commentato in
+[core/core.example.toml](core/core.example.toml)): GPS USB, adattatori seriali NMEA 0183,
+gateway UDP o TCP, la Heltec V4/V2 con il firmware modem (righe `GPS <frase>`), con una priorità per sorgente. Senza file di configurazione parte il simulatore.
+
+| Comando | A cosa serve |
+|---|---|
+| `curl localhost:8080/api/v1/info` | sorgenti collegate, frasi ricevute, errori |
+| `curl localhost:8080/api/v1/state` | ogni valore con sorgente ed età |
+| `navigate-core parse < log.nmea` | mostra cosa capisce il core di un log NMEA |
+| `cargo test` (in `core/`) | prove del parser, del bus e del vento reale |
+
+### Heltec e rete LoRa
+
+Con una Heltec V4/V2 con il firmware modem (`firmware/heltec-modem`) collegata via USB
+(`kind = "modem"`), il core fa da nodo della rete LoRa Navigate/NavPlotter: GPS della Heltec,
+barche vicine con allarme di collisione, ritrasmissione mesh, chat, giroscopio BNO08x ricevuto
+via ESP-NOW (prua e sbandamento). Risponde alla stessa API JSON dei nodi (`/api/state`,
+`/api/userdata`, `/api/messages`, `/api/track`, `/meteo`...), usata dalla plancia e dall'app
+Android. Navigate Core non ha bisogno di NavPlotter per funzionare.
+
+Frasi NMEA 0183 gestite: RMC, GLL, GGA, GSA, VTG, HDT, HDG, HDM, VHW, DPT, DBT, MWV, VWR,
+MWD, MTW, MTA, MDA, XDR (rollio, beccheggio, pressione), RSA, ROT, RMB. Il core calcola
+vento reale, prua vera da magnetica, profondità con offset ed ETA.
+
+## La plancia
+
+| Sezione | Cosa mostra |
+|---|---|
+| **Navigazione** | Tre viste a scelta: **Bussola** (barca dall'alto, vento, sbandamento), **Strada** (barca vista da poppa e barche LoRa davanti) e **Radar LoRa**. Con una rotta attiva, in Bussola e Strada un triangolino arancione lungo il bordo in alto indica la direzione del waypoint. |
+| **Rotte** | Carta con waypoint, rotte, traccia e mappe offline. La scheda **Meteo** mostra vento, corrente e temporali di Open-Meteo sulla carta; **Pianifica** simula una rotta con le previsioni, a motore o a vela con isocrone e polare della barca. |
+| **Barche** | Barche sentite via LoRa, chat e allarmi. |
+| **Strumenti, Energia, Telecamere, Ancora, Pannello** | Strumenti, batterie, telecamere, allarme ancora e quadro elettrico. |
+| **Impostazioni** | Tema (giorno, notte, notte rossa), lingua (italiano o inglese, scelta per schermo), giroscopio, **versione installata**. |
+
+Tre avvertenze valgono sempre:
+
+- Strada e Radar LoRa mostrano **solo le barche che trasmettono via LoRa**. Non sono un radar:
+  uno schermo vuoto non vuol dire mare libero.
+- Le previsioni meteo e la pianificazione sono un aiuto e **non sostituiscono bollettini e carte
+  ufficiali** né il giudizio del comandante. Servono internet per scaricarle; senza rete restano
+  le ultime, con la loro data.
+- Il tasto **MOB** va provato solo senza persone in acqua.
 
 ## Provare l'interfaccia
 
@@ -41,16 +101,21 @@ cd navigate-core
 sudo reboot
 ```
 
-Lo script installa il servizio `navigate-ui` (server web sulla porta 8080, parte al boot, con il comando locale "esci al desktop"),
-attiva il login automatico al desktop, tiene lo schermo sempre acceso e apre Chromium a
+Lo script compila e installa il core come servizio `navigate-core` (sensori e interfaccia sulla porta 8080, parte al boot, con il comando locale "esci al desktop").
+Serve Rust, che si installa una volta sola senza sudo:
+`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y` (poi chiudere e riaprire il terminale).
+Senza Rust lo script installa il server semplice della fase 0 (`navigate-ui`, dati simulati nel browser).
+Inoltre attiva il login automatico al desktop, tiene lo schermo sempre acceso e apre Chromium a
 schermo intero sulla pagina di avvio a ogni accensione. Se Chromium va in crash si riapre da solo; se lo chiudi con Alt+F4 resta chiuso e torni al desktop.
 
 | Operazione | Comando |
 |---|---|
-| Aggiornare dopo `git pull` | `./deploy/raspberry-pi/install.sh` |
+| Aggiornare (a barca ferma) | `cd ~/navigate-core && git pull --ff-only && ./deploy/raspberry-pi/install.sh` |
+| Sapere che versione è installata | Plancia > Impostazioni > **Versione installata** (la scrive `install.sh`) |
 | Uscire dal kiosk (fino al prossimo avvio) | Plancia > Impostazioni > **Esci al desktop**, oppure tieni premuto il logo Navigate per 1,5 s; da SSH `/opt/navigate-core/navigate-kiosk.sh stop` |
 | Riaprire il kiosk | menu del desktop > **Navigate Core** |
-| Stato del server | `systemctl status navigate-ui` |
+| Stato del server | `systemctl status navigate-core` · log: `journalctl -u navigate-core -f` |
+| Configurare i sensori | `sudo nano /etc/navigate/core.toml` poi `sudo systemctl restart navigate-core` |
 | Togliere l'avvio automatico | `./deploy/raspberry-pi/uninstall.sh` |
 
 Parametri utili nell'indirizzo:
@@ -58,12 +123,13 @@ Parametri utili nell'indirizzo:
 | Parametro | Effetto |
 |---|---|
 | `?theme=day` / `night` / `red` | Tema giorno, notte, notte rossa |
-| `nav.html?app=instruments` | Apre direttamente un'app della plancia (`nav`, `instruments`, `cameras`, `energy`, `anchor`, `settings`) |
+| `nav.html?app=instruments` | Apre direttamente un'app della plancia (`nav`, `routes`, `boats`, `instruments`, `cameras`, `energy`, `anchor`, `settings`) |
 | `?mode=sail` / `motor` / `anchor` / `off` | Pagina di avvio: combinazione di luci simulata |
 | `?view=90` | Pagina di avvio: guarda la barca da quel rilevamento (0 = prua, 90 = dritta) |
-| `?ws=ws://host:8080/api/v1/stream` | Usa il core reale invece della simulazione (fase 1) |
+| `?ws=ws://host:8080/api/v1/stream` | Usa un core su un altro indirizzo |
+| `?mock=1` | Forza la simulazione nel browser anche se c'è il core |
 
-La simulazione è accelerata (1 s reale = 30 s di navigazione) e usa una geografia
+La simulazione nel browser è accelerata (1 s reale = 30 s di navigazione) e usa una geografia
 inventata: una barca percorre una rotta attorno all'"Isola Grande", con vento, profondità,
 energia e due bersagli AIS.
 
@@ -71,8 +137,11 @@ energia e due bersagli AIS.
 
 ```
 docs/ARCHITECTURE.md   architettura e piano di sviluppo
+core/                  core di bordo in Rust: NMEA 0183, bus dati, WebSocket, simulatore
+core/core.example.toml configurazione d'esempio (sensori, simulatore)
+core/src/lora/         nodo LoRa: protocollo, mesh, chat, allarme di collisione, traccia
 ui/index.html          pagina di avvio (barca 3D e luci di navigazione)
-ui/nav.html            plancia: barca, carta, strumenti, energia
+ui/nav.html            plancia: navigazione, rotte, barche, strumenti, energia, ancora, impostazioni
 ui/panel.html          pannello elettrico: 32 interruttori (2 schede KC868-A16), strumenti, selettore
 ui/panel-setup.html    setup del pannello: nomi e simboli dei 32 canali
 ui/js/osk.js           tastiera a schermo italiana per il kiosk (disattivabile con ?osk=0)
@@ -81,6 +150,19 @@ ui/js/main.js          avvio e collegamento dei dati
 ui/js/store.js         stato dei dati (snapshot/delta, scadenza dei valori)
 ui/js/mock-source.js   simulatore, stesso formato messaggi del core
 ui/js/ws-source.js     collegamento WebSocket al core
+ui/navplotter/         vecchia web app NavPlotter, tenuta come riferimento: la plancia non la usa
+ui/js/navviews.js      viste Strada e Radar LoRa, sbandamento
+ui/js/sternview.js     barca 3D vista da poppa per la Strada
+ui/js/routes.js        vista Rotte: waypoint, rotte, traccia, mappe
+ui/js/map.js           carta con mappe offline
+ui/js/meteo.js         meteo Open-Meteo sulla carta e pianificazione (isocrone, polare)
+ui/js/boats.js         barche LoRa e chat
+ui/js/anchor.js        allarme ancora
+ui/js/safety.js        MOB e allarmi
+ui/js/i18n.js          lingua: italiano (base) e inglese (i18n-en.js)
+firmware/heltec-modem/ firmware modem per la Heltec (GPS, LoRa, giroscopio via ESP-NOW)
+firmware/sim-albachiara/ barca simulata LoRa per le prove a banco
+ui/js/source.js        scelta automatica della sorgente (core o simulazione nel browser)
 ui/js/boat.js          scena della barca a vela vista dall'alto (SVG)
 ui/js/boat3d.js        barca a vela 3D e luci COLREG (three.js)
 ui/js/home.js          logica della pagina di avvio
@@ -88,9 +170,10 @@ ui/js/circuits.js      circuiti del quadro: canali A1–A16 e B1–B16, valori p
 ui/js/electrical-source.js  quadro elettrico simulato (elec.*, lights.nav.*)
 ui/vendor/three/       three.js r170 (MIT), incluso per l'uso offline
 deploy/raspberry-pi/   installazione, server dell'interfaccia e avvio automatico in modalità kiosk
-ui/js/chart.js         carta semplificata (sarà MapLibre in fase 3)
+ui/js/chart.js         carta semplificata della simulazione
 ui/js/world.js         geografia della simulazione
 ui/js/units.js         conversioni SI → nodi/gradi/miglia
 ```
 
-> Navigate Core è un ausilio alla navigazione e non sostituisce le carte ufficiali.
+> Navigate Core è un ausilio alla navigazione: non sostituisce le carte ufficiali, i bollettini
+> meteo, gli strumenti di sicurezza né la vigilanza a vista.

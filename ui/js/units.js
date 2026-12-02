@@ -1,3 +1,5 @@
+import { LOCALE, lang } from './i18n.js';
+const EN = lang === 'en';
 // Conversioni e formattazione. Il core usa unità SI (vedi docs/ARCHITECTURE.md §3.3):
 // velocità in m/s, angoli in radianti, distanze in metri. La UI mostra nodi, gradi, miglia.
 
@@ -21,13 +23,13 @@ export const fmt = {
     if (!ok(rad)) return '—';
     const d = Math.round(norm180(deg(rad)));
     if (d === 0 || Math.abs(d) === 180) return `${Math.abs(d)}°`;
-    return `${Math.abs(d)}° ${d > 0 ? 'dritta' : 'sinistra'}`;
+    return `${Math.abs(d)}° ${d > 0 ? (EN ? 'starboard' : 'dritta') : (EN ? 'port' : 'sinistra')}`;
   },
   // Forma compatta: "47° D" (dritta) / "47° S" (sinistra)
   relShort: (rad) => {
     if (!ok(rad)) return '—';
     const d = Math.round(norm180(deg(rad)));
-    return d === 0 || Math.abs(d) === 180 ? `${Math.abs(d)}°` : `${Math.abs(d)}° ${d > 0 ? 'D' : 'S'}`;
+    return d === 0 || Math.abs(d) === 180 ? `${Math.abs(d)}°` : `${Math.abs(d)}° ${d > 0 ? (EN ? 'STBD' : 'D') : (EN ? 'PORT' : 'S')}`;
   },
   meters: (m, dp = 1) => (ok(m) ? m.toFixed(dp) : '—'),
   nm: (m) => {
@@ -37,16 +39,16 @@ export const fmt = {
   },
   xte: (m) => {
     if (!ok(m)) return '—';
-    const side = m >= 0 ? 'D' : 'S';
+    const side = m >= 0 ? (EN ? 'STBD' : 'D') : (EN ? 'PORT' : 'S');
     return `${Math.abs(m / M_PER_NM).toFixed(2)} ${side}`;
   },
   time: (ms) => {
     if (!ok(ms)) return '—';
     const d = new Date(ms);
-    return d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
   },
   lat: (lat) => (ok(lat) ? dms(lat, 'N', 'S') : '—'),
-  lon: (lon) => (ok(lon) ? dms(lon, 'E', 'O') : '—'),
+  lon: (lon) => (ok(lon) ? dms(lon, 'E', lang === 'en' ? 'W' : 'O') : '—'),
   percent: (f) => (ok(f) ? Math.round(f * 100).toString() : '—'),
   celsius: (c) => (ok(c) ? `${c.toFixed(1)}°` : '—'),
   volts: (v) => (ok(v) ? `${v.toFixed(1)} V` : '—'),

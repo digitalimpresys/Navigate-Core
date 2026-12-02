@@ -1,9 +1,12 @@
 // Pannello elettrico: strumenti (amperometro, voltmetro), selettore batterie e 32 circuiti.
 
+import { LOCALE, lang, setLang, t, T } from './i18n.js';
 import * as store from './store.js';
 import { initKioskExit } from './kiosk.js';
+import { initSafety } from './safety.js';
 import { initTheme } from './theme.js';
-import { BOARDS, ICONS, displayName } from './circuits.js';
+import { BOARDS, ICONS, displayName, displaySub } from './circuits.js';
+const escH = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 import { startElectricalMock } from './electrical-source.js';
 
 const $ = (s) => document.querySelector(s);
@@ -11,7 +14,8 @@ const g = store.get;
 
 initTheme();
 initKioskExit();
-const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); };
+initSafety();
+const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }); };
 tick(); setInterval(tick, 10000);
 
 // ---------- Strumenti analogici ----------
@@ -58,9 +62,9 @@ function build() {
     $(`#side-${b.id}`).innerHTML = `
       <div class="side-head"><span>${b.name}</span><span>Scheda ${b.id} · ${b.hw}</span></div>
       <div class="side-grid">${list.map((c) => `
-        <button class="circuit${c.name ? '' : ' free'}" data-id="${c.id}" aria-pressed="false" title="${displayName(c)}${c.sub ? ' · ' + c.sub : ''}">
+        <button class="circuit${c.name ? '' : ' free'}" data-id="${c.id}" aria-pressed="false" data-i18n-noattr title="${escH(displayName(c) + (c.sub ? ' · ' + displaySub(c) : ''))}">
           <span class="c-icon"><svg viewBox="0 0 24 24">${ICONS[c.icon] || ICONS.power}</svg></span>
-          <span style="min-width:0"><div class="c-name">${displayName(c)}</div><div class="c-sub"><b>${c.id}</b> · <span class="c-amp">—</span></div></span>
+          <span style="min-width:0"><div class="c-name" data-i18n-skip>${escH(displayName(c))}</div><div class="c-sub"><b>${c.id}</b> · <span class="c-amp">—</span></div></span>
           <span class="led" aria-hidden="true"></span>
           <span class="sw" aria-hidden="true"></span>
         </button>`).join('')}</div>`;

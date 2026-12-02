@@ -1,3 +1,4 @@
+import { lang, t } from './i18n.js';
 // Scena centrale: barca a vela vista dall'alto in prospettiva, su anello bussola
 // prua-in-alto. Grafica originale del progetto, interamente SVG.
 
@@ -23,7 +24,7 @@ function compassTicks() {
     const x2 = Math.sin(t) * r1, y2 = -Math.cos(t) * r1;
     s += `<line class="tick${major ? ' major' : ''}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
     if (major) {
-      const card = { 0: 'N', 90: 'E', 180: 'S', 270: 'O' }[a];
+      const card = { 0: 'N', 90: 'E', 180: 'S', 270: lang === 'en' ? 'W' : 'O' }[a];
       const rl = R - 30;
       const x = Math.sin(t) * rl, y = -Math.cos(t) * rl;
       s += card
@@ -112,16 +113,24 @@ export function createBoat(container) {
       <circle class="mast" cx="0" cy="-38" r="5"/>
     </g>
   </svg>
+  <div class="cw-name" data-i18n-skip hidden></div>
+  <svg class="cw-tri" viewBox="-10 -9 20 18" hidden><path d="M-9,-8 h18 l-9,15 z"/></svg>
   <div class="boat-legend"><span><i style="background:var(--app-wind)"></i>Vento apparente</span><span><i style="background:var(--true-wind)"></i>Vento reale</span></div>`;
 
   const $ = (id) => container.querySelector('#' + id);
   const el = {
     compass: $('compass'), wTrue: $('wind-true'), wApp: $('wind-app'),
     jib: $('jib'), jibSail: $('jib-sail'), main: $('main'), mainSail: $('main-sail'), mainSeam: $('main-seam'),
-    wake: $('wake'), waves: [...$('waves').children], boat: $('boat'),
+    wpName: container.querySelector('.cw-name'), wpTri: container.querySelector('.cw-tri'), wake: $('wake'), waves: [...$('waves').children], boat: $('boat'),
   };
 
+  // Larghezza del riquadro, per muovere l'indicazione del waypoint lungo il bordo in alto.
+  let cw = 0, nameW = 0, wpShown = '';
+  new ResizeObserver(() => { cw = container.clientWidth; nameW = 0; container.classList.toggle('low', container.clientHeight < 320); }).observe(container);
+
   // Valori visualizzati, interpolati in modo fluido verso quelli ricevuti.
+  let wpLabel = '';
+  let wpBtw = null; // rilevamento del waypoint attivo (gradi), null senza waypoint
   const shown = { hdg: 0, awa: 40, twa: 50, sog: 0, roll: 0, boom: 10, side: 1 };
   let target = { ...shown };
   const lerpAngle = (a, b, k) => a + ((((b - a) % 360) + 540) % 360 - 180) * k;
@@ -152,6 +161,20 @@ export function createBoat(container) {
     el.compass.setAttribute('transform', `rotate(${-shown.hdg})`);
     el.wApp.setAttribute('transform', `rotate(${shown.awa})`);
     el.wTrue.setAttribute('transform', `rotate(${shown.twa})`);
+
+    // Waypoint attivo, come nella Strada: staccato dalla bussola, nome in alto e triangolino
+    // sotto che scorrono lungo il bordo superiore (centro = dritto di prua, bordi = 90°).
+    // Oltre i 90° si ferma nell'angolo con la freccia di lato e "WP 135° a dritta".
+    if (wpBtw !== null && cw) {
+      const rel = (((wpBtw - shown.hdg) % 360) + 540) % 360 - 180;
+      const behind = Math.abs(rel) > 90, d = Math.round(Math.abs(rel));
+      const txt = behind ? `WP ${d}°${d === 180 ? '' : ' ' + t(rel > 0 ? 'a dritta' : 'a sinistra')}` : wpLabel;
+      if (txt !== wpShown) { el.wpName.textContent = wpShown = txt; nameW = 0; }
+      if (!nameW) nameW = el.wpName.offsetWidth;
+      const x = cw / 2 + Math.max(-1, Math.min(1, rel / 90)) * (cw / 2 - 20);
+      el.wpTri.style.transform = `translate(${(x - 10).toFixed(1)}px, 0) rotate(${behind ? (rel > 0 ? -90 : 90) : 0}deg)`;
+      el.wpName.style.transform = `translate(${Math.max(4, Math.min(cw - nameW - 4, x - nameW / 2)).toFixed(1)}px, 0)`;
+    }
 
     // Randa: ruota attorno all'albero verso sottovento, con pancia.
     const sgn = shown.side;
@@ -188,12 +211,22 @@ export function createBoat(container) {
   requestAnimationFrame(frame);
 
   return {
-    update({ heading, awa, twa, sog, roll }) {
+    update({ heading, cog, awa, twa, sog, roll, wp }) {
+      const b = wp && Number.isFinite(wp.btw) ? deg(wp.btw) : null;
+      wpBtw = b;
+      el.wpName.hidden = b === null; el.wpTri.toggleAttribute('hidden', b === null);
+      wpLabel = b === null ? '' : String(wp.name || 'WP');
+      // Senza prua (giroscopio spento o assente) la barca segue il COG quando si muove.
       if (Number.isFinite(heading)) target.hdg = deg(heading);
+      else if (Number.isFinite(cog) && Number.isFinite(sog) && sog >= 0.5 * 0.514444) target.hdg = deg(cog);
       if (Number.isFinite(awa)) target.awa = deg(awa);
       if (Number.isFinite(twa)) target.twa = deg(twa);
-      if (Number.isFinite(sog)) target.sog = sog * 1.943844;
-      if (Number.isFinite(roll)) target.roll = deg(roll);
+      // Senza anemometro le frecce del vento spariscono invece di restare ferme.
+      el.wApp.style.display = Number.isFinite(awa) ? '' : 'none';
+      el.wTrue.style.display = Number.isFinite(twa) ? '' : 'none';
+      target.sog = Number.isFinite(sog) ? sog * 1.943844 : 0;
+      // Sbandamento scaduto: la barca torna dritta invece di restare inclinata.
+      target.roll = Number.isFinite(roll) ? deg(roll) : 0;
     },
   };
 }

@@ -168,6 +168,23 @@ Frequenza: le variazioni sono raggruppate e inviate al massimo a 10 Hz per clien
 Lo starter UI di questo repository usa **esattamente questo formato** con un generatore
 di dati simulati (`ui/js/mock-source.js`), così il passaggio al core reale è un cambio di URL.
 
+Dalla fase 1 le pagine scelgono da sole: se `GET /api/v1/info` risponde sono servite dal core
+e usano il suo WebSocket, altrimenti la simulazione nel browser. Altri endpoint:
+`GET /api/v1/state` (ogni valore con sorgente ed età, per diagnostica) e
+`POST /api/v1/kiosk/exit` (solo da localhost). La scadenza dei dati nella UI usa l'ora di
+ricezione locale, perché l'orologio del Raspberry senza rete può essere sbagliato.
+
+**Rete LoRa e API NavPlotter.** Con la Heltec modem il core è un nodo della rete
+Navigate/NavPlotter (stesso protocollo di Navplotter-Linux, docs/PROTOCOL.md): le barche vicine
+vanno sul bus come `ais.targets`, l'allarme di collisione come `lora.alarm`. In parallelo il core
+espone l'API JSON dei nodi (`/api/state`, `/api/config`, `/api/userdata`, `/api/messages`,
+`/api/track`, `/api/track.gpx`, `/meteo`, `/tiles/`), così la web app NavPlotter (`ui/navplotter/`)
+e l'app Android funzionano senza modifiche. Waypoint, rotte e traccia restano in
+`/var/lib/navigate`.
+
+I comandi (`command`) non sono ancora eseguiti: il core risponde con un `alarm` di livello
+`info`. Arriveranno con le schede KinCony.
+
 ---
 
 ## 4. Interfaccia touch
@@ -317,6 +334,14 @@ Le uscite del pannello elettrico saranno comandate da **due schede KinCony KC868
 Ricevitore AIS (o transponder classe B), IMU 9 assi, adattatore VE.Direct per Victron,
 sensori 1-Wire per temperature, switch PoE per le telecamere, router 4G/5G.
 
+### 7.5 Scenari di dotazione di bordo
+
+| Scenario | Cosa c'è a bordo | Come arriva al core |
+|---|---|---|
+| **1. Barca senza strumenti** | Raspberry Pi + Heltec WiFi LoRa 32 V4 (GPS L76K e LoRa) via USB; facoltativo il "Giroscopio Esp-Now" (ESP32 + BNO08x, repository Esp-Now) | Heltec con firmware modem: `GPS <frase>` e pacchetti LoRa (`kind = "modem"`). Il giroscopio trasmette in ESP-NOW frasi HDM/XDR/ROT/PNVIMU: il Raspberry non sente ESP-NOW, quindi il ricevitore va aggiunto al firmware modem della V4 (da `nav_imu.h` del nodo Heltec), che le passerà come righe `IMU <frase>` (il core le gestisce già). Senza giroscopio la prua è la rotta GPS, valida solo in movimento. |
+| 2. Strumenti NMEA 0183 | ecoscandaglio, log, anemometro su 0183 | adattatore USB-RS422 o gateway Wi-Fi (`serial`, `udp`, `tcp`) |
+| 3. NMEA 2000 | strumenti e plotter su rete N2K | HAT CAN (fase 2) |
+
 ---
 
 ## 8. Affidabilità e sicurezza
@@ -340,12 +365,19 @@ navigate-core/
 │   ├── index.html
 │   ├── css/
 │   └── js/                moduli: store, sorgente dati, barca, carta, app
-├── core/                  daemon Rust (fase 1)
-│   ├── src/drivers/       seriale, CAN, UDP
-│   ├── src/protocols/     nmea0183, nmea2000, ais
-│   ├── src/bus/           pub/sub, priorità sorgenti, scadenze
-│   ├── src/derived/       vento reale, VMG, ETA, XTE
-│   └── src/api/           HTTP + WebSocket
+├── core/                  daemon Rust (dalla fase 1)
+│   ├── core.example.toml  configurazione d'esempio (/etc/navigate/core.toml)
+│   └── src/
+│       ├── sources.rs     ingressi seriale/USB, UDP, TCP con riconnessione
+│       ├── nmea0183.rs    parser NMEA 0183 (checksum, conversione in unità SI)
+│       ├── bus.rs         ultimo valore, priorità sorgenti, scadenze
+│       ├── derived.rs     vento reale, prua vera, profondità con offset, ETA
+│       ├── sim.rs         simulatore NMEA (stesse frasi dei sensori veri)
+│       ├── api.rs         HTTP + WebSocket, file della UI, uscita dal kiosk
+│       ├── lora/          nodo LoRa Navigate/NavPlotter via Heltec modem: protocollo,
+│       │                  mesh, chat, allarme CPA/TCPA, traccia
+│       └── navplotter_api.rs  API JSON dei nodi NavPlotter (web app, app Android)
+│                          (in seguito: nmea2000, ais, logbook)
 └── deploy/                systemd, kiosk, immagine di sistema
 ```
 
@@ -356,7 +388,7 @@ navigate-core/
 | Fase | Obiettivo | Risultato verificabile |
 |---|---|---|
 | **0** | Architettura + starter UI con dati simulati | Questo documento; UI navigabile nel browser |
-| **1** | Core minimo: GPS + NMEA 0183 (seriale e UDP), bus dati, WebSocket, UI collegata | Posizione, COG/SOG, prua e profondità reali sullo schermo |
+| **1** | Core minimo: GPS + NMEA 0183 (seriale, UDP, TCP), bus dati, WebSocket, UI collegata, simulatore NMEA; Heltec modem con rete LoRa e API NavPlotter (waypoint, rotte, traccia, meteo) | Posizione, COG/SOG, prua e profondità reali sullo schermo (core e simulatore pronti; manca la prova con i sensori di bordo) |
 | **2** | NMEA 2000 via SocketCAN, priorità sorgenti, vento reale calcolato, energia | Strumenti N2K di bordo visibili; vento reale corretto |
 | **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, logbook SQLite | Navigazione su rotta con DTW/BTW/ETA/XTE |
 | **4** | Telecamere RTSP → WebRTC, vista griglia e singola | Video a bassa latenza sullo schermo touch |
