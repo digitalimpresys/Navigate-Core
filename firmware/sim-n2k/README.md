@@ -18,6 +18,10 @@ lettura NMEA 2000 di Navigate Core, prima di avere gli strumenti veri.
 | GPIO5 | CTX (D) |
 | GPIO4 | CRX (R) |
 
+Non usare i piedini marcati **RX** e **TX** (RX0/TX0) della scheda: sono la seriale dell'USB e
+con il modulino collegato lì la ESP32 non si avvia e non si riesce a caricarla. Sulla
+ESP32-WROOM-32 di AZ-Delivery i piedini giusti sono marcati **D5** e **D4**.
+
 Dal modulino al Raspberry (Waveshare RS485 CAN HAT): **CANH con H**, **CANL con L** e un
 **GND in comune**. Servono 120 Ω a ciascun capo del cavo: a tutto spento, tra CANH e CANL si
 devono misurare circa 60 Ω. Velocità 250 kbit/s.
