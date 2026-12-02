@@ -540,6 +540,7 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .kd-btns button { min-height: 60px; border-radius: 16px; border: 1px solid var(--line); background: var(--panel); font-size: 17px; }
 .kd-btns .kd-ok { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .set-btn { min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 15px; }
+.set-row > a.set-btn { white-space: nowrap; display: inline-flex; align-items: center; text-decoration: none; }
 
 /* Carta con dati veri: niente geografia inventata della simulazione (carte reali in fase 3) */
 .no-demo .land, .no-demo .shallow, .no-demo .contour, .no-demo .route { display: none; }

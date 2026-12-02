@@ -164,6 +164,7 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 .su-good { color: var(--good) !important; }
 .su-warn { color: var(--warn) !important; }
 .su-ctl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.su-ctl-grid .su-ctl-title { grid-column: 1 / -1; margin-top: 6px; }
 .su-ctl {
   display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 10px;
   min-height: 58px; padding: 6px 12px 6px 8px; border-radius: 14px; text-align: left;

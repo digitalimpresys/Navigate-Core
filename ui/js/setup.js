@@ -9,7 +9,7 @@ import { initKioskExit } from './kiosk.js';
 import { initTheme } from './theme.js';
 import { initOnScreenKeyboard } from './osk.js';
 import {
-  SLOTS, BOARDS, DEFAULT_ARCH, ROLES, ICONS, ICON_NAMES, outputs, inputs, defaultMeta, defaultPanel,
+  SLOTS, BOARDS, DEFAULT_ARCH, boardsOf, boardOfOutput, ROLES, ICONS, ICON_NAMES, outputs, inputs, defaultMeta, defaultPanel,
   channelMeta, displayName, displaySub, cacheSetup, cachedSetup,
 } from './circuits.js';
 import { initSensitive, refreshSensitive } from './setup-sensors.js';
@@ -223,7 +223,19 @@ function renderArch() {
   $('#su-ext-specs').hidden = ext === 'none';
   $('#su-ext-card h3').textContent = ext === 'none' ? 'Nessuna estensione' : BOARDS[ext].hw;
   $('#su-ext-state').textContent = ext === 'none' ? 'facoltativa' : 'scelta';
+  $('#su-ext-specs').innerHTML = (EXT_SPECS[ext] || []).map((s) => `<li>${s}</li>`).join('');
 }
+const EXT_SPECS = {
+  modbus16relays: [
+    '<b>16</b> relè A1…A16 per i servizi (10 A, contatti NA e NC)',
+    'Modbus TCP, cavo di rete: due porte LAN, alimentazione PoE o 7…36 V',
+    'Nel core è la sorgente "servizi" (kind = "modbus")',
+  ],
+  'kc868-a16': [
+    '<b>16</b> uscite A1…A16 per i servizi, <b>16</b> ingressi X1…X16',
+    'Non ancora collegata al core: le sue uscite restano simulate',
+  ],
+};
 $$('#su-ext-seg button').forEach((b) => b.addEventListener('click', () => {
   arch.extension = b.dataset.ext === 'none' ? null : b.dataset.ext;
   renderArch(); renderIo(); renderInputs(); markDirty('arch');
@@ -261,7 +273,7 @@ function renderIo() {
     }).join('')}</div></div>`;
   $('#su-slots').innerHTML = sideHtml(0, 8, 'Lato sinistro') + sideHtml(8, 16, 'Lato destro');
   const placed = new Set(panel.slots.filter(Boolean));
-  const groups = [BOARDS.master, ...(arch.extension ? [BOARDS[arch.extension]] : [])];
+  const groups = boardsOf(arch);
   $('#su-palette').innerHTML = groups.map((b) => {
     const free = outputs(arch).filter((o) => o.board === b.id && !placed.has(o.id));
     const note = b.id === '8di8do' ? 'master · di solito fuori dal pannello' : 'servizi';
@@ -404,7 +416,7 @@ $$('#su-io-seg button').forEach((b) => b.addEventListener('click', () => {
   if (b.dataset.io === 'ctl') { renderCtl(); pollCtl(); }
 }));
 function renderInputs() {
-  const groups = [BOARDS.master, ...(arch.extension ? [BOARDS[arch.extension]] : [])];
+  const groups = boardsOf(arch).filter((b) => b.ins > 0);
   $('#su-inlist').innerHTML = groups.map((b) => `<div class="su-in-group"><div class="su-pal-title">${esc(b.name)} <span>ingressi ${b.in}1…${b.in}${b.ins}</span></div>
     <div class="su-in-grid">${inputs(arch).filter((i) => i.board === b.id).map((i) => `<label class="su-in"><b>${i.id}</b><input data-in="${i.id}" type="text" maxlength="28" placeholder="non usato" value="${esc(inputNames[i.id]?.name ?? '')}"></label>`).join('')}</div></div>`).join('');
 }
@@ -428,45 +440,59 @@ $('[data-save="panel"]').addEventListener('click', () => {
   save('panel', { panel: { slots, channels }, inputs: inputNames });
 });
 
-// ---------- Uscite della 8DI8DO comandate dall'amministratore ----------
-let ctlBits = null;            // stringa "do" della scheda, null = non collegata
+// ---------- Uscite delle schede comandate dall'amministratore ----------
+// Si comandano le schede collegate al core (8DI8DO e modbus16relays); la KC868-A16 no.
+let ctlBits = {};              // sorgente → stringa "do" della scheda, null = non collegata
 const ctlErr = new Map();      // uscita → messaggio
-const ctlIds = () => outputs(arch).filter((o) => o.board === '8di8do').map((o) => o.id);
+const ctlBoards = () => boardsOf(arch).filter((b) => b.source);
+const ctlIds = () => outputs(arch).filter((o) => boardOfOutput(o.id, arch)?.source).map((o) => o.id);
+const bitsOf = (id) => ctlBits[boardOfOutput(id, arch)?.source] ?? null;
 function renderCtl() {
-  const ok = ctlBits !== null;
-  $('#su-ctl-state').textContent = preview ? 'anteprima' : ok ? 'scheda collegata' : 'scheda non collegata';
-  $('#su-ctl-state').className = `muted-s ${ok ? 'su-good' : 'su-warn'}`;
-  $('#su-ctl-grid').innerHTML = ctlIds().map((id) => {
-    const c = meta(id), n = +id.slice(1);
-    const on = ok && ctlBits[n - 1] === '1';
-    const inPanel = panel.slots.includes(id);
-    const e = ctlErr.get(id);
-    return `<button type="button" class="su-ctl${on ? ' on' : ''}${ok ? '' : ' off'}" data-ctl="${id}" aria-pressed="${on}">
+  const bs = ctlBoards();
+  const allOk = bs.every((b) => bitsOf(`${b.out}1`) !== null);
+  $('#su-ctl-state').textContent = preview ? 'anteprima'
+    : bs.map((b) => `${b.name} ${bitsOf(`${b.out}1`) !== null ? 'collegata' : 'non collegata'}`).join(' · ');
+  $('#su-ctl-state').className = `muted-s ${allOk ? 'su-good' : 'su-warn'}`;
+  $('#su-ctl-grid').innerHTML = bs.map((b) => {
+    const ids = ctlIds().filter((id) => id[0] === b.out);
+    const tiles = ids.map((id) => {
+      const c = meta(id), n = +id.slice(1), bits = bitsOf(id), ok = bits !== null;
+      const on = ok && bits[n - 1] === '1';
+      const inPanel = panel.slots.includes(id);
+      const e = ctlErr.get(id);
+      return `<button type="button" class="su-ctl${on ? ' on' : ''}${ok ? '' : ' off'}" data-ctl="${id}" aria-pressed="${on}">
       <span class="c-icon">${icon(c.icon)}</span>
       <span class="su-tl"><span class="c-name">${keep(displayName(c))}</span><span class="c-sub">${e ? `⚠ ${esc(e)}` : `${id} · ${on ? 'acceso' : 'spento'}${inPanel ? ' · nel pannello' : ''}`}</span></span>
       <span class="sw" aria-hidden="true"></span></button>`;
+    }).join('');
+    return `<div class="su-pal-title su-ctl-title">${esc(b.name)} <span>${b.out}1…${b.out}${b.outs}</span></div>${tiles}`;
   }).join('');
 }
 async function pollCtl() {
   if ($('#su-io-ctl').hidden || $('#su-main').hidden) return;
-  if (preview) { ctlBits ??= '00000000'; renderCtl(); return; }
-  try {
-    const j = await (await fetch('/api/v1/io', { cache: 'no-store', signal: AbortSignal.timeout(2500) })).json();
-    ctlBits = j.master?.connected ? j.master.do : null;
-  } catch { ctlBits = null; }
+  if (preview) {
+    for (const b of ctlBoards()) ctlBits[b.source] ??= '0'.repeat(b.outs);
+    renderCtl(); return;
+  }
+  let j = null;
+  try { j = await (await fetch('/api/v1/io', { cache: 'no-store', signal: AbortSignal.timeout(2500) })).json(); } catch { /* sotto */ }
+  ctlBits = {};
+  for (const b of ctlBoards()) ctlBits[b.source] = j?.[b.source]?.connected ? j[b.source].do : null;
   renderCtl();
 }
 setInterval(pollCtl, 1000);
 $('#su-ctl-grid').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-ctl]');
-  if (!b || ctlBits === null) return;
+  if (!b) return;
   const id = b.dataset.ctl, on = b.getAttribute('aria-pressed') !== 'true';
+  const src = boardOfOutput(id, arch)?.source;
+  if (!src || ctlBits[src] == null) return;
   const name = displayName(meta(id));
   if (!on && !(await confirmBox(`Spegnere ${id} (${name})? Se alimenta router, switch o altre parti vitali, si spengono anche quelle.`, 'Spegni'))) return;
   ctlErr.delete(id);
   if (preview) {
-    const n = +id.slice(1);
-    ctlBits = ctlBits.slice(0, n - 1) + (on ? '1' : '0') + ctlBits.slice(n);
+    const n = +id.slice(1), bits = ctlBits[src];
+    ctlBits[src] = bits.slice(0, n - 1) + (on ? '1' : '0') + bits.slice(n);
     return renderCtl();
   }
   let r;

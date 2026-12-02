@@ -110,6 +110,34 @@ impl Input {
             .is_some_and(|tx| tx.send(line).is_ok())
     }
 
+    /// Apre il canale dei comandi verso la scheda (chiamato a ogni nuovo collegamento).
+    pub(crate) fn open_commands(&self) -> mpsc::UnboundedReceiver<String> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        *self.io_tx.lock().unwrap() = Some(tx);
+        rx
+    }
+
+    /// Scheda persa: niente comandi e stato sconosciuto.
+    pub(crate) fn close_commands(&self) {
+        *self.io_tx.lock().unwrap() = None;
+        *self.io_bits.lock().unwrap() = Default::default();
+    }
+
+    /// Stato letto da una scheda (ingressi, uscite): lo ricorda e lo pubblica sul bus.
+    pub(crate) fn io_state(&self, di: &str, dout: &str) {
+        *self.io_bits.lock().unwrap() = (di.to_string(), dout.to_string());
+        let base = format!("io.{}", self.source.name);
+        let mut updates: Vec<(String, serde_json::Value)> = Vec::new();
+        for (key, bits) in [("di", di), ("do", dout)] {
+            for (i, c) in bits.chars().take(16).enumerate() {
+                updates.push((format!("{base}.{key}{}", i + 1), (c == '1').into()));
+            }
+        }
+        self.stats.sentences.fetch_add(1, Ordering::Relaxed);
+        self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
+        self.bus.publish(&self.source, updates);
+    }
+
     /// Ultimo stato della scheda I/O: (ingressi, uscite) come stringhe di 0 e 1.
     pub fn io_bits(&self) -> (String, String) {
         self.io_bits.lock().unwrap().clone()
@@ -381,7 +409,7 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
         return input;
     }
     let input = Input::new(bus, source, cfg.kind.label());
-    if matches!(cfg.kind, SourceKind::Io { .. }) {
+    if matches!(cfg.kind, SourceKind::Io { .. } | SourceKind::Modbus { .. }) {
         IO_BOARDS.lock().unwrap().push(input.clone());
     }
     let task = input.clone();
@@ -393,6 +421,7 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
             SourceKind::Tcp { connect } => run_tcp(task, connect).await,
             SourceKind::Can { interface } => run_can(task, interface).await,
             SourceKind::Io { connect } => run_io(task, connect).await,
+            SourceKind::Modbus { connect } => crate::modbus::run(task, connect).await,
             SourceKind::Modem { .. } => unreachable!(),
         }
     });

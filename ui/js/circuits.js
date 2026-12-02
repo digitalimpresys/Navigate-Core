@@ -1,7 +1,9 @@
 // Circuiti del pannello elettrico.
 // Le uscite vengono dalle schede scelte nel Setup (Architettura):
 //   scheda master 8DI8DO (sempre presente): uscite M1…M8, ingressi I1…I8
-//   estensione KinCony KC868-A16 (facoltativa): uscite A1…A16, ingressi X1…X16
+//   estensione modbus16relays, Waveshare Modbus POE ETH Relay 16CH (facoltativa): relè A1…A16
+//   estensione KinCony KC868-A16 (facoltativa, non ancora collegata al core): uscite A1…A16, ingressi X1…X16
+// "source" è il nome della sorgente nel core.toml: le schede che ce l'hanno sono comandate davvero.
 // Il pannello di guida ha 16 posti (lato sinistro 1-8, lato destro 9-16): l'amministratore
 // decide nel Setup quale uscita va in quale posto, con nome, simbolo, ruolo e assorbimento.
 // La composizione sta nel core (/api/v1/setup); qui c'è una copia nel browser per partire
@@ -15,10 +17,17 @@ export const SIDES = [
   { id: 'R', name: 'Lato destro', from: 8, to: 16 },
 ];
 export const BOARDS = {
-  master: { id: '8di8do', name: '8DI8DO', hw: 'Waveshare ESP32-S3-POE-ETH-8DI-8DO', out: 'M', outs: 8, in: 'I', ins: 8 },
+  master: { id: '8di8do', name: '8DI8DO', hw: 'Waveshare ESP32-S3-POE-ETH-8DI-8DO', out: 'M', outs: 8, in: 'I', ins: 8, source: 'master' },
+  modbus16relays: { id: 'modbus16relays', name: 'modbus16relays', hw: 'Waveshare Modbus POE ETH Relay 16CH', out: 'A', outs: 16, in: 'X', ins: 0, source: 'servizi' },
   'kc868-a16': { id: 'kc868-a16', name: 'KC868-A16', hw: 'KinCony KC868-A16', out: 'A', outs: 16, in: 'X', ins: 16 },
 };
-export const DEFAULT_ARCH = { master: '8di8do', extension: 'kc868-a16' };
+export const DEFAULT_ARCH = { master: '8di8do', extension: 'modbus16relays' };
+/** Estensione scelta (null se nessuna o sconosciuta). */
+export const extBoard = (arch = DEFAULT_ARCH) => (arch?.extension && arch.extension !== 'master' ? BOARDS[arch.extension] ?? null : null);
+/** Schede dell'architettura, prima la master. */
+export const boardsOf = (arch = DEFAULT_ARCH) => [BOARDS.master, ...(extBoard(arch) ? [extBoard(arch)] : [])];
+/** Scheda di un'uscita ("M3", "A12") con l'architettura scelta. */
+export const boardOfOutput = (id, arch = DEFAULT_ARCH) => boardsOf(arch).find((b) => id?.[0] === b.out) ?? null;
 
 // Ruoli speciali: collegano un circuito alle luci di navigazione della barca 3D.
 export const ROLES = {
@@ -48,16 +57,14 @@ const BLANK = { name: '', sub: '', icon: 'power', amps: 0.5, role: '', cycle: fa
 export function outputs(arch = DEFAULT_ARCH) {
   const list = [];
   const add = (b) => { for (let i = 1; i <= b.outs; i++) list.push({ id: `${b.out}${i}`, board: b.id, boardName: b.name, channel: i }); };
-  add(BOARDS.master);
-  if (arch?.extension === 'kc868-a16') add(BOARDS['kc868-a16']);
+  boardsOf(arch).forEach(add);
   return list;
 }
 /** Ingressi disponibili con l'architettura scelta. */
 export function inputs(arch = DEFAULT_ARCH) {
   const list = [];
   const add = (b) => { for (let i = 1; i <= b.ins; i++) list.push({ id: `${b.in}${i}`, board: b.id, boardName: b.name, channel: i }); };
-  add(BOARDS.master);
-  if (arch?.extension === 'kc868-a16') add(BOARDS['kc868-a16']);
+  boardsOf(arch).forEach(add);
   return list;
 }
 

@@ -82,3 +82,12 @@ time_scale = 1.0
 # kind = "io"
 # connect = "192.168.50.10:4210"
 # priority = 3
+
+# Estensione servizi modbus16relays (Waveshare Modbus POE ETH Relay 16CH): relè A1…A16 via
+# Modbus TCP. Sulla scheda va scelto "Modbus TCP" (porta 502) nelle impostazioni avanzate.
+# Il nome "servizi" è quello che il pannello cerca per le uscite A1…A16.
+# [[source]]
+# name = "servizi"
+# kind = "modbus"
+# connect = "192.168.50.11:502"
+# priority = 3

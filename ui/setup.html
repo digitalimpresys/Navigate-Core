@@ -88,7 +88,7 @@
                 <h3>Waveshare 8DI8DO</h3>
                 <p class="muted">ESP32-S3-POE-ETH-8DI-8DO · sempre presente</p>
                 <ul class="su-specs">
-                  <li><b>8</b> uscite M1…M8 (per ora fuori dal pannello)</li>
+                  <li><b>8</b> uscite M1…M8 (le comandi da Ingressi e uscite)</li>
                   <li><b>8</b> ingressi I1…I8 optoisolati</li>
                   <li>CAN NMEA 2000, solo lettura</li>
                   <li>Cavo di rete, 192.168.50.10</li>
@@ -100,13 +100,10 @@
                 <h3>Estensione</h3>
                 <div class="seg su-ext-seg" id="su-ext-seg">
                   <button data-ext="none">Nessuna</button>
-                  <button data-ext="kc868-a16">KinCony KC868-A16</button>
+                  <button data-ext="modbus16relays">modbus16relays</button>
+                  <button data-ext="kc868-a16">KC868-A16</button>
                 </div>
-                <ul class="su-specs" id="su-ext-specs">
-                  <li><b>16</b> uscite A1…A16 per i servizi</li>
-                  <li><b>16</b> ingressi X1…X16</li>
-                  <li>Cavo di rete (serve uno switch di bordo)</li>
-                </ul>
+                <ul class="su-specs" id="su-ext-specs"></ul>
               </div>
             </div>
             <p class="muted su-note">Togliendo l'estensione, le sue uscite spariscono dal pannello di guida (la composizione resta salvata e torna se la riattivi).</p>
@@ -116,7 +113,7 @@
           <div class="su-page" data-page="io">
             <div class="su-head">
               <h2>Ingressi e uscite</h2>
-              <div class="seg" id="su-io-seg"><button data-io="out" class="on">Pannello di guida</button><button data-io="in">Ingressi</button><button data-io="ctl">Uscite 8DI8DO</button></div>
+              <div class="seg" id="su-io-seg"><button data-io="out" class="on">Pannello di guida</button><button data-io="in">Ingressi</button><button data-io="ctl">Comando uscite</button></div>
               <span class="su-msg" data-msg="panel"></span>
               <button class="set-btn primary" data-save="panel">Salva</button>
             </div>
@@ -133,7 +130,7 @@
             </div>
             <div class="su-io su-ctlwrap" id="su-io-ctl" hidden>
               <div class="su-card su-ctl-card">
-                <div class="su-ctl-head"><span class="su-sub">Uscite della 8DI8DO</span><span class="muted-s" id="su-ctl-state">—</span></div>
+                <div class="su-ctl-head"><span class="su-sub">Uscite delle schede</span><span class="muted-s" id="su-ctl-state">—</span></div>
                 <p class="muted su-left su-ctl-note">Solo l'amministratore le accende e le spegne da qui. Al timone si vedono solo quelle che metti nel pannello di guida. Prima di spegnere si chiede conferma: un'uscita può alimentare router, switch o altre parti vitali.</p>
                 <div class="su-ctl-grid" id="su-ctl-grid"></div>
               </div>

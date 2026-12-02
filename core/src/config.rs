@@ -108,6 +108,9 @@ pub enum SourceKind {
     /// Scheda di ingressi e uscite con il firmware Navigate (per ora la Waveshare 8DI8DO):
     /// `connect = "192.168.50.10:4210"`. Pubblica `io.<nome>.di1…8` e `io.<nome>.do1…8`.
     Io { connect: String },
+    /// Scheda relè Modbus TCP (Waveshare Modbus POE ETH Relay 16CH, "modbus16relays"):
+    /// `connect = "192.168.50.11:502"`. Pubblica `io.<nome>.do1…16`; il pannello la comanda.
+    Modbus { connect: String },
 }
 
 fn default_can() -> String {
@@ -131,6 +134,7 @@ impl SourceKind {
             SourceKind::Modem { device } => format!("Heltec modem {device}"),
             SourceKind::Can { interface } => format!("NMEA 2000 {interface}"),
             SourceKind::Io { connect } => format!("scheda I/O {connect}"),
+            SourceKind::Modbus { connect } => format!("scheda I/O Modbus {connect}"),
         }
     }
 }

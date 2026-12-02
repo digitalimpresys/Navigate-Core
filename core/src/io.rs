@@ -15,7 +15,8 @@ use axum::routing;
 use serde_json::{Map, Value, json};
 
 /// Lettera delle uscite → nome della sorgente nel core.toml e numero di uscite.
-const BOARDS: [(char, &str, u32); 1] = [('M', "master", 8)];
+/// M = 8DI8DO (master), A = estensione dei servizi (modbus16relays).
+const BOARDS: [(char, &str, u32); 2] = [('M', "master", 8), ('A', "servizi", 16)];
 
 /// "M3" → ("master", 3)
 fn parse(id: &str) -> Option<(&'static str, u32)> {
@@ -88,7 +89,9 @@ mod tests {
         assert_eq!(parse("M8"), Some(("master", 8)));
         assert_eq!(parse("M9"), None);
         assert_eq!(parse("M0"), None);
-        assert_eq!(parse("A1"), None);
+        assert_eq!(parse("A16"), Some(("servizi", 16)));
+        assert_eq!(parse("A17"), None);
+        assert_eq!(parse("B1"), None);
         assert_eq!(parse(""), None);
     }
 }

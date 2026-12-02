@@ -371,8 +371,10 @@ export const EN = {
   'Lato sinistro': 'Left side',
   'Lato destro': 'Right side',
   // ---------- Setup protetto ----------
-  'Uscite 8DI8DO': '8DI8DO outputs',
-  'Uscite della 8DI8DO': '8DI8DO outputs',
+  'Comando uscite': 'Output control',
+  'Uscite delle schede': 'Board outputs',
+  'collegata': 'connected',
+  'non collegata': 'not connected',
   'scheda collegata': 'board connected',
   'nel pannello': 'in the panel',
   'Spegni': 'Switch off',

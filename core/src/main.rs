@@ -12,6 +12,7 @@ mod imu;
 mod imupair;
 mod io;
 mod lora;
+mod modbus;
 mod navplotter_api;
 mod nmea0183;
 mod nmea2000;
