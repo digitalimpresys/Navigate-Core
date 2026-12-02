@@ -32,7 +32,7 @@
 .su-unit b { padding: 0 14px; color: var(--text-3); font-weight: 500; }
 
 /* ---------- Struttura delle pagine ---------- */
-.su-main { height: 100%; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; min-height: 0; padding-bottom: 8px; }
+.su-main { height: 100%; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; min-height: 0; padding-bottom: 14px; }
 .su-tabs { display: grid; align-content: start; gap: 6px; overflow-y: auto; }
 .su-tabs button {
   display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 0 14px;
@@ -139,7 +139,7 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 .su-ed-head .muted-s { margin-right: auto; }
 .su-x { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text-2); font-size: 22px; line-height: 1; }
 .su-editor .su-field input, .su-editor .su-field select { min-height: 44px; font-size: 15px; }
-.su-ed-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; }
+.su-ed-row { display: grid; grid-template-columns: 1fr; gap: 10px; }
 .su-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 5px; }
 .su-icons button { height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text-2); display: grid; place-items: center; padding: 0; }
 .su-icons button.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }

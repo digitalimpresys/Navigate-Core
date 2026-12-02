@@ -143,7 +143,10 @@ async function loadNodeSettings() {
 }
 async function saveNodeSetting(params) {
   if (base() === null) return;
-  try { await fetch(`${base()}/api/config`, { method: 'POST', body: new URLSearchParams(params) }); } catch { /* ignorato */ }
+  try {
+    const r = await fetch(`${base()}/api/config`, { method: 'POST', headers: auth(), body: new URLSearchParams(params) });
+    if (r.status === 401) { onDenied(); return; }
+  } catch { /* ignorato */ }
   loadNodeSettings();
 }
 document.querySelectorAll('#set-share button').forEach((b) => b.addEventListener('click', () => saveNodeSetting({ share: b.dataset.v })));

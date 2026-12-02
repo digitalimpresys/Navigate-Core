@@ -83,7 +83,16 @@ async fn config_get(State(app): State<NavApp>) -> Response {
     no_store(app.node.lock().unwrap().config_json(&app.host))
 }
 
-async fn config_post(State(app): State<NavApp>, RawQuery(q): RawQuery, body: Bytes) -> Response {
+async fn config_post(
+    State(app): State<NavApp>,
+    RawQuery(q): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    // nome e condivisione LoRa: impostazioni del Setup, con un account serve l'accesso
+    if !crate::setup::allowed(&headers) {
+        return crate::setup::denied();
+    }
     let mut n = app.node.lock().unwrap();
     n.apply_config(&form(q, &body));
     let mut reply = n.config_json(&app.host);

@@ -19,7 +19,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const ITER: u32 = 100_000;
-const SESSION: Duration = Duration::from_secs(12 * 3600);
+/// La sessione scade dopo 10 minuti senza richieste: ogni uso la rinnova.
+const SESSION: Duration = Duration::from_secs(10 * 60);
 /// Parti della configurazione che le pagine possono salvare (l'account no: ha le sue chiamate).
 const SECTIONS: [&str; 5] = ["boat", "arch", "panel", "inputs", "sensors"];
 const MAX_BODY: usize = 128 * 1024;
@@ -110,7 +111,13 @@ fn token(headers: &HeaderMap) -> Option<String> {
 fn session_ok(s: &mut State, headers: &HeaderMap) -> bool {
     let now = Instant::now();
     s.sessions.retain(|_, exp| *exp > now);
-    token(headers).is_some_and(|t| s.sessions.contains_key(&t))
+    match token(headers).and_then(|t| s.sessions.get_mut(&t)) {
+        Some(exp) => {
+            *exp = now + SESSION;
+            true
+        }
+        None => false,
+    }
 }
 
 /// Per le chiamate che cambiano impostazioni delicate (giroscopio, Setup): se un account esiste

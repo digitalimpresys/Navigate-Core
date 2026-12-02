@@ -143,6 +143,17 @@ let lastTouch = Date.now();
 const touch = () => { lastTouch = Date.now(); };
 ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, touch, { capture: true }));
 setInterval(() => { if (!$('#su-main').hidden && Date.now() - lastTouch > 10 * 60 * 1000) logout('Setup chiuso dopo 10 minuti senza tocchi'); }, 15000);
+// Mentre si lavora la sessione nel core si rinnova (scade dopo 10 minuti senza richieste).
+setInterval(async () => {
+  if (preview || !token || $('#su-main').hidden || Date.now() - lastTouch > 3 * 60 * 1000) return;
+  try { const r = await api('GET', '/api/v1/setup'); if (r.ok && !r.json.session) denied(); } catch { /* ignorato */ }
+}, 2 * 60 * 1000);
+// Uscendo dal Setup (Plancia, Pannello…) la sessione si chiude: al ritorno serve di nuovo la password.
+window.addEventListener('pagehide', () => {
+  if (preview || !token) return;
+  try { fetch('/api/v1/setup/logout', { method: 'POST', keepalive: true, headers: auth() }); } catch { /* ignorato */ }
+  setToken(null);
+});
 
 // ---------- Pagine ----------
 const PAGES = ['boat', 'arch', 'io', 'lora', 'gyro', 'account'];
