@@ -126,7 +126,7 @@ export function createBoat(container) {
 
   // Larghezza del riquadro, per muovere l'indicazione del waypoint lungo il bordo in alto.
   let cw = 0, nameW = 0, wpShown = '';
-  new ResizeObserver(() => { cw = container.clientWidth; nameW = 0; }).observe(container);
+  new ResizeObserver(() => { cw = container.clientWidth; nameW = 0; container.classList.toggle('low', container.clientHeight < 320); }).observe(container);
 
   // Valori visualizzati, interpolati in modo fluido verso quelli ricevuti.
   let wpLabel = '';

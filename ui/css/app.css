@@ -421,6 +421,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .boat-stage .cw-name { position: absolute; left: 0; top: 2px; padding: 1px 5px; border-radius: 3px; background: rgba(8,14,22,.72); color: #ff9f1a; font-size: 13px; font-weight: 700; line-height: 16px; white-space: nowrap; pointer-events: none; }
 .boat-stage .cw-tri { position: absolute; left: 0; top: 22px; width: 20px; height: 18px; pointer-events: none; }
 .boat-stage .cw-tri path { fill: #ff9f1a; stroke: rgba(0,0,0,.55); stroke-width: 1.5; }
+/* riquadro basso (1024×600): striscia più compatta e bussola un po' più piccola e in basso, per lasciarle spazio */
+.boat-stage.low .cw-name { top: 1px; font-size: 11px; line-height: 13px; padding: 0 4px; }
+.boat-stage.low .cw-tri { top: 16px; width: 14px; height: 12px; margin-left: 3px; }
+.boat-stage.low svg.scene { height: 80%; align-self: end; }
 .boat-stage .cw-name[hidden], .boat-stage .cw-tri[hidden] { display: none; }
 .scene .ripple { fill: none; stroke: var(--accent); stroke-opacity: 0.12; }
 .scene .wake { fill: none; stroke: var(--hull); stroke-linecap: round; }
