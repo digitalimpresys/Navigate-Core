@@ -3,7 +3,8 @@
 // Fa una cosa sola: espone ingressi e uscite al core di Navigate via Ethernet.
 //   - server TCP sulla porta 4210, un client alla volta (il core);
 //   - righe JSON terminate da \n, in entrambe le direzioni;
-//   - le uscite cambiano solo su comando del core; all'accensione restano tutte spente;
+//   - le uscite cambiano solo su comando del core (o della seriale); la scheda ricorda il loro
+//     stato e lo rimette all'accensione, anche dopo una mancanza di corrente (0.2.0);
 //   - se il core si scollega le uscite restano come sono (le luci non si spengono da sole).
 //
 // Dalla scheda al core:
@@ -29,7 +30,7 @@
 #include <Wire.h>
 #include <driver/twai.h>
 
-static const char *FW = "0.1.0";
+static const char *FW = "0.2.0";
 static const uint16_t PORT = 4210;
 
 // Pin della scheda (wiki Waveshare).
@@ -128,9 +129,12 @@ static void sendHello() {
 
 static void setOutput(int ch, bool on) {
   if (ch < 1 || ch > 8) return;
+  uint8_t before = outputs;
   if (on) outputs |= 1 << (ch - 1);
   else outputs &= ~(1 << (ch - 1));
   applyOutputs();
+  // Stato ricordato nella flash (NVS, con livellamento dell'usura): si scrive solo se cambia.
+  if (outputs != before) prefs.putUChar("do", outputs);
 }
 
 // Lettura minima dei comandi del core: non serve un parser JSON completo.
@@ -247,7 +251,8 @@ void setup() {
   prefs.begin("io", false);
   for (int p : DI_PINS) pinMode(p, INPUT_PULLUP);
   Wire.begin(I2C_SDA, I2C_SCL, 100000);
-  outputs = 0;  // all'accensione tutte spente
+  // All'accensione si rimettono le uscite com'erano (prima volta: tutte spente).
+  outputs = prefs.isKey("do") ? prefs.getUChar("do", 0) : 0;
   applyOutputs();
   startEthernet();
   startCan();

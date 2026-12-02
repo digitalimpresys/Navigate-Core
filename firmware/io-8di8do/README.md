@@ -7,8 +7,10 @@ pannello elettrico.
 
 ## Comportamento
 
-- All'accensione **tutte le uscite sono spente**. Cambiano solo su comando del core
-  (o dalla seriale, per la prova a banco).
+- Le uscite cambiano solo su comando del core (o dalla seriale, per la prova a banco).
+- Dalla 0.2.0 la scheda **ricorda lo stato delle uscite** (flash NVS, scritta solo quando cambia)
+  e lo rimette all'accensione, anche dopo una mancanza di corrente e con il Raspberry spento:
+  router, switch e altre parti vitali restano accese. La prima volta partono tutte spente.
 - Se il core si scollega le uscite **restano come sono**.
 - Ingressi con antirimbalzo di 20 ms.
 
