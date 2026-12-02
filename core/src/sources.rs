@@ -431,6 +431,10 @@ async fn write_modem<W: AsyncWrite + Unpin>(writer: &mut W, data: &[u8]) -> Resu
     }
 }
 
+/// Messo a vero quando il core si ferma: i thread di lettura bloccanti escono entro un secondo,
+/// altrimenti il runtime li aspetta all'infinito e systemd deve chiudere il core a forza.
+pub static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Rete NMEA 2000 da un'interfaccia SocketCAN. La lettura è bloccante, quindi sta in un thread
 /// suo; il core non scrive mai sulla rete.
 async fn run_can(input: Arc<Input>, interface: String) {
@@ -450,9 +454,10 @@ async fn run_can(input: Arc<Input>, interface: String) {
 
 #[cfg(target_os = "linux")]
 mod can {
-    use super::{Input, nmea2000};
+    use super::{Input, STOPPING, nmea2000};
     use crate::bus::now_ms;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::sync::atomic::Ordering;
 
     fn last_err(what: &str, interface: &str) -> String {
         format!("{what} {interface}: {}", std::io::Error::last_os_error())
@@ -502,6 +507,9 @@ mod can {
         input.set_connected(true, None);
         let mut asm = nmea2000::Assembler::default();
         loop {
+            if STOPPING.load(Ordering::Relaxed) {
+                return Ok(());
+            }
             // SAFETY: il buffer è un can_frame intero e read ne scrive al massimo la dimensione.
             let mut frame: libc::can_frame = unsafe { std::mem::zeroed() };
             let n = unsafe {

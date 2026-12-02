@@ -224,6 +224,7 @@ async fn main() {
             .expect("SIGTERM");
         tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
         info!("arresto");
+        sources::STOPPING.store(true, std::sync::atomic::Ordering::Relaxed);
     };
     if let Err(e) = axum::serve(
         listener,
