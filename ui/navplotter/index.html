@@ -943,7 +943,9 @@ $('save').onclick = () => {
     net: $('fNet').value, staSsid: $('fStaSsid').value});
   if($('fStaPass').value) b.set('staPass', $('fStaPass').value);
   if($('fPass').value) b.set('wifiPass', $('fPass').value);
-  fetch('/api/config', {method: 'POST', body: b}).then(r => r.json()).then(j => {
+  fetch('/api/config', {method: 'POST', body: b}).then(r => r.json().then(j => ({r, j}))).then(({r, j}) => {
+    // Navigate Core: con l'account del Setup queste impostazioni si salvano solo dal Setup.
+    if(r.status === 401) { $('saved').textContent = j.error || 'Serve l\'accesso al Setup'; setTimeout(() => { $('saved').textContent = ''; }, 6000); return; }
     cfg = j; lang = j.lang; tiles.clear(); applyLang(); fillForm();
     $('saved').textContent = j.restart ? t('restarting') : t('saved'); setTimeout(() => { $('saved').textContent = ''; }, j.restart ? 30000 : 2500);
   }).catch(() => { $('saved').textContent = t('saveFail'); });
