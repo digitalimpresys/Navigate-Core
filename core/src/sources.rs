@@ -4,6 +4,7 @@ use crate::bus::{Bus, Source, now_ms};
 use crate::config::{SourceCfg, SourceKind};
 use crate::lora::node::{ModemLink, Node};
 use crate::nmea0183;
+use crate::nmea2000;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -180,6 +181,30 @@ impl Input {
         }
     }
 
+    /// Messaggio NMEA 2000 completo: decodifica e pubblicazione sul bus.
+    pub fn n2k_message(&self, pgn: u32, data: &[u8]) {
+        // Un simulatore sulla rete si dichiara ogni pochi secondi: gli schermi lo scrivono.
+        if nmea2000::is_simulator(pgn, data) {
+            self.bus.publish(
+                &self.source,
+                [("sys.n2k.simulator", serde_json::json!(now_ms()))],
+            );
+            return;
+        }
+        match nmea2000::decode(pgn, data) {
+            Some(updates) => {
+                self.stats.sentences.fetch_add(1, Ordering::Relaxed);
+                self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
+                if !updates.is_empty() {
+                    self.bus.publish(&self.source, updates);
+                }
+            }
+            None => {
+                self.stats.unsupported.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
     pub(crate) fn set_connected(&self, on: bool, error: Option<String>) {
         let was = self.stats.connected.swap(on, Ordering::Relaxed);
         let mut last = self.stats.last_error.lock().unwrap();
@@ -244,6 +269,7 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
             SourceKind::Serial { device, baud } => run_serial(task, device, baud).await,
             SourceKind::Udp { listen } => run_udp(task, listen).await,
             SourceKind::Tcp { connect } => run_tcp(task, connect).await,
+            SourceKind::Can { interface } => run_can(task, interface).await,
             SourceKind::Modem { .. } => unreachable!(),
         }
     });
@@ -402,6 +428,120 @@ async fn write_modem<W: AsyncWrite + Unpin>(writer: &mut W, data: &[u8]) -> Resu
         Ok(Ok(())) => Ok(()),
         Ok(Err(e)) => Err(format!("scrittura sulla porta non riuscita: {e}")),
         Err(_) => Err("la Heltec non accetta comandi (scrittura bloccata)".to_string()),
+    }
+}
+
+/// Rete NMEA 2000 da un'interfaccia SocketCAN. La lettura è bloccante, quindi sta in un thread
+/// suo; il core non scrive mai sulla rete.
+async fn run_can(input: Arc<Input>, interface: String) {
+    loop {
+        let task = input.clone();
+        let name = interface.clone();
+        let res = tokio::task::spawn_blocking(move || can::read_loop(&task, &name)).await;
+        let err = match res {
+            Ok(Err(e)) => e,
+            Ok(Ok(())) => "interfaccia chiusa".into(),
+            Err(e) => format!("lettura interrotta: {e}"),
+        };
+        input.set_connected(false, Some(err));
+        tokio::time::sleep(RETRY).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod can {
+    use super::{Input, nmea2000};
+    use crate::bus::now_ms;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    fn last_err(what: &str, interface: &str) -> String {
+        format!("{what} {interface}: {}", std::io::Error::last_os_error())
+    }
+
+    pub fn read_loop(input: &Input, interface: &str) -> Result<(), String> {
+        let name = std::ffi::CString::new(interface).map_err(|_| "nome non valido".to_string())?;
+        // SAFETY: chiamate di sistema con argomenti validi; il descrittore passa a OwnedFd,
+        // che lo chiude all'uscita.
+        let fd = unsafe {
+            let index = libc::if_nametoindex(name.as_ptr());
+            if index == 0 {
+                return Err(format!(
+                    "interfaccia {interface} non trovata (modulo CAN non attivato?)"
+                ));
+            }
+            let raw = libc::socket(libc::PF_CAN, libc::SOCK_RAW, libc::CAN_RAW);
+            if raw < 0 {
+                return Err(last_err("socket CAN", interface));
+            }
+            let fd = OwnedFd::from_raw_fd(raw);
+            let mut addr: libc::sockaddr_can = std::mem::zeroed();
+            addr.can_family = libc::AF_CAN as libc::sa_family_t;
+            addr.can_ifindex = index as libc::c_int;
+            if libc::bind(
+                fd.as_raw_fd(),
+                (&raw const addr).cast(),
+                std::mem::size_of::<libc::sockaddr_can>() as libc::socklen_t,
+            ) < 0
+            {
+                return Err(last_err("bind", interface));
+            }
+            // Un secondo di attesa al massimo, per accorgersi se la rete tace.
+            let tv = libc::timeval {
+                tv_sec: 1,
+                tv_usec: 0,
+            };
+            libc::setsockopt(
+                fd.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_RCVTIMEO,
+                (&raw const tv).cast(),
+                std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+            );
+            fd
+        };
+        input.set_connected(true, None);
+        let mut asm = nmea2000::Assembler::default();
+        loop {
+            // SAFETY: il buffer è un can_frame intero e read ne scrive al massimo la dimensione.
+            let mut frame: libc::can_frame = unsafe { std::mem::zeroed() };
+            let n = unsafe {
+                libc::read(
+                    fd.as_raw_fd(),
+                    (&raw mut frame).cast(),
+                    std::mem::size_of::<libc::can_frame>(),
+                )
+            };
+            if n < 0 {
+                let e = std::io::Error::last_os_error();
+                match e.kind() {
+                    std::io::ErrorKind::WouldBlock
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::Interrupted => continue,
+                    _ => return Err(format!("lettura {interface}: {e}")),
+                }
+            }
+            if n as usize != std::mem::size_of::<libc::can_frame>() {
+                continue;
+            }
+            // NMEA 2000 usa solo identificatori estesi; frame di errore e RTR non servono.
+            if frame.can_id & libc::CAN_EFF_FLAG == 0
+                || frame.can_id & (libc::CAN_ERR_FLAG | libc::CAN_RTR_FLAG) != 0
+            {
+                continue;
+            }
+            let len = (frame.can_dlc as usize).min(8);
+            let id = frame.can_id & libc::CAN_EFF_MASK;
+            if let Some((pgn, _src, data)) = asm.push(id, &frame.data[..len], now_ms()) {
+                input.n2k_message(pgn, &data);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod can {
+    pub fn read_loop(_input: &super::Input, _interface: &str) -> Result<(), String> {
+        Err("NMEA 2000 via SocketCAN funziona solo su Linux".into())
     }
 }
 

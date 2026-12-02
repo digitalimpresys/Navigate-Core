@@ -53,6 +53,28 @@ via ESP-NOW (prua e sbandamento). Risponde alla stessa API JSON dei nodi (`/api/
 `/api/userdata`, `/api/messages`, `/api/track`, `/meteo`...), usata dalla plancia e dall'app
 Android. Navigate Core non ha bisogno di NavPlotter per funzionare.
 
+### NMEA 2000
+
+Con un'interfaccia CAN di Linux (per esempio il modulo **Waveshare RS485 CAN HAT**) il core
+legge la rete NMEA 2000 o SeaTalk ng: vento, profondità, velocità sull'acqua, prua, assetto,
+barra, posizione, COG e SOG, temperature, batteria. **Legge soltanto**: non trasmette nulla
+sulla rete e non comanda il pilota automatico.
+
+1. Attivare il modulo (una volta sola), aggiungendo in fondo a `/boot/firmware/config.txt` la
+   riga adatta al quarzo della scheda (12 MHz nel modulo Waveshare recente, 8 MHz nei vecchi):
+   `dtoverlay=mcp2515-can0,oscillator=12000000,interrupt=25,spimaxfrequency=2000000`,
+   poi riavviare.
+2. Rilanciare `./deploy/raspberry-pi/install.sh`: se trova `can0` lo accende a 250 kbit/s a
+   ogni avvio (servizio `navigate-can0`).
+3. Aggiungere la sorgente in `/etc/navigate/core.toml` (`kind = "can"`, vedi l'esempio) e
+   riavviare il core.
+
+Per vedere cosa capisce il core: `candump can0 | /opt/navigate-core/bin/navigate-core n2k`
+(`candump` è nel pacchetto `can-utils`).
+
+Per le prove a banco c'è un simulatore per ESP32 in [firmware/sim-n2k](firmware/sim-n2k):
+quando è collegato, in alto compare **CORE · N2K SIM**. Non va mai collegato alla rete della barca.
+
 Frasi NMEA 0183 gestite: RMC, GLL, GGA, GSA, VTG, HDT, HDG, HDM, VHW, DPT, DBT, MWV, VWR,
 MWD, MTW, MTA, MDA, XDR (rollio, beccheggio, pressione), RSA, ROT, RMB. Il core calcola
 vento reale, prua vera da magnetica, profondità con offset ed ETA.
@@ -162,6 +184,8 @@ ui/js/safety.js        MOB e allarmi
 ui/js/i18n.js          lingua: italiano (base) e inglese (i18n-en.js)
 firmware/heltec-modem/ firmware modem per la Heltec (GPS, LoRa, giroscopio via ESP-NOW)
 firmware/sim-albachiara/ barca simulata LoRa per le prove a banco
+firmware/sim-n2k/       simulatore NMEA 2000 per ESP32 (prove a banco)
+core/src/nmea2000.rs   decodifica NMEA 2000 (solo lettura, via SocketCAN)
 ui/js/source.js        scelta automatica della sorgente (core o simulazione nel browser)
 ui/js/boat.js          scena della barca a vela vista dall'alto (SVG)
 ui/js/boat3d.js        barca a vela 3D e luci COLREG (three.js)

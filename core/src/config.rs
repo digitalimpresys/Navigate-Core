@@ -99,6 +99,16 @@ pub enum SourceKind {
         #[serde(default = "default_auto")]
         device: String,
     },
+    /// Rete NMEA 2000 attraverso un'interfaccia CAN di Linux (SocketCAN), per esempio il
+    /// modulo Waveshare RS485 CAN HAT: `interface = "can0"`. Solo lettura.
+    Can {
+        #[serde(default = "default_can")]
+        interface: String,
+    },
+}
+
+fn default_can() -> String {
+    "can0".into()
 }
 
 fn default_auto() -> String {
@@ -116,6 +126,7 @@ impl SourceKind {
             SourceKind::Udp { listen } => format!("UDP {listen}"),
             SourceKind::Tcp { connect } => format!("TCP {connect}"),
             SourceKind::Modem { device } => format!("Heltec modem {device}"),
+            SourceKind::Can { interface } => format!("NMEA 2000 {interface}"),
         }
     }
 }
@@ -150,6 +161,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.sources.len(), 2);
+        let c: super::Config =
+            toml::from_str("[[source]]\nname = \"n2k\"\nkind = \"can\"\npriority = 2\n").unwrap();
+        assert!(
+            matches!(&c.sources[0].kind, super::SourceKind::Can { interface } if interface == "can0")
+        );
         assert!(!c.simulator.enabled);
     }
 }

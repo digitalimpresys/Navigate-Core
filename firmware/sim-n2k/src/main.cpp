@@ -106,7 +106,7 @@ void setup() {
   NMEA2000.SetDeviceInformation(1, 130, 75, 2046);
   NMEA2000.SetMode(tNMEA2000::N2km_NodeOnly, 35);
   NMEA2000.EnableForward(false);
-  const unsigned long pgns[] PROGMEM = {130306L, 128267L, 128259L, 127250L, 127245L, 130316L, 127508L, 127257L, 129025L, 129026L, 0};
+  const unsigned long pgns[] PROGMEM = {130306L, 128267L, 128259L, 127250L, 127245L, 130316L, 127508L, 127257L, 129025L, 129026L, 126996L, 0};
   NMEA2000.ExtendTransmitMessages(pgns);
   if (!NMEA2000.Open()) Serial.println("CAN non ancora aperto: riprova da solo");
   t0 = millis();
@@ -119,6 +119,9 @@ void loop() {
   if (now - tFast >= 100) { tFast = now; fast(); }
   if (now - tSlow >= 1000) { tSlow = now; slow(); }
   if (now - tStat >= 5000) { tStat = now; status(); }
+  // si dichiara simulatore ogni 2 secondi: il core lo scrive sugli schermi
+  static unsigned long tInfo = 0;
+  if (now - tInfo >= 2000) { tInfo = now; NMEA2000.SendProductInformation(); }
   commands();
   NMEA2000.ParseMessages();
 }

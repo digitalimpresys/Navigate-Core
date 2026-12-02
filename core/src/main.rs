@@ -13,6 +13,7 @@ mod imupair;
 mod lora;
 mod navplotter_api;
 mod nmea0183;
+mod nmea2000;
 mod onboard;
 mod routesim;
 mod sim;
@@ -35,6 +36,7 @@ Uso: navigate-core [opzioni]
   --sim           attiva il simulatore NMEA
   --no-sim        disattiva il simulatore
   parse           legge frasi NMEA da stdin e stampa i valori (prova di un log)
+  n2k             legge l'uscita di candump da stdin e stampa i valori NMEA 2000
 ";
 
 #[tokio::main]
@@ -59,6 +61,7 @@ async fn main() {
             "--sim" => sim = Some(true),
             "--no-sim" => sim = Some(false),
             "parse" => return parse_stdin(),
+            "n2k" => return n2k_stdin(),
             "-h" | "--help" => {
                 print!("{USAGE}");
                 return;
@@ -232,6 +235,49 @@ async fn main() {
         error!("server: {e}");
         std::process::exit(1);
     }
+}
+
+/// `candump can0 | navigate-core n2k`: mostra cosa capisce il core della rete NMEA 2000.
+/// Accetta i due formati di candump: `can0  09FD0223   [8]  01 8A ...` e `can0 09FD0223#018A...`.
+fn n2k_stdin() {
+    use std::io::BufRead;
+    let mut asm = nmea2000::Assembler::default();
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        let Some((id, data)) = candump_line(&line) else {
+            continue;
+        };
+        let Some((pgn, src, msg)) = asm.push(id, &data, bus::now_ms()) else {
+            continue;
+        };
+        if nmea2000::is_simulator(pgn, &msg) {
+            println!("{pgn} da {src}: SIMULATORE");
+            continue;
+        }
+        match nmea2000::decode(pgn, &msg) {
+            Some(u) => {
+                let values: serde_json::Map<_, _> =
+                    u.into_iter().map(|(p, v)| (p.to_string(), v)).collect();
+                println!("{pgn} da {src}: {}", serde_json::Value::Object(values));
+            }
+            None => println!("{pgn} da {src}: non gestito"),
+        }
+    }
+}
+
+fn candump_line(line: &str) -> Option<(u32, Vec<u8>)> {
+    let hex = |s: &str| u8::from_str_radix(s, 16).ok();
+    let mut words = line.split_whitespace().filter(|w| !w.starts_with('('));
+    words.next()?; // interfaccia
+    let second = words.next()?;
+    if let Some((id, payload)) = second.split_once('#') {
+        let data = (0..payload.len() / 2)
+            .map(|i| hex(payload.get(i * 2..i * 2 + 2)?))
+            .collect::<Option<Vec<u8>>>()?;
+        return Some((u32::from_str_radix(id, 16).ok()?, data));
+    }
+    let id = u32::from_str_radix(second, 16).ok()?;
+    words.next()?; // [8]
+    Some((id, words.map(hex).collect::<Option<Vec<u8>>>()?))
 }
 
 /// `navigate-core parse < log.nmea`: mostra cosa capisce il core di ogni frase.

@@ -89,6 +89,14 @@ else
 fi
 
 say "Servizio $SERVICE (porta $PORT)"
+# Rete NMEA 2000: se il modulo CAN è attivo (can0 esiste), lo si accende a 250 kbit/s a ogni avvio.
+if [ -e /sys/class/net/can0 ]; then
+  sudo install -m 644 "$HERE/navigate-can0.service" /etc/systemd/system/navigate-can0.service
+  sudo systemctl daemon-reload
+  sudo systemctl enable navigate-can0.service
+  sudo systemctl start navigate-can0.service || echo "can0 non si accende: controlla con  ip -details link show can0" >&2
+fi
+
 sed "s/@PORT@/$PORT/g" "$HERE/$SERVICE.service" | sudo tee "/etc/systemd/system/$SERVICE.service" >/dev/null
 sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE.service"

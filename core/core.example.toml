@@ -66,3 +66,12 @@ time_scale = 1.0
 # kind = "tcp"
 # connect = "192.168.4.1:10110"
 # priority = 3
+
+# Rete NMEA 2000 (anche SeaTalk ng) con un'interfaccia CAN di Linux, per esempio il modulo
+# Waveshare RS485 CAN HAT: prima va attivato can0 (vedi README, "NMEA 2000").
+# Il core legge soltanto: non trasmette nulla sulla rete e non comanda il pilota automatico.
+# [[source]]
+# name = "n2k"
+# kind = "can"
+# interface = "can0"
+# priority = 2

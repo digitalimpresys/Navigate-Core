@@ -312,6 +312,9 @@ store.onUpdate(render);
 let coreBase = null;
 // Stato del simulatore NMEA (dal core); la simulazione di rotta si aggiunge quando è accesa.
 let baseSim = false;
+// Scritta in alto: cambia anche quando sulla rete NMEA 2000 compare o sparisce un simulatore.
+let coreChip = () => {};
+setInterval(() => coreChip(), 2000);
 startDataSource(store.apply, (st) => {
   const chip = $('#sb-source');
   if (st.kind === 'mock') {
@@ -337,9 +340,8 @@ startDataSource(store.apply, (st) => {
       onUnread: (n) => { const b = $('#boats-badge'); b.hidden = !n; b.textContent = n; },
     });
   }
-  chip.classList.toggle('live', st.live && real);
-  chip.classList.toggle('sim', st.live && !real);
-  chip.textContent = !st.live ? 'CORE OFFLINE' : st.simulator === true ? 'CORE · SIM' : real ? 'CORE' : 'CORE · ?';
+  coreChip = () => { const n2k = st.live && Number.isFinite(g('sys.n2k.simulator')); const txt = !st.live ? 'CORE OFFLINE' : st.simulator === true ? 'CORE · SIM' : n2k ? 'CORE · N2K SIM' : real ? 'CORE' : 'CORE · ?'; if (chip.textContent !== txt) chip.textContent = txt; chip.classList.toggle('live', st.live && real && !n2k); chip.classList.toggle('sim', st.live && (!real || n2k)); };
+  coreChip();
   $('#set-source').textContent = st.simulator === true ? 'Core di bordo (simulatore NMEA attivo)' : real ? 'Core di bordo' : 'Core di bordo (stato del simulatore non verificato)';
 });
 
