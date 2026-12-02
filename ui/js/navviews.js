@@ -26,9 +26,9 @@ function threat(tg) {
   const old = tg.ageS > 90 ? tr(`dato di ${Math.max(1, Math.round(tg.ageS / 60))} min fa`) : '';
   const tag = (a) => [a, old].filter(Boolean).join(' · ');
   const thm = document.documentElement.dataset.theme;
-  if (tg.alarm) return { col: thm === 'day' ? '#c4161c' : '#ff4d4d', tag: tag(tr('ALLARME')), alarm: true };
-  if (old) return { col: thm === 'day' ? 'rgba(80,92,104,.85)' : thm === 'red' ? 'rgba(190,95,80,.75)' : 'rgba(160,170,180,.6)', tag: old };
-  if (tg.cpaValid && tg.tcpa > 0 && tg.tcpa < 1800 && tg.cpa < 0.5) return { col: thm === 'day' ? '#c96a00' : thm === 'red' ? '#ff8a3a' : '#ff9f1a', tag: tr('si avvicina') };
+  if (tg.alarm) return { col: thm === 'day' ? '#b01217' : '#ff4d4d', tag: tag(tr('ALLARME')), alarm: true, kind: 'alarm' };
+  if (old) return { col: thm === 'day' ? 'rgba(80,92,104,.85)' : thm === 'red' ? 'rgba(190,95,80,.75)' : 'rgba(160,170,180,.6)', tag: old, kind: 'old' };
+  if (tg.cpaValid && tg.tcpa > 0 && tg.tcpa < 1800 && tg.cpa < 0.5) return { col: thm === 'day' ? '#9a4c00' : thm === 'red' ? '#ff8a3a' : '#ff9f1a', tag: tr('si avvicina'), kind: 'near' };
   return { col: css('--text-2', '#9aa4b2'), tag: '' };
 }
 
@@ -50,7 +50,7 @@ function fmtNm(m) {
 }
 
 /** Due righe di testo su un fondo scuro, così si leggono anche sopra le vele. */
-function labelBox(c, x, y, l1, l2, col2, align = 'center', size1 = 12) {
+function labelBox(c, x, y, l1, l2, kind, align = 'center', size1 = 12) {
   c.font = `${size1}px system-ui`; const w1 = c.measureText(l1).width;
   c.font = '11px system-ui'; const w2 = c.measureText(l2).width;
   const tw = Math.max(w1, w2) + 10, x0 = align === 'center' ? x - tw / 2 : align === 'right' ? x - tw + 5 : x - 5;
@@ -59,7 +59,8 @@ function labelBox(c, x, y, l1, l2, col2, align = 'center', size1 = 12) {
   // fondo sempre scuro: testo chiaro in ogni tema (rossastro di notte rossa)
   const red = document.documentElement.dataset.theme === 'red';
   c.textAlign = align; c.fillStyle = red ? '#ff9a8a' : '#f2f6fa'; c.font = `${size1}px system-ui`; c.fillText(l1, x, y);
-  c.fillStyle = col2 === '#ff4d4d' ? '#ff6b6b' : red ? '#e8705f' : col2.startsWith('rgba') ? '#b4bec8' : col2 === '#ff9f1a' ? col2 : '#c9d2dc'; c.font = '11px system-ui'; c.fillText(l2, x, y + 13);
+  // il fondo dell'etichetta è scuro in ogni tema: i colori qui non seguono quelli del radar
+  c.fillStyle = kind === 'alarm' ? '#ff6b6b' : red ? '#e8705f' : kind === 'old' ? '#b4bec8' : kind === 'near' ? '#ff9f1a' : '#c9d2dc'; c.font = '11px system-ui'; c.fillText(l2, x, y + 13);
 }
 
 function fitCanvas(cv) {
@@ -256,7 +257,7 @@ export function createHighway(el) {
       c.fill();
       c.restore();
       const ly = Math.max(hz + 14, y - s * 0.45 - 16);
-      labelBox(c, x, ly, `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.col, 'center', Math.round(Math.max(11, Math.min(15, s * 0.3))));
+      labelBox(c, x, ly, `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.kind, 'center', Math.round(Math.max(11, Math.min(15, s * 0.3))));
     }
     // barche fuori dai lati: freccia sul bordo con nome e distanza, senza sovrapporle
     // (prima quelle in allarme, poi le più vicine; le altre scendono di una riga)
@@ -273,7 +274,7 @@ export function createHighway(el) {
       const ex = left ? 6 : w - 6, dir = left ? 1 : -1;
       c.fillStyle = th.col;
       c.beginPath(); c.moveTo(ex, y); c.lineTo(ex + dir * 14, y - 9); c.lineTo(ex + dir * 14, y + 9); c.closePath(); c.fill();
-      labelBox(c, ex + dir * 18, y - 1, `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.col, left ? 'left' : 'right');
+      labelBox(c, ex + dir * 18, y - 1, `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.kind, left ? 'left' : 'right');
     }
     if (!use3d) drawOwn2d();
     drawWp();
