@@ -5,7 +5,7 @@ import * as store from './store.js';
 import { initKioskExit } from './kiosk.js';
 import { initSafety } from './safety.js';
 import { initTheme } from './theme.js';
-import { BOARD, SIDES, ICONS, displayName, displaySub } from './circuits.js';
+import { SIDES, ICONS, displayName, displaySub, loadCircuits, cacheSetup } from './circuits.js';
 const escH = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 import { startElectricalMock } from './electrical-source.js';
 
@@ -55,30 +55,55 @@ const SEL_ANGLE = { engine: -90, off: 0, house: 90 };
 store.onUpdate(render);
 const panel = startElectricalMock(store.apply);
 
+// Il pannello di guida mostra solo gli interruttori che l'amministratore ha messo nei 16 posti
+// del Setup; qui si accendono e si spengono e basta.
 function build() {
-  const circuits = panel.circuits();
+  const placed = loadCircuits();
+  const bySlot = new Map(placed.map((c) => [c.pos, c]));
   for (const sd of SIDES) {
-    const list = circuits.filter((c) => c.side === sd.id);
-    $(`#side-${sd.id}`).innerHTML = `
-      <div class="side-head"><span>${sd.name}</span><span>${BOARD.hw} · A${sd.from}–A${sd.to}</span></div>
-      <div class="side-grid">${list.map((c) => `
+    let rows = '';
+    for (let pos = sd.from; pos < sd.to; pos++) {
+      const c = bySlot.get(pos);
+      rows += c ? `
         <button class="circuit${c.name ? '' : ' free'}" data-id="${c.id}" aria-pressed="false" data-i18n-noattr title="${escH(displayName(c) + (c.sub ? ' · ' + displaySub(c) : ''))}">
           <span class="c-icon"><svg viewBox="0 0 24 24">${ICONS[c.icon] || ICONS.power}</svg></span>
           <span style="min-width:0"><div class="c-name" data-i18n-skip>${escH(displayName(c))}</div><div class="c-sub"><b>${c.id}</b> · <span class="c-amp">—</span></div></span>
           <span class="led" aria-hidden="true"></span>
           <span class="sw" aria-hidden="true"></span>
-        </button>`).join('')}</div>`;
+        </button>` : '<div class="circuit empty" aria-hidden="true"></div>';
+    }
+    $(`#side-${sd.id}`).innerHTML = `<div class="side-head"><span>${sd.name}</span></div><div class="side-grid">${rows}</div>`;
   }
-  document.querySelectorAll('.circuit').forEach((row) => row.addEventListener('click', () => {
+  document.querySelectorAll('.circuit[data-id]').forEach((row) => row.addEventListener('click', () => {
     const id = row.dataset.id;
     panel.setCircuit(id, g(`elec.circuit.${id}.on`) !== true);
   }));
+  render();
 }
 build();
-window.addEventListener('storage', (e) => { if (e.key === 'nc.circuits') build(); });
+window.addEventListener('storage', (e) => { if (e.key === 'nc.setup.cache' || e.key === 'nc.circuits') { panel.reload(); build(); } });
+
+// Composizione decisa nel Setup: si rilegge dal core ogni tanto (un altro schermo può cambiarla).
+let lastCfg = '';
+async function syncSetup() {
+  if (!location.protocol.startsWith('http') || new URLSearchParams(location.search).get('mock') === '1') return;
+  try {
+    const r = await fetch('/api/v1/setup', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return;
+    const cfg = await r.json();
+    const key = JSON.stringify([cfg.arch, cfg.panel]);
+    if (key === lastCfg) return;
+    lastCfg = key;
+    cacheSetup(cfg);
+    panel.reload();
+    build();
+  } catch { /* core non raggiungibile: resta la copia nel browser */ }
+}
+syncSetup();
+setInterval(syncSetup, 10000);
 
 function render() {
-  for (const row of document.querySelectorAll('.circuit')) {
+  for (const row of document.querySelectorAll('.circuit[data-id]')) {
     const id = row.dataset.id;
     const on = g(`elec.circuit.${id}.on`) === true;
     const powered = g(`elec.circuit.${id}.powered`) === true;

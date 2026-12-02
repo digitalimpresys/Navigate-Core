@@ -1,0 +1,480 @@
+// Setup protetto: accesso con email e password, poi le sottopagine Barca, Architettura,
+// Ingressi e uscite (composizione del pannello di guida "tieni premuto e sposta"), LoRa,
+// Giroscopio e Account. Chi non ha accesso usa solo il pannello di guida (accende e spegne).
+// Con ?mock=1, o senza core raggiungibile, è un'anteprima: niente viene salvato.
+
+import { LOCALE, T, keep } from './i18n.js';
+import { confirmBox } from './dialogs.js';
+import { initKioskExit } from './kiosk.js';
+import { initTheme } from './theme.js';
+import { initOnScreenKeyboard } from './osk.js';
+import {
+  SLOTS, BOARDS, DEFAULT_ARCH, ROLES, ICONS, ICON_NAMES, outputs, inputs, defaultMeta, defaultPanel,
+  channelMeta, displayName, displaySub, cacheSetup, cachedSetup,
+} from './circuits.js';
+import { initSensitive, refreshSensitive } from './setup-sensors.js';
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const clone = (o) => JSON.parse(JSON.stringify(o ?? null));
+
+initTheme();
+initKioskExit();
+initOnScreenKeyboard();
+const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }); };
+tick(); setInterval(tick, 10000);
+
+// ---------- Collegamento al core (o anteprima) ----------
+const params = new URLSearchParams(location.search);
+let preview = params.has('mock');
+const TOKEN = 'nc.setup.token';
+let token = null;
+try { token = sessionStorage.getItem(TOKEN); } catch { /* ignorato */ }
+const setToken = (v) => { token = v; try { v ? sessionStorage.setItem(TOKEN, v) : sessionStorage.removeItem(TOKEN); } catch { /* ignorato */ } };
+const auth = () => (token ? { Authorization: `Bearer ${token}` } : {});
+
+// Anteprima: un core finto in memoria con la configurazione dell'ultima visita.
+const fake = {
+  account: params.get('mock') !== 'new', email: 'admin@barca.it', session: false,
+  data: { ...(cachedSetup() || {}) },
+};
+async function mockApi(method, path, body) {
+  await new Promise((r) => setTimeout(r, 150));
+  if (path === '/api/v1/setup' && method === 'GET') {
+    return { ok: true, status: 200, json: { account: fake.account, session: fake.session, email: fake.session ? fake.email : undefined, ...fake.data } };
+  }
+  if (path === '/api/v1/setup' && method === 'PUT') { Object.assign(fake.data, body); return { ok: true, status: 200, json: { ok: true } }; }
+  if (path === '/api/v1/setup/login') {
+    if (!body.email || !body.password) return { ok: false, status: 401, json: { error: 'Email o password sbagliate' } };
+    fake.session = true; fake.email = body.email; return { ok: true, status: 200, json: { ok: true, token: 'anteprima' } };
+  }
+  if (path === '/api/v1/setup/logout') { fake.session = false; return { ok: true, status: 200, json: { ok: true } }; }
+  if (path === '/api/v1/setup/account') {
+    if ((body.password || '').length < 6) return { ok: false, status: 400, json: { error: 'La password deve avere almeno 6 caratteri' } };
+    fake.account = true; fake.session = true; fake.email = body.email; return { ok: true, status: 200, json: { ok: true, token: 'anteprima' } };
+  }
+  return { ok: false, status: 404, json: {} };
+}
+async function api(method, path, body) {
+  if (preview) return mockApi(method, path, body);
+  const r = await fetch(path, {
+    method, cache: 'no-store', signal: AbortSignal.timeout(8000),
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...auth() },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { ok: r.ok, status: r.status, json: await r.json().catch(() => ({})) };
+}
+
+// ---------- Stato ----------
+let cfg = null;              // ultima lettura di /api/v1/setup
+let arch = clone(DEFAULT_ARCH);
+let panel = defaultPanel();
+let inputNames = {};
+let dirty = { boat: false, arch: false, panel: false };
+
+async function load() {
+  let r;
+  try { r = await api('GET', '/api/v1/setup'); } catch { r = null; }
+  if (!r || !r.ok || typeof r.json.account !== 'boolean') {
+    // Core non raggiungibile (o pagina aperta fuori dal Raspberry): anteprima.
+    if (!preview) { preview = true; return load(); }
+    return;
+  }
+  $('#su-preview').hidden = !preview;
+  cfg = r.json;
+  if (!cfg.account) return showLogin('create');
+  if (!cfg.session) { setToken(null); return showLogin('login'); }
+  cacheSetup(cfg);
+  arch = { ...DEFAULT_ARCH, ...(cfg.arch || {}) };
+  panel = cfg.panel?.slots ? clone(cfg.panel) : defaultPanel();
+  panel.channels ??= {};
+  inputNames = clone(cfg.inputs) || {};
+  dirty = { boat: false, arch: false, panel: false };
+  showMain();
+}
+
+// ---------- Accesso ----------
+let loginMode = 'login';
+function showLogin(mode, err = '') {
+  loginMode = mode;
+  $('#su-main').hidden = true; $('#su-login').hidden = false;
+  $('#su-user').hidden = true; $('#su-logout').hidden = true;
+  const create = mode === 'create';
+  $('#su-login-title').textContent = create ? 'Crea l\'account amministratore' : 'Accesso al Setup';
+  $('#su-login-sub').textContent = create
+    ? 'Primo accesso: scegli email e password dell\'amministratore. Servono per cambiare schede, pannello elettrico, LoRa e giroscopio.'
+    : 'Solo l\'amministratore della barca cambia schede, pannello elettrico, LoRa e giroscopio. Al timone si usa il pannello di guida.';
+  $('#su-pass2-row').hidden = !create;
+  $('#su-login-btn').textContent = create ? 'Crea e entra' : 'Entra';
+  $('#su-pass').value = ''; $('#su-pass2').value = '';
+  $('#su-login-err').textContent = err;
+}
+$('#su-login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = $('#su-email').value.trim(), password = $('#su-pass').value;
+  const err = (m) => { $('#su-login-err').textContent = m; };
+  if (!email.includes('@')) return err('Scrivi l\'email');
+  if (!password) return err('Scrivi la password');
+  if (loginMode === 'create') {
+    if (password.length < 6) return err('La password deve avere almeno 6 caratteri');
+    if (password !== $('#su-pass2').value) return err('Le due password non sono uguali');
+  }
+  $('#su-login-btn').disabled = true; err(loginMode === 'create' ? 'Creo l\'account…' : 'Controllo…');
+  let r;
+  try { r = await api('POST', loginMode === 'create' ? '/api/v1/setup/account' : '/api/v1/setup/login', { email, password }); } catch { r = null; }
+  $('#su-login-btn').disabled = false;
+  if (!r) return err('Il core non risponde, riprova');
+  if (!r.ok) return err(r.json.error || 'Accesso rifiutato');
+  setToken(r.json.token); err('');
+  touch();
+  load();
+});
+async function logout(reason = '') {
+  try { await api('POST', '/api/v1/setup/logout'); } catch { /* ignorato */ }
+  setToken(null);
+  showLogin('login', reason);
+}
+$('#su-logout').addEventListener('click', () => logout());
+const denied = () => { setToken(null); showLogin('login', 'Sessione scaduta: rifai l\'accesso'); };
+
+// Uscita automatica dopo 10 minuti senza tocchi (un tablet lasciato aperto al timone).
+let lastTouch = Date.now();
+const touch = () => { lastTouch = Date.now(); };
+['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, touch, { capture: true }));
+setInterval(() => { if (!$('#su-main').hidden && Date.now() - lastTouch > 10 * 60 * 1000) logout('Setup chiuso dopo 10 minuti senza tocchi'); }, 15000);
+
+// ---------- Pagine ----------
+const PAGES = ['boat', 'arch', 'io', 'lora', 'gyro', 'account'];
+function showMain() {
+  $('#su-login').hidden = true; $('#su-main').hidden = false;
+  $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
+  $('#su-logout').hidden = false;
+  fillBoat(); renderArch(); renderIo(); renderInputs();
+  $('#su-acc-email').value = cfg.email || '';
+  renderMounted();
+  showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
+}
+function showPage(p) {
+  $$('#su-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.page === p));
+  $$('.su-page').forEach((el) => { el.hidden = el.dataset.page !== p; });
+  if (location.hash.slice(1) !== p) history.replaceState(null, '', `#${p}`);
+  if ((p === 'lora' || p === 'gyro') && !preview) refreshSensitive();
+  if (p === 'arch') loadMasterState();
+  if (p === 'lora') loadLoraState();
+}
+$$('#su-tabs button').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
+window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'boat'); });
+
+function msg(key, text, kind = '') {
+  const el = $(`[data-msg="${key}"]`);
+  el.textContent = text; el.className = `su-msg ${kind}`;
+}
+const markDirty = (key) => { dirty[key] = true; msg(key === 'arch' ? 'arch' : key, 'modifiche da salvare', 'warn'); };
+async function save(key, body) {
+  msg(key, 'salvo…');
+  let r;
+  try { r = await api('PUT', '/api/v1/setup', body); } catch { r = null; }
+  if (r?.status === 401) return denied();
+  if (!r?.ok) return msg(key, 'NON SALVATO: il core non ha risposto, riprova', 'bad');
+  Object.assign(cfg, body); cacheSetup(cfg);
+  dirty[key] = false;
+  msg(key, preview ? '✓ salvato (anteprima: solo in questo schermo)' : '✓ salvato', 'good');
+}
+
+// ---------- A) Barca ----------
+const BOAT_NUM = ['loa', 'beam', 'height', 'draft'];
+function fillBoat() {
+  const b = cfg.boat || {};
+  $$('[data-boat]').forEach((el) => { el.value = b[el.dataset.boat] ?? ''; });
+}
+$$('[data-boat]').forEach((el) => el.addEventListener('input', () => markDirty('boat')));
+$('[data-save="boat"]').addEventListener('click', () => {
+  const boat = {};
+  for (const el of $$('[data-boat]')) {
+    const k = el.dataset.boat, v = el.value.trim();
+    if (BOAT_NUM.includes(k)) {
+      if (v === '') { boat[k] = null; continue; }
+      const n = Number(v.replace(',', '.'));
+      if (!Number.isFinite(n) || n < 0) return msg('boat', `Valore non valido: ${el.closest('label').querySelector('span').textContent}`, 'bad');
+      boat[k] = Math.round(n * 100) / 100;
+    } else boat[k] = v;
+  }
+  if (boat.mmsi && !/^\d{9}$/.test(boat.mmsi)) return msg('boat', 'L\'MMSI ha 9 cifre (o lascialo vuoto)', 'bad');
+  save('boat', { boat });
+});
+
+// ---------- B) Architettura ----------
+function renderArch() {
+  const ext = arch.extension || 'none';
+  $$('#su-ext-seg button').forEach((b) => b.classList.toggle('on', b.dataset.ext === ext));
+  $('#su-ext-card').classList.toggle('on', ext !== 'none');
+  $('#su-ext-specs').hidden = ext === 'none';
+  $('#su-ext-card h3').textContent = ext === 'none' ? 'Nessuna estensione' : BOARDS[ext].hw;
+  $('#su-ext-state').textContent = ext === 'none' ? 'facoltativa' : 'scelta';
+}
+$$('#su-ext-seg button').forEach((b) => b.addEventListener('click', () => {
+  arch.extension = b.dataset.ext === 'none' ? null : b.dataset.ext;
+  renderArch(); renderIo(); renderInputs(); markDirty('arch');
+}));
+$('[data-save="arch"]').addEventListener('click', () => save('arch', { arch: { master: '8di8do', extension: arch.extension ?? null } }));
+async function loadMasterState() {
+  const el = $('#su-master-state');
+  if (preview) { el.textContent = 'anteprima'; el.className = 'su-state'; return; }
+  try {
+    const info = await (await fetch('/api/v1/info', { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json();
+    const io = (info.sources || []).find((s) => /^scheda I\/O/.test(s.kind || ''));
+    el.textContent = !io ? 'non configurata nel core' : io.connected ? 'collegata' : 'non collegata';
+    el.className = `su-state ${io?.connected ? 'good' : 'warn'}`;
+  } catch { el.textContent = '—'; }
+}
+
+// ---------- Ingressi e uscite: composizione del pannello di guida ----------
+const icon = (name) => `<svg viewBox="0 0 24 24">${ICONS[name] || ICONS.power}</svg>`;
+const meta = (id) => ({ id, ...channelMeta(id, panel) });
+let selected = null;   // uscita aperta nell'editor
+
+function tileHtml(id, extra = '') {
+  const c = meta(id);
+  const off = !outputs(arch).some((o) => o.id === id);
+  return `<div class="su-tile${off ? ' off' : ''}${selected === id ? ' sel' : ''} ${extra}" data-id="${esc(id)}">
+    <span class="c-icon">${icon(c.icon)}</span>
+    <span class="su-tl"><span class="c-name">${keep(displayName(c))}</span><span class="c-sub">${off ? 'scheda tolta: non compare' : keep(displaySub(c) || '—')}</span></span>
+    <b class="su-id">${esc(id)}</b></div>`;
+}
+function renderIo() {
+  const sideHtml = (from, to, label) => `<div class="su-side"><div class="side-head"><span>${label}</span><span>${from + 1}–${to}</span></div>
+    <div class="su-side-grid">${Array.from({ length: to - from }, (_, k) => {
+      const pos = from + k, id = panel.slots[pos];
+      return `<div class="su-slot${id ? '' : ' empty'}" data-pos="${pos}">${id ? tileHtml(id) : `<span class="su-slot-n">${pos + 1}</span><span class="su-slot-free">posto libero</span>`}</div>`;
+    }).join('')}</div></div>`;
+  $('#su-slots').innerHTML = sideHtml(0, 8, 'Lato sinistro') + sideHtml(8, 16, 'Lato destro');
+  const placed = new Set(panel.slots.filter(Boolean));
+  const groups = [BOARDS.master, ...(arch.extension ? [BOARDS[arch.extension]] : [])];
+  $('#su-palette').innerHTML = groups.map((b) => {
+    const free = outputs(arch).filter((o) => o.board === b.id && !placed.has(o.id));
+    const note = b.id === '8di8do' ? 'master · di solito fuori dal pannello' : 'servizi';
+    return `<div class="su-pal-group"><div class="su-pal-title">${esc(b.name)} <span>${note}</span></div>
+      ${free.length ? free.map((o) => tileHtml(o.id, 'pal')).join('') : '<div class="su-pal-empty">tutte nel pannello</div>'}</div>`;
+  }).join('');
+  renderEditor();
+}
+
+function renderEditor() {
+  const ed = $('#su-editor');
+  $('.su-io-side').classList.toggle('editing', !!selected);
+  if (!selected) { ed.hidden = true; return; }
+  const c = meta(selected);
+  const pos = panel.slots.indexOf(selected);
+  ed.hidden = false;
+  ed.innerHTML = `<div class="su-ed-head"><b>${esc(selected)}</b><span class="muted-s">${pos >= 0 ? `posto ${pos + 1}` : 'non nel pannello'}</span><button class="su-x" data-ed="close" aria-label="Chiudi">×</button></div>
+    <label class="su-field"><span>Nome</span><input data-f="name" type="text" maxlength="28" value="${esc(c.name)}" placeholder="${esc(T`Uscita ${selected}`)}"></label>
+    <label class="su-field"><span>Descrizione</span><input data-f="sub" type="text" maxlength="40" value="${esc(c.sub)}"></label>
+    <div class="su-field"><span>Simbolo</span><div class="su-icons">${Object.keys(ICONS).map((k) => `<button type="button" class="${k === c.icon ? 'on' : ''}" data-icon="${k}" title="${esc(ICON_NAMES[k])}">${icon(k)}</button>`).join('')}</div></div>
+    <div class="su-ed-row">
+      <label class="su-field"><span>Assorbimento</span><div class="su-unit"><input data-f="amps" type="number" step="0.1" min="0" max="60" value="${c.amps ?? ''}"><b>A</b></div></label>
+      <label class="su-field"><span>Luci della barca 3D</span><select data-f="role">${Object.entries(ROLES).map(([k, r]) => `<option value="${k}"${(c.role || '') === k ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
+    </div>
+    <div class="su-ed-btns">${pos >= 0 ? '<button type="button" class="set-btn" data-ed="remove">Togli dal pannello</button>' : ''}<button type="button" class="set-btn" data-ed="reset">Valori predefiniti</button></div>`;
+}
+function setField(id, k, v) {
+  const ch = (panel.channels[id] ??= {});
+  ch[k] = v;
+  markDirty('panel');
+  // Si aggiorna solo la piastrella (l'editor resta com'è: il campo ha ancora il fuoco).
+  $$(`.su-tile[data-id="${CSS.escape(id)}"]`).forEach((el) => { el.outerHTML = tileHtml(id, el.classList.contains('pal') ? 'pal' : ''); });
+}
+$('#su-editor').addEventListener('input', (e) => {
+  const f = e.target.dataset.f;
+  if (!f || !selected) return;
+  if (f === 'amps') { const n = Number(e.target.value); if (Number.isFinite(n) && n >= 0) setField(selected, 'amps', n); return; }
+  setField(selected, f, e.target.value);
+});
+$('#su-editor').addEventListener('change', (e) => { if (e.target.dataset.f === 'role') setField(selected, 'role', e.target.value); });
+$('#su-editor').addEventListener('click', (e) => {
+  const ic = e.target.closest('[data-icon]');
+  if (ic) { setField(selected, 'icon', ic.dataset.icon); $$('#su-editor [data-icon]').forEach((b) => b.classList.toggle('on', b === ic)); return; }
+  const a = e.target.closest('[data-ed]')?.dataset.ed;
+  if (a === 'close') { selected = null; renderIo(); }
+  if (a === 'remove') { panel.slots[panel.slots.indexOf(selected)] = null; markDirty('panel'); renderIo(); }
+  if (a === 'reset') { delete panel.channels[selected]; markDirty('panel'); renderIo(); }
+});
+
+// Tieni premuto e sposta. Un tocco breve apre l'editor; spostarsi prima del tempo è uno
+// scorrimento normale della lista.
+const HOLD_MS = 380, SLOP = 8;
+let drag = null;
+function cancelDrag() {
+  if (!drag) return;
+  clearTimeout(drag.timer);
+  drag.ghost?.remove();
+  drag.el.classList.remove('lifting', 'lifted');
+  $$('.su-drop').forEach((el) => el.classList.remove('su-drop'));
+  document.body.classList.remove('su-dragging');
+  drag = null;
+}
+function dropTarget(x, y) {
+  const el = document.elementFromPoint(x, y);
+  return el?.closest('.su-slot') || el?.closest('#su-palette, .su-io-side') || null;
+}
+document.addEventListener('pointerdown', (e) => {
+  const tile = e.target.closest('.su-tile');
+  if (!tile || e.button > 0) return;
+  cancelDrag();
+  drag = { el: tile, id: tile.dataset.id, x: e.clientX, y: e.clientY, from: tile.closest('.su-slot')?.dataset.pos ?? null, lifted: false, pid: e.pointerId };
+  tile.classList.add('lifting');
+  drag.timer = setTimeout(() => {
+    if (!drag) return;
+    drag.lifted = true;
+    tile.classList.remove('lifting'); tile.classList.add('lifted');
+    document.body.classList.add('su-dragging');
+    const r = tile.getBoundingClientRect();
+    const g = tile.cloneNode(true);
+    g.classList.add('su-ghost'); g.classList.remove('lifted', 'sel');
+    g.style.width = `${r.width}px`; g.style.height = `${r.height}px`;
+    drag.dx = drag.x - r.left; drag.dy = drag.y - r.top;
+    g.style.transform = `translate(${r.left}px, ${r.top}px)`;
+    document.body.appendChild(g);
+    drag.ghost = g;
+    navigator.vibrate?.(20);
+  }, HOLD_MS);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.pid) return;
+  if (!drag.lifted) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > SLOP) cancelDrag();
+    return;
+  }
+  e.preventDefault();
+  drag.ghost.style.transform = `translate(${e.clientX - drag.dx}px, ${e.clientY - drag.dy}px) scale(1.04)`;
+  const tgt = dropTarget(e.clientX, e.clientY);
+  $$('.su-drop').forEach((el) => { if (el !== tgt) el.classList.remove('su-drop'); });
+  tgt?.classList.add('su-drop');
+}, { passive: false });
+// Mentre si trascina, il dito non deve far scorrere la pagina.
+document.addEventListener('touchmove', (e) => { if (drag?.lifted) e.preventDefault(); }, { passive: false });
+document.addEventListener('pointerup', (e) => {
+  if (!drag || e.pointerId !== drag.pid) return;
+  const d = drag;
+  if (!d.lifted) {
+    cancelDrag();
+    selected = selected === d.id ? null : d.id;
+    renderIo();
+    return;
+  }
+  const tgt = dropTarget(e.clientX, e.clientY);
+  cancelDrag();
+  const from = d.from === null ? null : +d.from;
+  if (tgt?.classList.contains('su-slot')) {
+    const to = +tgt.dataset.pos;
+    if (to === from) return;
+    const prev = panel.slots[to];
+    panel.slots[to] = d.id;
+    if (from !== null) panel.slots[from] = prev ?? null; // scambio fra due posti
+    markDirty('panel');
+  } else if (tgt && from !== null) {
+    panel.slots[from] = null; // riportata fra le uscite disponibili
+    markDirty('panel');
+  }
+  selected = null;
+  renderIo();
+});
+document.addEventListener('pointercancel', cancelDrag);
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('.su-tile')) e.preventDefault(); });
+
+// Pannello di guida / ingressi
+$$('#su-io-seg button').forEach((b) => b.addEventListener('click', () => {
+  $$('#su-io-seg button').forEach((x) => x.classList.toggle('on', x === b));
+  $('#su-io-out').hidden = b.dataset.io !== 'out';
+  $('#su-io-in').hidden = b.dataset.io !== 'in';
+}));
+function renderInputs() {
+  const groups = [BOARDS.master, ...(arch.extension ? [BOARDS[arch.extension]] : [])];
+  $('#su-inlist').innerHTML = groups.map((b) => `<div class="su-in-group"><div class="su-pal-title">${esc(b.name)} <span>ingressi ${b.in}1…${b.in}${b.ins}</span></div>
+    <div class="su-in-grid">${inputs(arch).filter((i) => i.board === b.id).map((i) => `<label class="su-in"><b>${i.id}</b><input data-in="${i.id}" type="text" maxlength="28" placeholder="non usato" value="${esc(inputNames[i.id]?.name ?? '')}"></label>`).join('')}</div></div>`).join('');
+}
+$('#su-inlist').addEventListener('input', (e) => {
+  const id = e.target.dataset.in;
+  if (!id) return;
+  const v = e.target.value;
+  if (v.trim()) inputNames[id] = { name: v }; else delete inputNames[id];
+  markDirty('panel');
+});
+$('[data-save="panel"]').addEventListener('click', () => {
+  const slots = panel.slots.slice(0, SLOTS);
+  while (slots.length < SLOTS) slots.push(null);
+  // Si salvano solo i campi cambiati rispetto ai predefiniti.
+  const channels = {};
+  for (const [id, ch] of Object.entries(panel.channels)) {
+    const d = defaultMeta(id), out = {};
+    for (const [k, v] of Object.entries(ch)) if (d[k] !== v) out[k] = v;
+    if (Object.keys(out).length) channels[id] = out;
+  }
+  save('panel', { panel: { slots, channels }, inputs: inputNames });
+});
+
+// ---------- LoRa e giroscopio (codice condiviso con la plancia di prima) ----------
+initSensitive({ base: () => (preview ? null : ''), auth, onDenied: denied });
+
+// Giroscopio montato sì/no (si salva subito) e disegno dell'allineamento.
+function renderMounted() {
+  const on = cfg.sensors?.gyroMounted !== false;
+  $$('#su-gyro-mounted button').forEach((b) => b.classList.toggle('on', (b.dataset.v === '1') === on));
+  $('#su-gyro-body').hidden = !on;
+}
+$$('#su-gyro-mounted button').forEach((b) => b.addEventListener('click', async () => {
+  const sensors = { ...(cfg.sensors || {}), gyroMounted: b.dataset.v === '1' };
+  await save('sensors', { sensors });
+  renderMounted();
+}));
+function drawAlign() {
+  // Con 90° (il valore di fabbrica) la X del sensore guarda a prua; 0° a dritta.
+  const v = Number($('#imu-offset').value) || 0;
+  $('#su-align-sensor').setAttribute('transform', `rotate(${90 - v} 100 120)`);
+}
+$('#imu-offset').addEventListener('input', drawAlign);
+$('#imu-offset').addEventListener('imu-loaded', drawAlign);
+$$('#su-quick button').forEach((b) => b.addEventListener('click', () => {
+  $('#imu-offset').value = b.dataset.o;
+  $('#imu-offset').dispatchEvent(new Event('input', { bubbles: true }));
+}));
+async function loadLoraState() {
+  const set = (id, v) => { $(id).textContent = v; };
+  if (preview) { set('#su-lora-conn', 'anteprima'); return; }
+  try {
+    const info = await (await fetch('/api/v1/info', { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json();
+    const m = (info.sources || []).find((s) => /^Heltec modem/.test(s.kind || ''));
+    if (!m) { set('#su-lora-conn', 'non configurata nel core'); return; }
+    set('#su-lora-conn', m.connected ? 'collegata' : 'non collegata');
+    $('#su-lora-conn').className = m.connected ? 'good' : 'warn';
+    set('#su-lora-fw', (m.device_info || '—').replace(/^READY\s*/, ''));
+    set('#su-lora-pk', String(m.lora_packets ?? 0));
+    set('#su-lora-age', m.last_age_ms == null ? 'mai' : `${Math.round(m.last_age_ms / 1000)} s fa`);
+  } catch { set('#su-lora-conn', 'core non raggiungibile'); }
+}
+
+// ---------- Account ----------
+$('#su-acc-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = $('#su-acc-email').value.trim(), old = $('#su-acc-old').value, neu = $('#su-acc-new').value;
+  if (!old) return msg('account', 'Scrivi la password attuale', 'bad');
+  if (neu && neu.length < 6) return msg('account', 'La nuova password deve avere almeno 6 caratteri', 'bad');
+  msg('account', 'salvo…');
+  let r;
+  try { r = await api('POST', '/api/v1/setup/account', { email, password: neu || old, oldPassword: old }); } catch { r = null; }
+  if (r?.status === 401) return denied();
+  if (!r?.ok) return msg('account', r?.json?.error || 'NON SALVATO: il core non ha risposto', 'bad');
+  setToken(r.json.token);
+  cfg.email = email; $('#su-user').innerHTML = keep(email);
+  $('#su-acc-old').value = ''; $('#su-acc-new').value = '';
+  msg('account', '✓ salvato', 'good');
+});
+
+// Uscire dal Setup con modifiche non salvate: si chiede prima.
+document.querySelectorAll('.dock a, .su-back').forEach((a) => a.addEventListener('click', async (e) => {
+  if (!Object.values(dirty).some(Boolean) || $('#su-main').hidden) return;
+  e.preventDefault();
+  if (await confirmBox('Ci sono modifiche non salvate: uscire lo stesso?', 'Esci senza salvare')) location.href = a.href;
+}));
+
+load();

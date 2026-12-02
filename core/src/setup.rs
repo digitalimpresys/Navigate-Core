@@ -1,0 +1,328 @@
+//! Setup protetto: un account (email e password) e i dati di configurazione della barca, salvati
+//! in `<data_dir>/setup.json`. Le pagine di Setup leggono tutto senza accesso, ma per cambiare
+//! qualcosa serve una sessione aperta con la password: così chi tocca lo schermo al posto di
+//! guida non modifica per sbaglio barca, schede, pannello, LoRa o giroscopio.
+//!
+//! La password non si salva mai: si salva un'impronta PBKDF2-HMAC-SHA256 con sale casuale.
+//! Le sessioni stanno solo in memoria e scadono dopo 12 ore (o al riavvio del core).
+//! Password dimenticata: `navigate-core account-reset [cartella dati]` cancella l'account
+//! (va lanciato sul Raspberry, con sudo).
+
+use axum::Router;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Json, Response};
+use axum::routing;
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const ITER: u32 = 100_000;
+const SESSION: Duration = Duration::from_secs(12 * 3600);
+/// Parti della configurazione che le pagine possono salvare (l'account no: ha le sue chiamate).
+const SECTIONS: [&str; 5] = ["boat", "arch", "panel", "inputs", "sensors"];
+const MAX_BODY: usize = 128 * 1024;
+
+#[derive(Default)]
+struct State {
+    data: Map<String, Value>,
+    sessions: HashMap<String, Instant>,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    f(g.get_or_insert_with(State::default))
+}
+
+pub fn file(data_dir: &Path) -> PathBuf {
+    data_dir.join("setup.json")
+}
+
+pub fn init(data_dir: Option<&PathBuf>) {
+    let path = data_dir.map(|d| file(d));
+    let data = path
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    with(|s| s.data = data);
+    let _ = PATH.set(path);
+}
+
+fn save(data: &Map<String, Value>) {
+    if let Some(Some(p)) = PATH.get() {
+        let body = serde_json::to_vec_pretty(&Value::Object(data.clone())).unwrap_or_default();
+        crate::bgwrite::write(p.clone(), body);
+    }
+}
+
+fn hash(password: &str, salt: &[u8]) -> String {
+    let mut out = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(password.as_bytes(), salt, ITER, &mut out);
+    hex::encode(out)
+}
+
+fn random_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    getrandom::fill(&mut b).expect("generatore casuale del sistema");
+    hex::encode(b)
+}
+
+fn has_account(s: &State) -> bool {
+    s.data.get("account").is_some_and(|a| a["hash"].is_string())
+}
+
+fn check_password(s: &State, email: &str, password: &str) -> bool {
+    let a = &s.data["account"];
+    let (Some(e), Some(salt), Some(h)) =
+        (a["email"].as_str(), a["salt"].as_str(), a["hash"].as_str())
+    else {
+        return false;
+    };
+    let Ok(salt) = hex::decode(salt) else {
+        return false;
+    };
+    // confronto senza uscire al primo carattere diverso
+    let got = hash(password, &salt);
+    e.eq_ignore_ascii_case(email.trim())
+        && got.len() == h.len()
+        && got
+            .bytes()
+            .zip(h.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+fn token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(|t| t.trim().to_string())
+}
+
+fn session_ok(s: &mut State, headers: &HeaderMap) -> bool {
+    let now = Instant::now();
+    s.sessions.retain(|_, exp| *exp > now);
+    token(headers).is_some_and(|t| s.sessions.contains_key(&t))
+}
+
+/// Per le chiamate che cambiano impostazioni delicate (giroscopio, Setup): se un account esiste
+/// serve una sessione aperta. Senza account (prima configurazione) tutto resta permesso.
+pub fn allowed(headers: &HeaderMap) -> bool {
+    with(|s| !has_account(s) || session_ok(s, headers))
+}
+
+pub fn denied() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({ "ok": false, "error": "Serve l'accesso al Setup (email e password)" })),
+    )
+        .into_response()
+}
+
+fn open_session(s: &mut State) -> String {
+    let t = random_hex(24);
+    s.sessions.insert(t.clone(), Instant::now() + SESSION);
+    t
+}
+
+fn valid_email(e: &str) -> bool {
+    let e = e.trim();
+    e.len() <= 120 && e.contains('@') && !e.contains(char::is_whitespace)
+}
+
+async fn get_setup(headers: HeaderMap) -> Json<Value> {
+    with(|s| {
+        let logged = has_account(s) && session_ok(s, &headers);
+        let mut out = Map::new();
+        out.insert("account".into(), has_account(s).into());
+        out.insert("session".into(), logged.into());
+        if logged {
+            out.insert("email".into(), s.data["account"]["email"].clone());
+        }
+        for k in SECTIONS {
+            out.insert(k.into(), s.data.get(k).cloned().unwrap_or(Value::Null));
+        }
+        Json(Value::Object(out))
+    })
+}
+
+async fn put_setup(headers: HeaderMap, Json(b): Json<Value>) -> Response {
+    if b.to_string().len() > MAX_BODY {
+        return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "ok": false }))).into_response();
+    }
+    with(|s| {
+        if !has_account(s) {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "ok": false, "error": "Crea prima l'account del Setup" })),
+            )
+                .into_response();
+        }
+        if !session_ok(s, &headers) {
+            return denied();
+        }
+        for k in SECTIONS {
+            if let Some(v) = b.get(k) {
+                s.data.insert(k.into(), v.clone());
+            }
+        }
+        save(&s.data);
+        Json(json!({ "ok": true })).into_response()
+    })
+}
+
+async fn login(Json(b): Json<Value>) -> Response {
+    let email = b["email"].as_str().unwrap_or("").to_string();
+    let password = b["password"].as_str().unwrap_or("").to_string();
+    // il calcolo dell'impronta è lento apposta: fuori dal blocco e fuori dal runtime
+    let snapshot = with(|s| s.data.get("account").cloned());
+    let ok = tokio::task::spawn_blocking(move || {
+        let mut tmp = State::default();
+        if let Some(a) = snapshot {
+            tmp.data.insert("account".into(), a);
+        }
+        check_password(&tmp, &email, &password)
+    })
+    .await
+    .unwrap_or(false);
+    if !ok {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "ok": false, "error": "Email o password sbagliate" })),
+        )
+            .into_response();
+    }
+    let t = with(open_session);
+    Json(json!({ "ok": true, "token": t })).into_response()
+}
+
+async fn logout(headers: HeaderMap) -> Json<Value> {
+    if let Some(t) = token(&headers) {
+        with(|s| s.sessions.remove(&t));
+    }
+    Json(json!({ "ok": true }))
+}
+
+/// Crea l'account (solo se non c'è) oppure, con una sessione aperta e la password attuale,
+/// cambia email e password.
+async fn account(headers: HeaderMap, Json(b): Json<Value>) -> Response {
+    let email = b["email"].as_str().unwrap_or("").trim().to_string();
+    let password = b["password"].as_str().unwrap_or("").to_string();
+    if !valid_email(&email) {
+        return bad("Email non valida");
+    }
+    if password.chars().count() < 6 {
+        return bad("La password deve avere almeno 6 caratteri");
+    }
+    let (exists, logged, current) = with(|s| {
+        (
+            has_account(s),
+            session_ok(s, &headers),
+            s.data.get("account").cloned(),
+        )
+    });
+    if exists {
+        if !logged {
+            return denied();
+        }
+        let old = b["oldPassword"].as_str().unwrap_or("").to_string();
+        let old_email = current
+            .as_ref()
+            .and_then(|a| a["email"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let ok = tokio::task::spawn_blocking(move || {
+            let mut tmp = State::default();
+            if let Some(a) = current {
+                tmp.data.insert("account".into(), a);
+            }
+            check_password(&tmp, &old_email, &old)
+        })
+        .await
+        .unwrap_or(false);
+        if !ok {
+            return bad("La password attuale è sbagliata");
+        }
+    }
+    let salt = random_hex(16);
+    let salt_bytes = hex::decode(&salt).unwrap_or_default();
+    let h = tokio::task::spawn_blocking(move || hash(&password, &salt_bytes))
+        .await
+        .unwrap_or_default();
+    let t = with(|s| {
+        s.data.insert(
+            "account".into(),
+            json!({ "email": email, "salt": salt, "hash": h, "iter": ITER }),
+        );
+        save(&s.data);
+        // cambiando password si chiudono le altre sessioni
+        s.sessions.clear();
+        open_session(s)
+    });
+    Json(json!({ "ok": true, "token": t })).into_response()
+}
+
+fn bad(msg: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "ok": false, "error": msg })),
+    )
+        .into_response()
+}
+
+pub fn router() -> Router {
+    Router::new()
+        .route("/api/v1/setup", routing::get(get_setup).put(put_setup))
+        .route("/api/v1/setup/login", routing::post(login))
+        .route("/api/v1/setup/logout", routing::post(logout))
+        .route("/api/v1/setup/account", routing::post(account))
+}
+
+/// `navigate-core account-reset [cartella]`: cancella l'account del Setup (password dimenticata).
+/// Il resto della configurazione resta.
+pub fn reset_account(dir: &Path) -> Result<(), String> {
+    let p = file(dir);
+    let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let mut v: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("account");
+    }
+    std::fs::write(&p, serde_json::to_vec_pretty(&v).unwrap_or_default())
+        .map_err(|e| format!("{}: {e}", p.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_check() {
+        let mut s = State::default();
+        let salt = [7u8; 16];
+        s.data.insert(
+            "account".into(),
+            json!({ "email": "a@b.it", "salt": hex::encode(salt), "hash": hash("segreta1", &salt) }),
+        );
+        assert!(has_account(&s));
+        assert!(check_password(&s, "A@B.it ", "segreta1"));
+        assert!(!check_password(&s, "a@b.it", "segreta2"));
+        assert!(!check_password(&s, "x@b.it", "segreta1"));
+        let mut h = HeaderMap::new();
+        assert!(!session_ok(&mut s, &h));
+        let t = open_session(&mut s);
+        h.insert(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {t}").parse().unwrap(),
+        );
+        assert!(session_ok(&mut s, &h));
+    }
+}

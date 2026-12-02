@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="it" data-theme="night">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0b1118">
+  <title>Navigate Core · Setup</title>
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/panel.css">
+  <link rel="stylesheet" href="css/setup.css">
+</head>
+<body>
+  <div class="app">
+    <header class="statusbar">
+      <div class="sb-left">
+        <span class="brand"><span class="brand-mark"></span>Navigate</span>
+        <span class="chip">Setup</span>
+        <span class="chip chip-mock" id="su-preview" hidden>ANTEPRIMA: niente viene salvato</span>
+      </div>
+      <div class="sb-center" id="sb-clock">--:--</div>
+      <div class="sb-right">
+        <span class="chip" id="su-user" hidden></span>
+        <button class="chip chip-btn" id="su-logout" hidden>Esci</button>
+        <button class="chip chip-btn" id="theme-btn" aria-label="Cambia tema">
+          <svg viewBox="0 0 24 24" class="ic"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+          <span id="theme-label">Notte</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="stage su-stage">
+      <!-- Accesso -->
+      <section class="su-login" id="su-login" hidden>
+        <form class="su-card su-login-card" id="su-login-form" autocomplete="off">
+          <div class="su-lock"><svg viewBox="0 0 24 24" class="ic"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+          <h2 id="su-login-title">Accesso al Setup</h2>
+          <p class="muted" id="su-login-sub">Solo l'amministratore della barca cambia schede, pannello elettrico, LoRa e giroscopio.</p>
+          <label class="su-field"><span>Email</span><input id="su-email" type="text" autocapitalize="off" spellcheck="false" maxlength="120" required></label>
+          <label class="su-field"><span>Password</span><input id="su-pass" type="password" maxlength="64" required></label>
+          <label class="su-field" id="su-pass2-row" hidden><span>Ripeti la password</span><input id="su-pass2" type="password" maxlength="64"></label>
+          <div class="su-err" id="su-login-err"></div>
+          <button class="set-btn primary su-wide" id="su-login-btn" type="submit">Entra</button>
+          <a class="su-back" href="nav.html">Torna alla plancia</a>
+        </form>
+      </section>
+
+      <!-- Pagine del Setup -->
+      <section class="su-main" id="su-main" hidden>
+        <nav class="su-tabs" id="su-tabs">
+          <button data-page="boat"><svg viewBox="0 0 24 24" class="ic"><path d="M4 15h16l-2 4H6z"/><path d="M12 3v12M12 4l6 9h-6"/></svg>Barca</button>
+          <button data-page="arch"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/><path d="M7 11v5h6"/></svg>Architettura</button>
+          <button data-page="io"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="11" r="1.5"/></svg>Ingressi e uscite</button>
+          <button data-page="lora"><svg viewBox="0 0 24 24" class="ic"><path d="M12 20v-8"/><circle cx="12" cy="10" r="2"/><path d="M8 6a6 6 0 0 0 0 8M16 6a6 6 0 0 1 0 8M5 3a10 10 0 0 0 0 14M19 3a10 10 0 0 1 0 14"/></svg>LoRa</button>
+          <button data-page="gyro"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3"/><path d="M12 4v16"/></svg>Giroscopio</button>
+          <button data-page="account"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Account</button>
+        </nav>
+
+        <div class="su-pages">
+          <!-- A) Barca -->
+          <div class="su-page" data-page="boat">
+            <div class="su-head"><h2>Barca</h2><span class="su-msg" data-msg="boat"></span><button class="set-btn primary" data-save="boat">Salva</button></div>
+            <div class="su-card su-form">
+              <label class="su-field su-span2"><span>Nome della barca</span><input data-boat="name" type="text" maxlength="32"></label>
+              <label class="su-field su-span2"><span>Identificativo AIS (MMSI) <em>facoltativo</em></span><input data-boat="mmsi" type="text" inputmode="numeric" maxlength="9" placeholder="9 cifre"></label>
+              <label class="su-field"><span>Lunghezza fuori tutto</span><div class="su-unit"><input data-boat="loa" type="number" step="0.01" min="0" max="100" inputmode="decimal"><b>m</b></div></label>
+              <label class="su-field"><span>Larghezza</span><div class="su-unit"><input data-boat="beam" type="number" step="0.01" min="0" max="40" inputmode="decimal"><b>m</b></div></label>
+              <label class="su-field"><span>Altezza (sopra l'acqua)</span><div class="su-unit"><input data-boat="height" type="number" step="0.01" min="0" max="80" inputmode="decimal"><b>m</b></div></label>
+              <label class="su-field"><span>Pescaggio</span><div class="su-unit"><input data-boat="draft" type="number" step="0.01" min="0" max="10" inputmode="decimal"><b>m</b></div></label>
+            </div>
+            <svg class="su-boat-fig" viewBox="0 0 460 170" aria-hidden="true">
+              <path class="sbf-water" d="M0 112h460"/>
+              <path class="sbf-hull" d="M70 92h300l-30 34H110z"/>
+              <path class="sbf-keel" d="M215 126h30l-6 34h-18z"/>
+              <path class="sbf-mast" d="M220 92V12"/>
+              <path class="sbf-sail" d="M224 16l90 74h-90z"/>
+              <path class="sbf-dim" d="M70 84h300M70 80v8M370 80v8"/><text x="150" y="78" class="sbf-t">lunghezza</text>
+              <path class="sbf-dim" d="M400 12v100M396 12h8M396 112h8"/><text x="408" y="64" class="sbf-t sbf-l">altezza</text>
+              <path class="sbf-dim" d="M262 112v48M258 112h8M258 160h8"/><text x="270" y="142" class="sbf-t sbf-l">pescaggio</text>
+            </svg>
+          </div>
+
+          <!-- B) Architettura -->
+          <div class="su-page" data-page="arch">
+            <div class="su-head"><h2>Architettura</h2><span class="su-msg" data-msg="arch"></span><button class="set-btn primary" data-save="arch">Salva</button></div>
+            <div class="su-arch">
+              <div class="su-card su-boardcard on">
+                <div class="su-bc-top"><span class="su-badge">MASTER</span><span class="su-state" id="su-master-state">—</span></div>
+                <h3>Waveshare 8DI8DO</h3>
+                <p class="muted">ESP32-S3-POE-ETH-8DI-8DO · sempre presente</p>
+                <ul class="su-specs">
+                  <li><b>8</b> uscite M1…M8 (per ora fuori dal pannello)</li>
+                  <li><b>8</b> ingressi I1…I8 optoisolati</li>
+                  <li>CAN NMEA 2000, solo lettura</li>
+                  <li>Cavo di rete, 192.168.50.10</li>
+                </ul>
+              </div>
+              <div class="su-plus">+</div>
+              <div class="su-card su-boardcard" id="su-ext-card">
+                <div class="su-bc-top"><span class="su-badge">ESTENSIONE</span><span class="su-state" id="su-ext-state">facoltativa</span></div>
+                <h3>Estensione</h3>
+                <div class="seg su-ext-seg" id="su-ext-seg">
+                  <button data-ext="none">Nessuna</button>
+                  <button data-ext="kc868-a16">KinCony KC868-A16</button>
+                </div>
+                <ul class="su-specs" id="su-ext-specs">
+                  <li><b>16</b> uscite A1…A16 per i servizi</li>
+                  <li><b>16</b> ingressi X1…X16</li>
+                  <li>Cavo di rete (serve uno switch di bordo)</li>
+                </ul>
+              </div>
+            </div>
+            <p class="muted su-note">Togliendo l'estensione, le sue uscite spariscono dal pannello di guida (la composizione resta salvata e torna se la riattivi).</p>
+          </div>
+
+          <!-- Ingressi e uscite -->
+          <div class="su-page" data-page="io">
+            <div class="su-head">
+              <h2>Ingressi e uscite</h2>
+              <div class="seg" id="su-io-seg"><button data-io="out" class="on">Pannello di guida</button><button data-io="in">Ingressi</button></div>
+              <span class="su-msg" data-msg="panel"></span>
+              <button class="set-btn primary" data-save="panel">Salva</button>
+            </div>
+            <div class="su-io" id="su-io-out">
+              <div class="su-io-panel">
+                <div class="su-hint">Tieni premuto un'uscita e spostala in un posto del pannello. Trascinala fuori dal pannello per toglierla. Tocca un'uscita per cambiarne nome e simbolo.</div>
+                <div class="su-slots" id="su-slots"></div>
+              </div>
+              <div class="su-io-side">
+                <div class="su-palette-head">Uscite disponibili</div>
+                <div class="su-palette" id="su-palette"></div>
+                <div class="su-editor su-card" id="su-editor" hidden></div>
+              </div>
+            </div>
+            <div class="su-io su-inputs" id="su-io-in" hidden>
+              <div class="su-card su-inlist" id="su-inlist"></div>
+            </div>
+          </div>
+
+          <!-- LoRa -->
+          <div class="su-page" data-page="lora">
+            <div class="su-head"><h2>LoRa</h2></div>
+            <div class="su-card su-status" id="su-lora-status">
+              <div><span>Heltec</span><b id="su-lora-conn">—</b></div>
+              <div><span>Firmware</span><b id="su-lora-fw">—</b></div>
+              <div><span>Pacchetti ricevuti</span><b id="su-lora-pk">—</b></div>
+              <div><span>Ultimo dato</span><b id="su-lora-age">—</b></div>
+            </div>
+            <div class="su-card su-rows">
+              <div class="set-row">
+                <span>Nome della barca su LoRa<br><span class="muted">come la vedono le altre barche (massimo 12 caratteri)</span></span>
+                <input class="set-input" id="set-node-name" type="text" maxlength="12" placeholder="—">
+              </div>
+              <div class="set-row">
+                <span>Condividi la posizione via LoRa<br><span class="muted">le barche vicine ti vedono e l'allarme di collisione funziona anche per loro</span></span>
+                <div class="seg" id="set-share"><button data-v="1">Sì</button><button data-v="0">No</button></div>
+              </div>
+            </div>
+            <p class="muted su-note">Il nome e la condivisione si salvano subito nella Heltec. Radio, frequenza e potenza sono quelle del firmware della Heltec.</p>
+          </div>
+
+          <!-- Giroscopio -->
+          <div class="su-page" data-page="gyro">
+            <div class="su-head"><h2>Giroscopio</h2><span class="su-msg" data-msg="sensors"></span></div>
+            <div class="su-card su-rows">
+              <div class="set-row">
+                <span>Giroscopio montato a bordo<br><span class="muted">BNO08x via ESP-NOW, ricevuto dalla Heltec. Con «No» qui si nascondono allineamento e associazione</span></span>
+                <div class="seg" id="su-gyro-mounted"><button data-v="1">Sì</button><button data-v="0">No</button></div>
+              </div>
+            </div>
+            <div class="su-gyro" id="su-gyro-body">
+              <div class="su-card su-align">
+                <div class="su-sub">Allineamento e correzioni <span class="muted-s" id="imu-state">—</span></div>
+                <div class="su-align-grid">
+                  <svg class="su-align-fig" viewBox="0 -18 200 238" aria-hidden="true">
+                    <path class="saf-hull" d="M100 12c34 34 46 80 40 196H60C54 92 66 46 100 12z"/>
+                    <text x="100" y="-4" class="saf-t">PRUA</text>
+                    <g id="su-align-sensor" transform="rotate(0 100 120)">
+                      <rect class="saf-chip" x="82" y="102" width="36" height="36" rx="5"/>
+                      <path class="saf-x" d="M100 120V62M92 72l8-12 8 12"/>
+                      <text x="112" y="70" class="saf-xt">X</text>
+                    </g>
+                  </svg>
+                  <div class="su-align-ctl">
+                    <label class="su-field"><span>Correzione prua (°)</span>
+                      <div class="su-unit"><input id="imu-offset" type="number" step="1" min="-180" max="360"><b>°</b></div></label>
+                    <div class="su-quick" id="su-quick"><button type="button" data-o="90">X a prua<small>90°</small></button><button type="button" data-o="0">X a dritta<small>0°</small></button><button type="button" data-o="270">X a poppa<small>270°</small></button><button type="button" data-o="180">X a sinistra<small>180°</small></button></div>
+                    <label class="su-check"><input type="checkbox" id="imu-pitch"><span>Inverti beccheggio</span></label>
+                    <label class="su-check"><input type="checkbox" id="imu-roll"><span>Inverti sbandamento</span></label>
+                    <label class="su-check"><input type="checkbox" id="imu-ok"><span>Verificato con la prova (bussola, prua su, sbandata a dritta)</span></label>
+                    <button class="set-btn primary" id="imu-save" type="button">Salva allineamento</button>
+                  </div>
+                </div>
+              </div>
+              <div class="su-card su-pairc" id="gp-row">
+                <div class="su-sub">Associazione alla Heltec</div>
+                <div class="muted su-left" id="gp-state">—</div>
+                <div class="muted su-left" id="gp-msg"></div>
+                <button class="set-btn" id="gp-pair" type="button">Associa nuovo giroscopio</button>
+                <label class="su-field"><span>MAC del giroscopio</span><input id="gp-mac" type="text" maxlength="17" placeholder="aa:bb:cc:dd:ee:ff" autocapitalize="off" spellcheck="false"></label>
+                <button class="set-btn" id="gp-setmac" type="button">Associa questo MAC</button>
+                <button class="set-btn" id="gp-cancel" type="button" hidden>Annulla</button>
+                <button class="set-btn" id="gp-undo" type="button" hidden>Torna al giroscopio di prima</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Account -->
+          <div class="su-page" data-page="account">
+            <div class="su-head"><h2>Account amministratore</h2><span class="su-msg" data-msg="account"></span></div>
+            <form class="su-card su-form" id="su-acc-form" autocomplete="off">
+              <label class="su-field su-span2"><span>Email</span><input id="su-acc-email" type="text" autocapitalize="off" spellcheck="false" maxlength="120"></label>
+              <label class="su-field"><span>Password attuale</span><input id="su-acc-old" type="password" maxlength="64"></label>
+              <label class="su-field"><span>Nuova password</span><input id="su-acc-new" type="password" maxlength="64"></label>
+              <button class="set-btn primary" type="submit">Cambia email o password</button>
+            </form>
+            <p class="muted su-note">Password dimenticata: sul Raspberry, <code>sudo /opt/navigate-core/bin/navigate-core account-reset</code> cancella l'account (il resto del Setup resta); al primo accesso se ne crea uno nuovo. Il Setup si chiude da solo dopo 10 minuti senza tocchi.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="dock">
+      <a class="dock-btn" href="index.html">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span>
+      </a>
+      <a class="dock-btn" href="nav.html">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M12 2l7 19-7-4-7 4z"/></svg><span>Plancia</span>
+      </a>
+      <a class="dock-btn" href="panel.html">
+        <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="11" r="1.5"/></svg><span>Pannello</span>
+      </a>
+      <a class="dock-btn active" href="setup.html">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Setup</span>
+      </a>
+    </nav>
+  </div>
+  <script type="module" src="js/setup.js"></script>
+</body>
+</html>

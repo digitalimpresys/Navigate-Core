@@ -789,8 +789,11 @@ fn bad(code: StatusCode, msg: &str) -> Response {
 }
 
 /// `{action: "status"|"pair"|"mac"|"undo"|"cancel", mac}`
-async fn command(Json(b): Json<Value>) -> Response {
+async fn command(headers: axum::http::HeaderMap, Json(b): Json<Value>) -> Response {
     let action = b["action"].as_str().unwrap_or("");
+    if action != "status" && !crate::setup::allowed(&headers) {
+        return crate::setup::denied();
+    }
     if action == "status" {
         if linked() && !BUSY.load(Ordering::SeqCst) {
             let _ = send("IMU?");
@@ -960,7 +963,7 @@ mod tests {
     }
 
     async fn cmd(b: Value) -> StatusCode {
-        command(Json(b)).await.status()
+        command(Default::default(), Json(b)).await.status()
     }
 
     async fn done() -> (bool, String) {
@@ -1130,7 +1133,7 @@ mod tests {
         power(&f, &[FOREIGN]);
         assert!(hold());
         assert_eq!(
-            crate::imu::set_mount(Json(json!({ "verified": true })))
+            crate::imu::set_mount(Default::default(), Json(json!({ "verified": true })))
                 .await
                 .status(),
             StatusCode::CONFLICT

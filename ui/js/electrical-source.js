@@ -1,7 +1,7 @@
 // Quadro elettrico simulato. Pubblica lo stato dei circuiti e, di conseguenza,
 // quello delle luci di navigazione, nello stesso formato snapshot/delta del core:
 //   elec.selector                 'engine' | 'off' | 'house'
-//   elec.circuit.<id>.on          interruttore acceso/spento (id = A1…A16)
+//   elec.circuit.<id>.on          interruttore acceso/spento (id = M1…M8 della 8DI8DO, A1…A16 della KC868-A16)
 //   elec.circuit.<id>.powered     alimentato (acceso e selettore non su OFF)
 //   elec.circuit.<id>.current     corrente assorbita [A]
 //   elec.battery.engine.voltage   elec.battery.house.voltage [V]
@@ -71,7 +71,7 @@ export function startElectricalMock(onMessage) {
   // Allinea più finestre aperte (es. Home e Pannello su due schede).
   window.addEventListener('storage', (e) => {
     if (e.key === KEY) state = load();
-    else if (e.key === 'nc.circuits') circuits = loadCircuits();
+    else if (e.key === 'nc.circuits' || e.key === 'nc.setup.cache') circuits = loadCircuits();
     else return;
     onMessage({ type: 'delta', ts: Date.now(), values: values() });
   });
@@ -83,6 +83,8 @@ export function startElectricalMock(onMessage) {
 
   return {
     circuits: () => circuits,
+    // Composizione del pannello cambiata nel Setup.
+    reload() { circuits = loadCircuits(); onMessage({ type: 'delta', ts: Date.now(), values: values() }); },
     // Comandi: gli stessi che in seguito verranno inviati al core.
     setCircuit(id, on) { state.on[id] = !!on; save(); },
     setSelector(sel) { state.selector = sel; save(); },

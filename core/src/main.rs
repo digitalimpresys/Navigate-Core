@@ -16,6 +16,7 @@ mod nmea0183;
 mod nmea2000;
 mod onboard;
 mod routesim;
+mod setup;
 mod sim;
 mod sources;
 mod waypoints;
@@ -62,6 +63,22 @@ async fn main() {
             "--no-sim" => sim = Some(false),
             "parse" => return parse_stdin(),
             "n2k" => return n2k_stdin(),
+            "account-reset" => {
+                let dir = args
+                    .next()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("/var/lib/navigate"));
+                match setup::reset_account(&dir) {
+                    Ok(()) => println!(
+                        "Account del Setup cancellato: al prossimo accesso se ne crea uno nuovo."
+                    ),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
             "-h" | "--help" => {
                 print!("{USAGE}");
                 return;
@@ -131,6 +148,7 @@ async fn main() {
     )));
     lora::spawn_node_task(bus.clone(), node.clone());
     imu::init(data_dir.as_ref());
+    setup::init(data_dir.as_ref());
     imupair::init(data_dir.as_ref());
     imupair::spawn();
     let userdata = waypoints::UserStore::new(data_dir.as_ref());
@@ -204,6 +222,7 @@ async fn main() {
         .merge(navplotter_api::router(nav, tiles_dir))
         .merge(routesim::router(onboard_app.clone()))
         .merge(imu::router())
+        .merge(setup::router())
         .merge(imupair::router())
         .merge(onboard::router(onboard_app));
 

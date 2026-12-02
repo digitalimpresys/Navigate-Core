@@ -1,17 +1,24 @@
-// Circuiti del quadro elettrico: 16 canali, serviti da una scheda relè KinCony KC868-A16.
-//   lato sinistro = canali A1…A8, lato destro = canali A9…A16
-// I primi sei canali di ogni lato riprendono il quadro di bordo originale.
-// Le uscite della scheda master (Waveshare 8DI8DO) per ora non compaiono nel pannello.
-// Nomi, descrizioni, simboli e ruoli si cambiano dalla pagina Setup (panel-setup.html);
-// la configurazione è salvata nel browser e in fase 1 passerà al core.
+// Circuiti del pannello elettrico.
+// Le uscite vengono dalle schede scelte nel Setup (Architettura):
+//   scheda master 8DI8DO (sempre presente): uscite M1…M8, ingressi I1…I8
+//   estensione KinCony KC868-A16 (facoltativa): uscite A1…A16, ingressi X1…X16
+// Il pannello di guida ha 16 posti (lato sinistro 1-8, lato destro 9-16): l'amministratore
+// decide nel Setup quale uscita va in quale posto, con nome, simbolo, ruolo e assorbimento.
+// La composizione sta nel core (/api/v1/setup); qui c'è una copia nel browser per partire
+// subito e i valori predefiniti (A1…A16 come il quadro di bordo originale).
 
 import { t, T } from './i18n.js';
 
-export const BOARD = { id: 'A', hw: 'KC868-A16' };
+export const SLOTS = 16;
 export const SIDES = [
-  { id: 'L', name: 'Lato sinistro', from: 1, to: 8 },
-  { id: 'R', name: 'Lato destro', from: 9, to: 16 },
+  { id: 'L', name: 'Lato sinistro', from: 0, to: 8 },
+  { id: 'R', name: 'Lato destro', from: 8, to: 16 },
 ];
+export const BOARDS = {
+  master: { id: '8di8do', name: '8DI8DO', hw: 'Waveshare ESP32-S3-POE-ETH-8DI-8DO', out: 'M', outs: 8, in: 'I', ins: 8 },
+  'kc868-a16': { id: 'kc868-a16', name: 'KC868-A16', hw: 'KinCony KC868-A16', out: 'A', outs: 16, in: 'X', ins: 16 },
+};
+export const DEFAULT_ARCH = { master: '8di8do', extension: 'kc868-a16' };
 
 // Ruoli speciali: collegano un circuito alle luci di navigazione della barca 3D.
 export const ROLES = {
@@ -35,18 +42,36 @@ const KNOWN = {
   A13: { name: 'Pompa acqua', sub: 'Autoclave acqua dolce', icon: 'pump', amps: 5.0, cycle: true },
   A14: { name: 'Presa 12 V', sub: 'Accendisigari', icon: 'socket', amps: 0.8 },
 };
+const BLANK = { name: '', sub: '', icon: 'power', amps: 0.5, role: '', cycle: false };
 
-export const DEFAULT_CIRCUITS = Array.from({ length: 16 }, (_, i) => {
-  const id = `${BOARD.id}${i + 1}`;
-  return {
-    id, board: BOARD.id, channel: i + 1, side: i < 8 ? 'L' : 'R',
-    name: '', sub: '', icon: 'power', amps: 0.5, role: '', cycle: false,
-    ...KNOWN[id],
-  };
-});
+/** Uscite disponibili con l'architettura scelta, in ordine (prima la master). */
+export function outputs(arch = DEFAULT_ARCH) {
+  const list = [];
+  const add = (b) => { for (let i = 1; i <= b.outs; i++) list.push({ id: `${b.out}${i}`, board: b.id, boardName: b.name, channel: i }); };
+  add(BOARDS.master);
+  if (arch?.extension === 'kc868-a16') add(BOARDS['kc868-a16']);
+  return list;
+}
+/** Ingressi disponibili con l'architettura scelta. */
+export function inputs(arch = DEFAULT_ARCH) {
+  const list = [];
+  const add = (b) => { for (let i = 1; i <= b.ins; i++) list.push({ id: `${b.in}${i}`, board: b.id, boardName: b.name, channel: i }); };
+  add(BOARDS.master);
+  if (arch?.extension === 'kc868-a16') add(BOARDS['kc868-a16']);
+  return list;
+}
 
-// Prima c'erano due schede (A1…A16 a sinistra, B1…B16 a destra): i canali B1…B8 salvati
-// nel browser diventano A9…A16, gli altri della vecchia scheda A oltre l'ottavo si perdono.
+export const defaultMeta = (id) => ({ ...BLANK, ...KNOWN[id] });
+export const defaultPanel = () => ({ slots: Array.from({ length: SLOTS }, (_, i) => `A${i + 1}`), channels: {} });
+
+// Prima del Setup i nomi si cambiavano in panel-setup.html e restavano nel browser
+// (nc.circuits, con i vecchi canali B1…B8 del lato destro): si tengono come punto di partenza.
+function legacyNames() {
+  try {
+    const o = JSON.parse(localStorage.getItem('nc.circuits') || '{}');
+    return migrateIds(o) || {};
+  } catch { return {}; }
+}
 export function migrateIds(obj) {
   if (!obj || !Object.keys(obj).some((k) => /^B\d+$/.test(k))) return obj;
   const out = {};
@@ -58,34 +83,38 @@ export function migrateIds(obj) {
   return out;
 }
 
-const KEY = 'nc.circuits';
-
-// Configurazione corrente: valori predefiniti + modifiche fatte dal Setup.
-export function loadCircuits() {
-  let saved = {};
-  try { saved = migrateIds(JSON.parse(localStorage.getItem(KEY) || '{}')) || {}; } catch { /* storage non disponibile */ }
-  return DEFAULT_CIRCUITS.map((c) => ({ ...c, ...(saved[c.id] || {}) }));
+const CACHE = 'nc.setup.cache';
+/** Ultima configurazione del Setup letta dal core (o null). */
+export function cachedSetup() {
+  try { return JSON.parse(localStorage.getItem(CACHE) || 'null'); } catch { return null; }
+}
+export function cacheSetup(cfg) {
+  try { localStorage.setItem(CACHE, JSON.stringify({ arch: cfg.arch ?? null, panel: cfg.panel ?? null, boat: cfg.boat ?? null, inputs: cfg.inputs ?? null })); } catch { /* ignorato */ }
 }
 
-export function saveCircuits(list) {
-  // Si salvano solo le differenze rispetto ai valori predefiniti.
-  const diff = {};
-  for (const c of list) {
-    const d = DEFAULT_CIRCUITS.find((x) => x.id === c.id);
-    const changes = {};
-    for (const k of ['name', 'sub', 'icon', 'amps', 'role']) if (c[k] !== d[k]) changes[k] = c[k];
-    if (Object.keys(changes).length) diff[c.id] = changes;
-  }
-  try { localStorage.setItem(KEY, JSON.stringify(diff)); } catch { /* ignorato */ }
+/** Nome, descrizione, simbolo… di un'uscita: predefiniti + vecchi nomi del browser + Setup. */
+export function channelMeta(id, panel) {
+  return { ...defaultMeta(id), ...(panel ? {} : legacyNames()[id]), ...(panel?.channels?.[id] || {}) };
 }
 
-export function resetCircuits() {
-  try { localStorage.removeItem(KEY); } catch { /* ignorato */ }
+/** I circuiti del pannello di guida, nell'ordine dei posti (solo i posti occupati). */
+export function loadCircuits(cfg = cachedSetup()) {
+  const arch = cfg?.arch || DEFAULT_ARCH;
+  const panel = cfg?.panel || null;
+  const valid = new Set(outputs(arch).map((o) => o.id));
+  const slots = (panel?.slots || defaultPanel().slots).slice(0, SLOTS);
+  const out = [];
+  slots.forEach((id, pos) => {
+    if (!id || !valid.has(id)) return;
+    const m = /^([A-Z])(\d+)$/.exec(id);
+    out.push({ id, pos, side: pos < 8 ? 'L' : 'R', channel: +m[2], ...channelMeta(id, panel) });
+  });
+  return out;
 }
 
 // Nome da mostrare: quello predefinito si traduce, quello scritto dall'utente resta com'è.
-const isDefault = (c, k) => DEFAULT_CIRCUITS.find((x) => x.id === c.id)?.[k] === c[k];
-export const displayName = (c) => (!c.name ? T`Canale ${c.id}` : isDefault(c, 'name') ? t(c.name) : c.name);
+const isDefault = (c, k) => defaultMeta(c.id)[k] === c[k];
+export const displayName = (c) => (!c.name ? T`Uscita ${c.id}` : isDefault(c, 'name') ? t(c.name) : c.name);
 export const displaySub = (c) => (!c.sub ? '' : isDefault(c, 'sub') ? t(c.sub) : c.sub);
 
 // Simboli originali, nello stile delle icone dell'interfaccia (24x24, tratto).

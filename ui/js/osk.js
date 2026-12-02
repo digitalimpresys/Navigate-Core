@@ -8,7 +8,7 @@ const ROWS = {
     ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', 'è', 'é'],
     ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'ò', 'à', 'ù'],
     ['⇧', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '-', '⌫'],
-    ['°', '/', 'SPACE', '+', 'FATTO'],
+    ['°', '/', '@', 'SPACE', '+', 'FATTO'],
   ],
   number: [
     ['7', '8', '9'],
@@ -96,7 +96,7 @@ export function initOnScreenKeyboard() {
     if (shift) { shift = false; render(); }
   });
 
-  const isField = (el) => el instanceof HTMLInputElement && ['text', 'number', 'search', ''].includes(el.type);
+  const isField = (el) => el instanceof HTMLInputElement && ['text', 'number', 'search', 'password', ''].includes(el.type);
 
   document.addEventListener('focusin', (ev) => {
     if (!isField(ev.target)) return;
