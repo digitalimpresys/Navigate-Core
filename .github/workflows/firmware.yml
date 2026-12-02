@@ -68,3 +68,19 @@ jobs:
         with:
           name: sim-n2k
           path: firmware/sim-n2k/.pio/build/esp32dev/*.bin
+
+  io-8di8do:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installa PlatformIO
+        run: pip install platformio
+      - name: Compila il firmware della 8DI8DO
+        run: pio run -d firmware/io-8di8do
+      - uses: actions/upload-artifact@v4
+        with:
+          name: io-8di8do
+          path: firmware/io-8di8do/.pio/build/8di8do/*.bin

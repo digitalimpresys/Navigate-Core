@@ -1,0 +1,223 @@
+// Navigate Core · firmware della scheda master "8DI8DO" (Waveshare ESP32-S3-POE-ETH-8DI-8DO).
+//
+// Fa una cosa sola: espone ingressi e uscite al core di Navigate via Ethernet.
+//   - server TCP sulla porta 4210, un client alla volta (il core);
+//   - righe JSON terminate da \n, in entrambe le direzioni;
+//   - le uscite cambiano solo su comando del core; all'accensione restano tutte spente;
+//   - se il core si scollega le uscite restano come sono (le luci non si spengono da sole).
+//
+// Dalla scheda al core:
+//   {"t":"hello","board":"8di8do","fw":"0.1.0","mac":"..","ip":".."}
+//   {"t":"state","di":"00000000","do":"00000000","up":1234}   a ogni cambio e ogni secondo
+//   {"t":"err","msg":".."}
+// Dal core alla scheda:
+//   {"t":"do","ch":1..8,"on":true|false}
+//   {"t":"get"}                                               chiede subito lo stato
+//
+// Sulla seriale USB (115200) ci sono i comandi "stato", "ip <ip> <maschera> [gateway]",
+// "ip auto" (DHCP), "do <1-8> on|off" per la prova a banco senza core.
+
+#include <Arduino.h>
+#include <Ethernet.h>
+#include <Preferences.h>
+#include <SPI.h>
+#include <Wire.h>
+
+static const char *FW = "0.1.0";
+static const uint16_t PORT = 4210;
+
+// Pin della scheda (wiki Waveshare).
+static const int ETH_MOSI = 13, ETH_MISO = 14, ETH_SCLK = 15, ETH_CS = 16, ETH_RST = 39;
+static const int I2C_SDA = 42, I2C_SCL = 41;
+static const int DI_PINS[8] = {4, 5, 6, 7, 8, 9, 10, 11};
+static const uint8_t EXP_ADDR = 0x20;  // TCA9554 che comanda le 8 uscite
+// Polarità delle uscite: 1 = un bit alto accende l'uscita. Da verificare a banco con i LED.
+#ifndef DO_ACTIVE_HIGH
+#define DO_ACTIVE_HIGH 1
+#endif
+
+Preferences prefs;
+EthernetServer server(PORT);
+EthernetClient client;
+uint8_t outputs = 0;      // bit n = uscita n+1 accesa
+uint8_t inputs = 0;       // bit n = ingresso n+1 attivo
+uint8_t lastSent = 0xFF, lastSentDo = 0xFF;
+uint32_t lastStateMs = 0;
+bool expanderOk = false;
+String line, serialLine;
+
+static bool expWrite(uint8_t reg, uint8_t v) {
+  Wire.beginTransmission(EXP_ADDR);
+  Wire.write(reg);
+  Wire.write(v);
+  return Wire.endTransmission() == 0;
+}
+
+static void applyOutputs() {
+  uint8_t v = DO_ACTIVE_HIGH ? outputs : (uint8_t)~outputs;
+  expanderOk = expWrite(0x01, v) && expWrite(0x03, 0x00);  // registro uscite, poi tutti come uscite
+}
+
+static uint8_t readInputs() {
+  uint8_t v = 0;
+  // Ingressi optoisolati con pull-up: attivo = livello basso.
+  for (int i = 0; i < 8; i++)
+    if (digitalRead(DI_PINS[i]) == LOW) v |= 1 << i;
+  return v;
+}
+
+static String bits(uint8_t v) {
+  String s;
+  for (int i = 0; i < 8; i++) s += (v >> i) & 1 ? '1' : '0';
+  return s;
+}
+
+static void sendLine(const String &s) {
+  if (client && client.connected()) client.print(s + "\n");
+}
+
+static void sendState() {
+  String s = "{\"t\":\"state\",\"di\":\"" + bits(inputs) + "\",\"do\":\"" + bits(outputs) +
+             "\",\"up\":" + String(millis() / 1000) + (expanderOk ? "" : ",\"expander\":false") + "}";
+  sendLine(s);
+  lastSent = inputs;
+  lastSentDo = outputs;
+  lastStateMs = millis();
+}
+
+static void sendHello() {
+  uint8_t mac[6];
+  Ethernet.MACAddress(mac);
+  char m[18];
+  snprintf(m, sizeof m, "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  IPAddress ip = Ethernet.localIP();
+  sendLine(String("{\"t\":\"hello\",\"board\":\"8di8do\",\"fw\":\"") + FW + "\",\"mac\":\"" + m +
+           "\",\"ip\":\"" + ip.toString() + "\"}");
+}
+
+static void setOutput(int ch, bool on) {
+  if (ch < 1 || ch > 8) return;
+  if (on) outputs |= 1 << (ch - 1);
+  else outputs &= ~(1 << (ch - 1));
+  applyOutputs();
+}
+
+// Lettura minima dei comandi del core: non serve un parser JSON completo.
+static void handleCoreLine(const String &l) {
+  if (l.indexOf("\"t\":\"get\"") >= 0) { sendState(); return; }
+  if (l.indexOf("\"t\":\"do\"") < 0) { sendLine("{\"t\":\"err\",\"msg\":\"comando sconosciuto\"}"); return; }
+  int c = l.indexOf("\"ch\":");
+  int ch = c >= 0 ? l.substring(c + 5).toInt() : 0;
+  bool on = l.indexOf("\"on\":true") >= 0;
+  bool off = l.indexOf("\"on\":false") >= 0;
+  if (ch < 1 || ch > 8 || on == off) { sendLine("{\"t\":\"err\",\"msg\":\"comando do non valido\"}"); return; }
+  setOutput(ch, on);
+  sendState();
+}
+
+static void printStatus() {
+  Serial.printf("8DI8DO fw %s  ip %s  link %s  core %s  expander %s\n", FW,
+                Ethernet.localIP().toString().c_str(),
+                Ethernet.linkStatus() == LinkON ? "si" : "no",
+                client && client.connected() ? "collegato" : "no", expanderOk ? "ok" : "NON RISPONDE");
+  Serial.printf("  ingressi %s   uscite %s\n", bits(inputs).c_str(), bits(outputs).c_str());
+}
+
+static void handleSerialLine(String l) {
+  l.trim();
+  if (l == "stato") { printStatus(); return; }
+  if (l == "ip auto") {
+    prefs.putString("ip", "");
+    Serial.println("DHCP: riavvio...");
+    delay(200); ESP.restart();
+  }
+  if (l.startsWith("ip ")) {
+    prefs.putString("ip", l.substring(3));
+    Serial.println("IP salvato: riavvio...");
+    delay(200); ESP.restart();
+  }
+  if (l.startsWith("do ")) {
+    int ch = l.substring(3).toInt();
+    setOutput(ch, l.endsWith("on"));
+    printStatus();
+    sendState();
+    return;
+  }
+  Serial.println("comandi: stato | ip <ip> <maschera> [gateway] | ip auto | do <1-8> on|off");
+}
+
+static void startEthernet() {
+  pinMode(ETH_RST, OUTPUT);
+  digitalWrite(ETH_RST, LOW); delay(10);
+  digitalWrite(ETH_RST, HIGH); delay(200);
+  SPI.begin(ETH_SCLK, ETH_MISO, ETH_MOSI, ETH_CS);
+  Ethernet.init(ETH_CS);
+
+  // MAC dall'ESP32 (unico per scheda), con il bit "amministrato localmente".
+  uint64_t efuse = ESP.getEfuseMac();
+  uint8_t mac[6];
+  for (int i = 0; i < 6; i++) mac[i] = (efuse >> (8 * i)) & 0xFF;
+  mac[0] = (mac[0] | 0x02) & 0xFE;
+
+  String cfg = prefs.getString("ip", "192.168.10.40 255.255.255.0");
+  if (cfg.length() == 0) {
+    Serial.println("Ethernet: DHCP...");
+    if (Ethernet.begin(mac, 10000, 2000) == 0) Serial.println("DHCP non risponde");
+  } else {
+    IPAddress ip, mask(255, 255, 255, 0), gw;
+    int a = cfg.indexOf(' '), b = a >= 0 ? cfg.indexOf(' ', a + 1) : -1;
+    ip.fromString(a >= 0 ? cfg.substring(0, a) : cfg);
+    if (a >= 0) mask.fromString(b >= 0 ? cfg.substring(a + 1, b) : cfg.substring(a + 1));
+    if (b < 0 || !gw.fromString(cfg.substring(b + 1))) gw = IPAddress(ip[0], ip[1], ip[2], 1);
+    Ethernet.begin(mac, ip, gw, gw, mask);
+  }
+  if (Ethernet.hardwareStatus() == EthernetNoHardware) Serial.println("W5500 non trovato!");
+  server.begin();
+}
+
+void setup() {
+  Serial.begin(115200);
+  prefs.begin("io", false);
+  for (int p : DI_PINS) pinMode(p, INPUT_PULLUP);
+  Wire.begin(I2C_SDA, I2C_SCL, 100000);
+  outputs = 0;  // all'accensione tutte spente
+  applyOutputs();
+  startEthernet();
+  inputs = readInputs();
+  delay(500);
+  printStatus();
+}
+
+void loop() {
+  // Antirimbalzo semplice: un cambio conta se resta uguale per 20 ms.
+  static uint8_t candidate = 0;
+  static uint32_t since = 0;
+  uint8_t now = readInputs();
+  if (now != candidate) { candidate = now; since = millis(); }
+  else if (now != inputs && millis() - since >= 20) inputs = now;
+
+  EthernetClient incoming = server.accept();  // solo le connessioni nuove
+  if (incoming) {
+    if (client && client.connected()) client.stop();  // vince l'ultimo arrivato
+    client = incoming;
+    line = "";
+    sendHello();
+    sendState();
+  }
+  while (client && client.available()) {
+    char c = client.read();
+    if (c == '\n') { handleCoreLine(line); line = ""; }
+    else if (c != '\r' && line.length() < 200) line += c;
+  }
+  if (client && !client.connected()) client.stop();
+
+  if (inputs != lastSent || outputs != lastSentDo || millis() - lastStateMs >= 1000) sendState();
+
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') { if (serialLine.length()) handleSerialLine(serialLine); serialLine = ""; }
+    else if (serialLine.length() < 80) serialLine += c;
+  }
+  Ethernet.maintain();
+  delay(2);
+}
