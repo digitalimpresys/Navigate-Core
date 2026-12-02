@@ -84,6 +84,9 @@ export function createBoat(container) {
     <g id="wind-true">${windArrow('wind-true', 'R')}</g>
     <g id="wind-app">${windArrow('wind-app', 'A')}</g>
 
+    <g id="wp-mark" style="display:none"><path class="wp-tri" d="M0,${-R - 1} l-11,-19 h22 z"/></g>
+    <text id="wp-name" class="wp-name" data-i18n-skip style="display:none"></text>
+
     <g id="boat">
       <ellipse class="shadow" cx="10" cy="12" rx="44" ry="124"/>
       <path class="hull-shade" d="${HULL}"/>
@@ -119,10 +122,11 @@ export function createBoat(container) {
   const el = {
     compass: $('compass'), wTrue: $('wind-true'), wApp: $('wind-app'),
     jib: $('jib'), jibSail: $('jib-sail'), main: $('main'), mainSail: $('main-sail'), mainSeam: $('main-seam'),
-    wake: $('wake'), waves: [...$('waves').children], boat: $('boat'),
+    wpMark: $('wp-mark'), wpName: $('wp-name'), wake: $('wake'), waves: [...$('waves').children], boat: $('boat'),
   };
 
   // Valori visualizzati, interpolati in modo fluido verso quelli ricevuti.
+  let wpBtw = null; // rilevamento del waypoint attivo (gradi), null senza waypoint
   const shown = { hdg: 0, awa: 40, twa: 50, sog: 0, roll: 0, boom: 10, side: 1 };
   let target = { ...shown };
   const lerpAngle = (a, b, k) => a + ((((b - a) % 360) + 540) % 360 - 180) * k;
@@ -153,6 +157,16 @@ export function createBoat(container) {
     el.compass.setAttribute('transform', `rotate(${-shown.hdg})`);
     el.wApp.setAttribute('transform', `rotate(${shown.awa})`);
     el.wTrue.setAttribute('transform', `rotate(${shown.twa})`);
+
+    // Waypoint attivo: triangolino arancione sul bordo della bussola, con il nome accanto.
+    if (wpBtw !== null) {
+      const rel = wpBtw - shown.hdg, tr = (rel * Math.PI) / 180;
+      el.wpMark.setAttribute('transform', `rotate(${rel.toFixed(1)})`);
+      const x = Math.sin(tr) * (R + 32), y = -Math.cos(tr) * (R + 32);
+      el.wpName.setAttribute('x', Math.max(-252, Math.min(252, x)).toFixed(1));
+      el.wpName.setAttribute('y', Math.max(-246, Math.min(250, y)).toFixed(1));
+      el.wpName.setAttribute('text-anchor', x > 70 ? 'end' : x < -70 ? 'start' : 'middle');
+    }
 
     // Randa: ruota attorno all'albero verso sottovento, con pancia.
     const sgn = shown.side;
@@ -189,7 +203,12 @@ export function createBoat(container) {
   requestAnimationFrame(frame);
 
   return {
-    update({ heading, cog, awa, twa, sog, roll }) {
+    update({ heading, cog, awa, twa, sog, roll, wp }) {
+      const b = wp && Number.isFinite(wp.btw) ? deg(wp.btw) : null;
+      wpBtw = b;
+      el.wpMark.style.display = el.wpName.style.display = b === null ? 'none' : '';
+      const nm = b === null ? '' : wp.name || 'WP';
+      if (el.wpName.textContent !== nm) el.wpName.textContent = nm;
       // Senza prua (giroscopio spento o assente) la barca segue il COG quando si muove.
       if (Number.isFinite(heading)) target.hdg = deg(heading);
       else if (Number.isFinite(cog) && Number.isFinite(sog) && sog >= 0.5 * 0.514444) target.hdg = deg(cog);
