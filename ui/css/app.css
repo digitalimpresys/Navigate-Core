@@ -687,7 +687,7 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .hw-stack > .hw-top { background: transparent; }
 .lp-note { padding: 4px 8px 0; font-size: 12px; line-height: 1.35; color: var(--text-2); text-align: center; min-width: 0; }
 .lp-note > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lp-note .lp-warn { color: var(--text-3); font-size: 11px; }
+.lp-note .lp-warn { color: var(--text-2); font-size: 11px; }
 .lp-range { position: absolute; top: 8px; right: 8px; padding: 6px 10px; border-radius: 12px; border: 1px solid rgba(255,255,255,.15); background: rgba(0,0,0,.35); color: var(--text); font-size: 13px; }
 .lp-dots { display: flex; justify-content: center; gap: 6px; padding: 4px 0 2px; }
 .lp-dots button { border: 0; background: transparent; color: var(--text-3); font-size: 12px; padding: 4px 10px; border-radius: 10px; letter-spacing: .04em; }

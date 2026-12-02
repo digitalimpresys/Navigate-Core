@@ -25,9 +25,10 @@ function relative(own, hdgRad, t) {
 function threat(tg) {
   const old = tg.ageS > 90 ? tr(`dato di ${Math.max(1, Math.round(tg.ageS / 60))} min fa`) : '';
   const tag = (a) => [a, old].filter(Boolean).join(' · ');
-  if (tg.alarm) return { col: '#ff4d4d', tag: tag(tr('ALLARME')), alarm: true };
-  if (old) return { col: 'rgba(160,170,180,.6)', tag: old };
-  if (tg.cpaValid && tg.tcpa > 0 && tg.tcpa < 1800 && tg.cpa < 0.5) return { col: '#ff9f1a', tag: tr('si avvicina') };
+  const thm = document.documentElement.dataset.theme;
+  if (tg.alarm) return { col: thm === 'day' ? '#c4161c' : '#ff4d4d', tag: tag(tr('ALLARME')), alarm: true };
+  if (old) return { col: thm === 'day' ? 'rgba(80,92,104,.85)' : thm === 'red' ? 'rgba(190,95,80,.75)' : 'rgba(160,170,180,.6)', tag: old };
+  if (tg.cpaValid && tg.tcpa > 0 && tg.tcpa < 1800 && tg.cpa < 0.5) return { col: thm === 'day' ? '#c96a00' : thm === 'red' ? '#ff8a3a' : '#ff9f1a', tag: tr('si avvicina') };
   return { col: css('--text-2', '#9aa4b2'), tag: '' };
 }
 
@@ -371,10 +372,15 @@ export function createRadar(el) {
 
     // sfondo e anelli
     const g = c.createRadialGradient(cx, cy, 0, cx, cy, R);
-    g.addColorStop(0, 'rgba(30,120,80,.30)'); g.addColorStop(1, 'rgba(10,40,30,.55)');
+    // colori secondo il tema: verde di notte, azzurro di giorno, rosso in Notte rossa
+    const pal = {
+      day: { g0: 'rgba(60,150,185,.16)', g1: 'rgba(30,100,140,.30)', line: 'rgba(15,70,95,.50)', txt: 'rgba(15,60,85,.85)', sw: '20,110,150', swA: 0.20, n: '#c62828' },
+      red: { g0: 'rgba(130,24,12,.30)', g1: 'rgba(45,6,2,.55)', line: 'rgba(255,80,60,.34)', txt: 'rgba(255,115,95,.75)', sw: '255,80,60', swA: 0.20, n: '#ff6a5a' },
+    }[document.documentElement.dataset.theme] || { g0: 'rgba(30,120,80,.30)', g1: 'rgba(10,40,30,.55)', line: 'rgba(120,255,180,.28)', txt: 'rgba(160,255,200,.6)', sw: '120,255,180', swA: 0.22, n: '#ff5a5a' };
+    g.addColorStop(0, pal.g0); g.addColorStop(1, pal.g1);
     c.fillStyle = g; c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.fill();
-    c.strokeStyle = 'rgba(120,255,180,.28)'; c.lineWidth = 1;
-    c.fillStyle = 'rgba(160,255,200,.6)'; c.font = '11px system-ui'; c.textAlign = 'left';
+    c.strokeStyle = pal.line; c.lineWidth = 1;
+    c.fillStyle = pal.txt; c.font = '11px system-ui'; c.textAlign = 'left';
     for (let i = 1; i <= 4; i++) {
       c.beginPath(); c.arc(cx, cy, (R * i) / 4, 0, Math.PI * 2); c.stroke();
       if (i % 2 === 0) c.fillText(`${+(range * i / 4).toFixed(3)} NM`, cx + 3, cy - (R * i) / 4 + 12);
@@ -384,13 +390,13 @@ export function createRadar(el) {
     if (data) {
       const a = -data.hdg;
       const nx = cx + Math.sin(a) * (R + 9), ny = cy - Math.cos(a) * (R + 9);
-      c.fillStyle = '#ff5a5a'; c.font = 'bold 13px system-ui'; c.textAlign = 'center'; c.fillText('N', nx, ny + 4);
+      c.fillStyle = pal.n; c.font = 'bold 13px system-ui'; c.textAlign = 'center'; c.fillText('N', nx, ny + 4);
     }
     // spazzata (solo estetica)
     const sw = ((now / 4000) % 1) * Math.PI * 2;
     const sg = c.createConicGradient ? c.createConicGradient(sw - Math.PI / 2 - 0.6, cx, cy) : null;
     if (sg) {
-      sg.addColorStop(0, 'rgba(120,255,180,0)'); sg.addColorStop(0.095, 'rgba(120,255,180,.22)'); sg.addColorStop(0.1, 'rgba(120,255,180,0)');
+      sg.addColorStop(0, `rgba(${pal.sw},0)`); sg.addColorStop(0.095, `rgba(${pal.sw},${pal.swA})`); sg.addColorStop(0.1, `rgba(${pal.sw},0)`);
       c.fillStyle = sg; c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.fill();
     }
 
