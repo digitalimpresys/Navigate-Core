@@ -43,8 +43,16 @@ static const uint8_t EXP_ADDR = 0x20;  // TCA9554 che comanda le 8 uscite
 #define DO_ACTIVE_HIGH 1
 #endif
 
+// arduino-esp32 dichiara Server::begin(uint16_t) astratto e la libreria Ethernet non lo
+// implementa: questa sottoclasse lo aggiunge.
+class NcServer : public EthernetServer {
+ public:
+  using EthernetServer::EthernetServer;
+  void begin(uint16_t = 0) override { EthernetServer::begin(); }
+};
+
 Preferences prefs;
-EthernetServer server(PORT);
+NcServer server(PORT);
 EthernetClient client;
 uint8_t outputs = 0;      // bit n = uscita n+1 accesa
 uint8_t inputs = 0;       // bit n = ingresso n+1 attivo
