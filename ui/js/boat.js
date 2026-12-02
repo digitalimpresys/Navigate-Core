@@ -52,7 +52,7 @@ export function createBoat(container) {
   }));
 
   container.innerHTML = `
-  <svg class="scene" viewBox="-260 -260 520 520" aria-label="Barca">
+  <svg class="scene" viewBox="-285 -285 570 570" aria-label="Barca">
     <defs>
       <radialGradient id="waterGrad" cx="0" cy="0" r="${R}" gradientUnits="userSpaceOnUse">
         <stop offset="0" stop-color="var(--water-1)"/>
@@ -84,7 +84,7 @@ export function createBoat(container) {
     <g id="wind-true">${windArrow('wind-true', 'R')}</g>
     <g id="wind-app">${windArrow('wind-app', 'A')}</g>
 
-    <g id="wp-mark" style="display:none"><path class="wp-tri" d="M0,${-R - 1} l-11,-19 h22 z"/></g>
+    <g id="wp-mark" style="display:none"><path class="wp-tri" d="M0,${-R - 44} l-10,-17 h20 z"/></g>
     <text id="wp-name" class="wp-name" data-i18n-skip style="display:none"></text>
 
     <g id="boat">
@@ -162,9 +162,9 @@ export function createBoat(container) {
     if (wpBtw !== null) {
       const rel = wpBtw - shown.hdg, tr = (rel * Math.PI) / 180;
       el.wpMark.setAttribute('transform', `rotate(${rel.toFixed(1)})`);
-      const x = Math.sin(tr) * (R + 32), y = -Math.cos(tr) * (R + 32);
-      el.wpName.setAttribute('x', Math.max(-252, Math.min(252, x)).toFixed(1));
-      el.wpName.setAttribute('y', Math.max(-246, Math.min(250, y)).toFixed(1));
+      const x = Math.sin(tr) * (R + 71), y = -Math.cos(tr) * (R + 71);
+      el.wpName.setAttribute('x', Math.max(-279, Math.min(279, x)).toFixed(1));
+      el.wpName.setAttribute('y', Math.max(-275, Math.min(277, y)).toFixed(1));
       el.wpName.setAttribute('text-anchor', x > 70 ? 'end' : x < -70 ? 'start' : 'middle');
     }
 
