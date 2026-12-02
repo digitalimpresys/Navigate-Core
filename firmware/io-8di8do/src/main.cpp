@@ -159,7 +159,7 @@ static void startEthernet() {
   for (int i = 0; i < 6; i++) mac[i] = (efuse >> (8 * i)) & 0xFF;
   mac[0] = (mac[0] | 0x02) & 0xFE;
 
-  String cfg = prefs.getString("ip", "192.168.10.40 255.255.255.0");
+  String cfg = prefs.getString("ip", "192.168.50.10 255.255.255.0");
   if (cfg.length() == 0) {
     Serial.println("Ethernet: DHCP...");
     if (Ethernet.begin(mac, 10000, 2000) == 0) Serial.println("DHCP non risponde");

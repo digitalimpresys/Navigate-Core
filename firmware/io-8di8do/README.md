@@ -14,7 +14,7 @@ pannello elettrico.
 
 ## Rete
 
-IP fisso predefinito `192.168.10.40/24`, porta TCP **4210**. Si cambia dalla seriale USB
+IP fisso predefinito `192.168.50.10/24` (rete a parte sul cavo diretto verso il Raspberry, che prende `192.168.50.1`), porta TCP **4210**. Si cambia dalla seriale USB
 (115200): `ip 10.10.0.2 255.255.255.0`, oppure `ip auto` per il DHCP. La scheda si riavvia e
 ricorda l'indirizzo.
 

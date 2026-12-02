@@ -106,7 +106,7 @@ pub enum SourceKind {
         interface: String,
     },
     /// Scheda di ingressi e uscite con il firmware Navigate (per ora la Waveshare 8DI8DO):
-    /// `connect = "192.168.10.40:4210"`. Pubblica `io.<nome>.di1…8` e `io.<nome>.do1…8`.
+    /// `connect = "192.168.50.10:4210"`. Pubblica `io.<nome>.di1…8` e `io.<nome>.do1…8`.
     Io { connect: String },
 }
 

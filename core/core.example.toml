@@ -80,5 +80,5 @@ time_scale = 1.0
 # [[source]]
 # name = "master"
 # kind = "io"
-# connect = "192.168.10.40:4210"
+# connect = "192.168.50.10:4210"
 # priority = 3
