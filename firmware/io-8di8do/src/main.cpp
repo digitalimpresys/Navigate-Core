@@ -10,6 +10,11 @@
 //   {"t":"hello","board":"8di8do","fw":"0.1.0","mac":"..","ip":".."}
 //   {"t":"state","di":"00000000","do":"00000000","up":1234}   a ogni cambio e ogni secondo
 //   {"t":"err","msg":".."}
+//   C <id esadecimale a 29 bit> <dati esadecimali>              ogni frame NMEA 2000 ricevuto
+//
+// CAN (NMEA 2000, 250 kbit/s): la scheda RICEVE SOLTANTO. Non trasmette messaggi, non chiede
+// un indirizzo sulla rete; il controller dà solo il bit di conferma (ACK) previsto dal CAN,
+// come qualsiasi strumento in ascolto. Lo stato del CAN è nel campo "can" dello stato.
 // Dal core alla scheda:
 //   {"t":"do","ch":1..8,"on":true|false}
 //   {"t":"get"}                                               chiede subito lo stato
@@ -22,6 +27,7 @@
 #include <Preferences.h>
 #include <SPI.h>
 #include <Wire.h>
+#include <driver/twai.h>
 
 static const char *FW = "0.1.0";
 static const uint16_t PORT = 4210;
@@ -30,6 +36,7 @@ static const uint16_t PORT = 4210;
 static const int ETH_MOSI = 13, ETH_MISO = 14, ETH_SCLK = 15, ETH_CS = 16, ETH_RST = 39;
 static const int I2C_SDA = 42, I2C_SCL = 41;
 static const int DI_PINS[8] = {4, 5, 6, 7, 8, 9, 10, 11};
+static const gpio_num_t CAN_TX = GPIO_NUM_2, CAN_RX = GPIO_NUM_3;
 static const uint8_t EXP_ADDR = 0x20;  // TCA9554 che comanda le 8 uscite
 // Polarità delle uscite: 1 = un bit alto accende l'uscita. Da verificare a banco con i LED.
 #ifndef DO_ACTIVE_HIGH
@@ -44,6 +51,8 @@ uint8_t inputs = 0;       // bit n = ingresso n+1 attivo
 uint8_t lastSent = 0xFF, lastSentDo = 0xFF;
 uint32_t lastStateMs = 0;
 bool expanderOk = false;
+bool canOk = false;
+uint32_t canFrames = 0, canDropped = 0;
 String line, serialLine;
 
 static bool expWrite(uint8_t reg, uint8_t v) {
@@ -76,9 +85,22 @@ static void sendLine(const String &s) {
   if (client && client.connected()) client.print(s + "\n");
 }
 
+static const char *canState() {
+  if (!canOk) return "off";
+  twai_status_info_t st;
+  if (twai_get_status_info(&st) != ESP_OK) return "off";
+  switch (st.state) {
+    case TWAI_STATE_RUNNING: return st.rx_error_counter > 127 ? "passive" : "ok";
+    case TWAI_STATE_BUS_OFF: return "bus-off";
+    case TWAI_STATE_RECOVERING: return "recovering";
+    default: return "off";
+  }
+}
+
 static void sendState() {
   String s = "{\"t\":\"state\",\"di\":\"" + bits(inputs) + "\",\"do\":\"" + bits(outputs) +
-             "\",\"up\":" + String(millis() / 1000) + (expanderOk ? "" : ",\"expander\":false") + "}";
+             "\",\"up\":" + String(millis() / 1000) + ",\"can\":\"" + canState() +
+             "\",\"canFrames\":" + String(canFrames) + (expanderOk ? "" : ",\"expander\":false") + "}";
   sendLine(s);
   lastSent = inputs;
   lastSentDo = outputs;
@@ -115,12 +137,48 @@ static void handleCoreLine(const String &l) {
   sendState();
 }
 
+static void startCan() {
+  twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX, CAN_RX, TWAI_MODE_NORMAL);
+  g.rx_queue_len = 64;
+  g.tx_queue_len = 0;  // nessuna coda di trasmissione: la scheda non manda messaggi
+  twai_timing_config_t t = TWAI_TIMING_CONFIG_250KBITS();
+  twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
+  canOk = twai_driver_install(&g, &t, &f) == ESP_OK && twai_start() == ESP_OK;
+  Serial.printf("CAN 250 kbit/s: %s\n", canOk ? "attivo (solo ricezione)" : "NON PARTITO");
+}
+
+static void pollCan() {
+  if (!canOk) return;
+  twai_message_t m;
+  char buf[40];
+  int n = 0;
+  while (n++ < 64 && twai_receive(&m, 0) == ESP_OK) {
+    if (!m.extd || m.rtr) continue;  // NMEA 2000 usa solo identificatori estesi
+    canFrames++;
+    if (!(client && client.connected())) { canDropped++; continue; }
+    int k = snprintf(buf, sizeof buf, "C %08lX ", (unsigned long)m.identifier);
+    for (int i = 0; i < m.data_length_code && i < 8; i++) k += snprintf(buf + k, sizeof buf - k, "%02X", m.data[i]);
+    buf[k++] = '\n';
+    client.write((const uint8_t *)buf, k);
+  }
+  // Dopo un bus-off il controller riparte da solo.
+  twai_status_info_t st;
+  if (twai_get_status_info(&st) == ESP_OK && st.state == TWAI_STATE_BUS_OFF) twai_initiate_recovery();
+  static uint32_t lastRecover = 0;
+  if (twai_get_status_info(&st) == ESP_OK && st.state == TWAI_STATE_STOPPED && millis() - lastRecover > 1000) {
+    lastRecover = millis();
+    twai_start();
+  }
+}
+
 static void printStatus() {
   Serial.printf("8DI8DO fw %s  ip %s  link %s  core %s  expander %s\n", FW,
                 Ethernet.localIP().toString().c_str(),
                 Ethernet.linkStatus() == LinkON ? "si" : "no",
                 client && client.connected() ? "collegato" : "no", expanderOk ? "ok" : "NON RISPONDE");
   Serial.printf("  ingressi %s   uscite %s\n", bits(inputs).c_str(), bits(outputs).c_str());
+  Serial.printf("  CAN %s, %lu frame ricevuti (%lu senza core collegato)\n", canState(),
+                (unsigned long)canFrames, (unsigned long)canDropped);
 }
 
 static void handleSerialLine(String l) {
@@ -183,6 +241,7 @@ void setup() {
   outputs = 0;  // all'accensione tutte spente
   applyOutputs();
   startEthernet();
+  startCan();
   inputs = readInputs();
   delay(500);
   printStatus();
@@ -211,6 +270,7 @@ void loop() {
   }
   if (client && !client.connected()) client.stop();
 
+  pollCan();
   if (inputs != lastSent || outputs != lastSentDo || millis() - lastStateMs >= 1000) sendState();
 
   while (Serial.available()) {

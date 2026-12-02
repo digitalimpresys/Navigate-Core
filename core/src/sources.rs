@@ -63,6 +63,8 @@ pub struct Input {
     bus: Arc<Bus>,
     /// Solo per il modem Heltec: il nodo LoRa e il collegamento per trasmettere.
     lora: Option<(Arc<Mutex<Node>>, Arc<ModemLink>)>,
+    /// Frame NMEA 2000 che arrivano da una scheda I/O (ponte CAN → Ethernet).
+    n2k_asm: Mutex<nmea2000::Assembler>,
 }
 
 impl Input {
@@ -73,6 +75,7 @@ impl Input {
             stats: Arc::default(),
             bus,
             lora: None,
+            n2k_asm: Mutex::default(),
         })
     }
 
@@ -184,6 +187,25 @@ impl Input {
     /// Riga JSON da una scheda I/O (firmware `firmware/io-8di8do`): `hello` la identifica,
     /// `state` porta ingressi e uscite come stringhe di 8 caratteri '0'/'1' (primo = canale 1).
     pub fn io_line(&self, raw: &[u8]) {
+        // `C <id> <dati>`: un frame CAN della rete NMEA 2000, ricevuto dalla scheda.
+        if let Some(rest) = raw.strip_prefix(b"C ") {
+            let text = std::str::from_utf8(rest).unwrap_or("");
+            let mut parts = text.split_whitespace();
+            let id = parts.next().and_then(|h| u32::from_str_radix(h, 16).ok());
+            let data = parts.next().map_or(Some(Vec::new()), hex_bytes);
+            match (id, data) {
+                (Some(id), Some(data)) if data.len() <= 8 => {
+                    let done = self.n2k_asm.lock().unwrap().push(id, &data, now_ms());
+                    if let Some((pgn, _src, msg)) = done {
+                        self.n2k_message(pgn, &msg);
+                    }
+                }
+                _ => {
+                    self.stats.errors.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            return;
+        }
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(raw) else {
             self.stats.errors.fetch_add(1, Ordering::Relaxed);
             return;
@@ -216,6 +238,9 @@ impl Input {
                 }
                 if v["expander"] == serde_json::Value::Bool(false) {
                     self.set_connected(true, Some("uscite: l'expander I2C non risponde".into()));
+                }
+                if let Some(can) = v["can"].as_str() {
+                    updates.push((format!("{base}.can"), can.into()));
                 }
                 self.stats.sentences.fetch_add(1, Ordering::Relaxed);
                 self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
@@ -308,6 +333,7 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
             stats: Arc::default(),
             bus,
             lora: Some((node.clone(), link)),
+            n2k_asm: Mutex::default(),
         });
         tokio::spawn(run_modem(input.clone(), device.clone(), tx_queue));
         return input;
@@ -717,10 +743,14 @@ mod tests {
         input.io_line(br#"{"t":"hello","board":"8di8do","fw":"0.1.0","mac":"aa:bb","ip":"x"}"#);
         input.io_line(br#"{"t":"state","di":"10000001","do":"01000000","up":5}"#);
         input.io_line(b"non json");
+        // vento apparente 130306, come nel test di nmea2000.rs
+        input.io_line(b"C 09FD0223 018A02FCE002FFFF");
         let v = input.view();
-        assert_eq!(v.sentences, 1);
+        assert_eq!(v.sentences, 2);
         assert_eq!(v.errors, 1);
         assert!(v.device_info.unwrap().contains("8di8do"));
+        let wind = bus.snapshot(|p| p.starts_with("wind."));
+        assert!(wind.contains_key("wind.aws"), "{wind:?}");
         let snap = bus.snapshot(|p| p.starts_with("io.master."));
         assert_eq!(snap.len(), 16);
         assert_eq!(snap["io.master.di1"], serde_json::json!(true));
