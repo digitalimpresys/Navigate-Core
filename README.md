@@ -165,7 +165,7 @@ core/src/lora/         nodo LoRa: protocollo, mesh, chat, allarme di collisione,
 ui/index.html          pagina di avvio (barca 3D e luci di navigazione)
 ui/nav.html            plancia: navigazione, rotte, barche, strumenti, energia, ancora, impostazioni
 ui/panel.html          pannello elettrico: 32 interruttori (2 schede KC868-A16), strumenti, selettore
-ui/panel-setup.html    setup del pannello: nomi e simboli dei 32 canali
+ui/panel-setup.html    setup del pannello: nomi e simboli dei 16 canali
 ui/js/osk.js           tastiera a schermo italiana per il kiosk (disattivabile con ?osk=0)
 ui/css/app.css         temi e layout
 ui/js/main.js          avvio e collegamento dei dati

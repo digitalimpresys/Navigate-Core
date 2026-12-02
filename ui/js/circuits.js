@@ -1,16 +1,16 @@
-// Circuiti del quadro elettrico: 32 canali, 16 per lato.
-// Ogni lato corrisponde a una scheda relè KinCony KC868-A16 (16 uscite):
-//   lato sinistro = scheda A, canali A1…A16
-//   lato destro   = scheda B, canali B1…B16
+// Circuiti del quadro elettrico: 16 canali, serviti da una scheda relè KinCony KC868-A16.
+//   lato sinistro = canali A1…A8, lato destro = canali A9…A16
 // I primi sei canali di ogni lato riprendono il quadro di bordo originale.
+// Le uscite della scheda master (Waveshare 8DI8DO) per ora non compaiono nel pannello.
 // Nomi, descrizioni, simboli e ruoli si cambiano dalla pagina Setup (panel-setup.html);
 // la configurazione è salvata nel browser e in fase 1 passerà al core.
 
 import { t, T } from './i18n.js';
 
-export const BOARDS = [
-  { id: 'A', name: 'Lato sinistro', hw: 'KC868-A16 n. 1' },
-  { id: 'B', name: 'Lato destro', hw: 'KC868-A16 n. 2' },
+export const BOARD = { id: 'A', hw: 'KC868-A16' };
+export const SIDES = [
+  { id: 'L', name: 'Lato sinistro', from: 1, to: 8 },
+  { id: 'R', name: 'Lato destro', from: 9, to: 16 },
 ];
 
 // Ruoli speciali: collegano un circuito alle luci di navigazione della barca 3D.
@@ -28,29 +28,42 @@ const KNOWN = {
   A4: { name: 'Strumenti', sub: 'Bussola, log, ecoscandaglio', icon: 'instruments', amps: 1.2 },
   A5: { name: 'Luci interne prua', sub: 'Cabina di prua e bagno', icon: 'bulb', amps: 1.4 },
   A6: { name: 'Luci interne poppa', sub: 'Dinette e cabine di poppa', icon: 'bulb', amps: 1.6 },
-  B1: { name: 'Luci carteggio', sub: 'Tavolo da carteggio', icon: 'bulbRed', amps: 0.4 },
-  B2: { name: 'VHF', sub: 'Radio di bordo', icon: 'vhf', amps: 0.7 },
-  B3: { name: 'Luci di coperta', sub: 'Proiettori sulle crocette', icon: 'deck', amps: 3.2 },
-  B4: { name: 'Frigorifero', sub: 'Compressore 12 V', icon: 'fridge', amps: 4.5, cycle: true },
-  B5: { name: 'Pompa acqua', sub: 'Autoclave acqua dolce', icon: 'pump', amps: 5.0, cycle: true },
-  B6: { name: 'Presa 12 V', sub: 'Accendisigari', icon: 'socket', amps: 0.8 },
+  A9: { name: 'Luci carteggio', sub: 'Tavolo da carteggio', icon: 'bulbRed', amps: 0.4 },
+  A10: { name: 'VHF', sub: 'Radio di bordo', icon: 'vhf', amps: 0.7 },
+  A11: { name: 'Luci di coperta', sub: 'Proiettori sulle crocette', icon: 'deck', amps: 3.2 },
+  A12: { name: 'Frigorifero', sub: 'Compressore 12 V', icon: 'fridge', amps: 4.5, cycle: true },
+  A13: { name: 'Pompa acqua', sub: 'Autoclave acqua dolce', icon: 'pump', amps: 5.0, cycle: true },
+  A14: { name: 'Presa 12 V', sub: 'Accendisigari', icon: 'socket', amps: 0.8 },
 };
 
-export const DEFAULT_CIRCUITS = BOARDS.flatMap((b) => Array.from({ length: 16 }, (_, i) => {
-  const id = `${b.id}${i + 1}`;
+export const DEFAULT_CIRCUITS = Array.from({ length: 16 }, (_, i) => {
+  const id = `${BOARD.id}${i + 1}`;
   return {
-    id, board: b.id, channel: i + 1,
+    id, board: BOARD.id, channel: i + 1, side: i < 8 ? 'L' : 'R',
     name: '', sub: '', icon: 'power', amps: 0.5, role: '', cycle: false,
     ...KNOWN[id],
   };
-}));
+});
+
+// Prima c'erano due schede (A1…A16 a sinistra, B1…B16 a destra): i canali B1…B8 salvati
+// nel browser diventano A9…A16, gli altri della vecchia scheda A oltre l'ottavo si perdono.
+export function migrateIds(obj) {
+  if (!obj || !Object.keys(obj).some((k) => /^B\d+$/.test(k))) return obj;
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    const a = /^A(\d+)$/.exec(k), b = /^B(\d+)$/.exec(k);
+    if (a && +a[1] <= 8) out[k] = v;
+    else if (b && +b[1] <= 8) out[`A${+b[1] + 8}`] = v;
+  }
+  return out;
+}
 
 const KEY = 'nc.circuits';
 
 // Configurazione corrente: valori predefiniti + modifiche fatte dal Setup.
 export function loadCircuits() {
   let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* storage non disponibile */ }
+  try { saved = migrateIds(JSON.parse(localStorage.getItem(KEY) || '{}')) || {}; } catch { /* storage non disponibile */ }
   return DEFAULT_CIRCUITS.map((c) => ({ ...c, ...(saved[c.id] || {}) }));
 }
 

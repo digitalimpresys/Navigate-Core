@@ -1,11 +1,11 @@
-// Pannello elettrico: strumenti (amperometro, voltmetro), selettore batterie e 32 circuiti.
+// Pannello elettrico: strumenti (amperometro, voltmetro), selettore batterie e 16 circuiti.
 
 import { LOCALE, lang, setLang, t, T } from './i18n.js';
 import * as store from './store.js';
 import { initKioskExit } from './kiosk.js';
 import { initSafety } from './safety.js';
 import { initTheme } from './theme.js';
-import { BOARDS, ICONS, displayName, displaySub } from './circuits.js';
+import { BOARD, SIDES, ICONS, displayName, displaySub } from './circuits.js';
 const escH = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 import { startElectricalMock } from './electrical-source.js';
 
@@ -57,10 +57,10 @@ const panel = startElectricalMock(store.apply);
 
 function build() {
   const circuits = panel.circuits();
-  for (const b of BOARDS) {
-    const list = circuits.filter((c) => c.board === b.id);
-    $(`#side-${b.id}`).innerHTML = `
-      <div class="side-head"><span>${b.name}</span><span>Scheda ${b.id} · ${b.hw}</span></div>
+  for (const sd of SIDES) {
+    const list = circuits.filter((c) => c.side === sd.id);
+    $(`#side-${sd.id}`).innerHTML = `
+      <div class="side-head"><span>${sd.name}</span><span>${BOARD.hw} · A${sd.from}–A${sd.to}</span></div>
       <div class="side-grid">${list.map((c) => `
         <button class="circuit${c.name ? '' : ' free'}" data-id="${c.id}" aria-pressed="false" data-i18n-noattr title="${escH(displayName(c) + (c.sub ? ' · ' + displaySub(c) : ''))}">
           <span class="c-icon"><svg viewBox="0 0 24 24">${ICONS[c.icon] || ICONS.power}</svg></span>

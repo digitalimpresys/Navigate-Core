@@ -303,18 +303,20 @@ più flussi video e decodifica hardware delle telecamere. Stesso software, stess
 
 ### 7.3 Attuazione: luci e utenze (pannello elettrico)
 
-Le uscite del pannello elettrico saranno comandate da **due schede KinCony KC868-A16**
-(ESP32 con Ethernet e Wi-Fi, 16 uscite e 16 ingressi ciascuna), una per lato del pannello:
+Aggiornato il 2 dicembre 2026. A bordo ci sono due schede, entrambe ESP32 con Ethernet:
 
-| Lato del pannello | Scheda | Canali | Percorsi |
+| Scheda | Ruolo | Canali | Percorsi |
 |---|---|---|---|
-| Sinistro | KC868-A16 n. 1 (scheda A) | 16 | `elec.circuit.A1` … `elec.circuit.A16` |
-| Destro | KC868-A16 n. 2 (scheda B) | 16 | `elec.circuit.B1` … `elec.circuit.B16` |
+| **KinCony KC868-A16** | servizi: i 16 interruttori del pannello (lato sinistro A1…A8, destro A9…A16) | 16 uscite, 16 ingressi | `elec.circuit.A1` … `elec.circuit.A16` |
+| **Waveshare ESP32-S3-POE-ETH-8DI-8DO** ("8DI8DO") | master: per ora le sue uscite non compaiono nel pannello | 8 uscite Darlington (assorbono fino a 500 mA), 8 ingressi optoisolati, CAN, RS485 | `io.master.do1…8`, `io.master.di1…8` |
 
-- **Collegamento:** cavo Ethernet sulla LAN di bordo (più affidabile del Wi-Fi). Le schede si
-  programmano con **ESPHome** (supportato dalla comunità per la KC868-A16) e parlano con il core via
-  MQTT; il core traduce i comandi `{ "type": "command", "path": "elec.circuit.A1.on" }` nell'uscita
-  della scheda giusta e ripubblica lo stato confermato dalla scheda.
+- **Collegamento:** cavo Ethernet (più affidabile del Wi-Fi). Finché a bordo non c'è uno switch,
+  si collega al Raspberry una scheda alla volta, con un cavo diretto.
+- **Firmware:** un firmware nostro per ogni scheda (come quello della Heltec), senza ESPHome né
+  broker MQTT: il core apre una connessione TCP verso la scheda e si scambiano righe JSON
+  (stato degli ingressi e delle uscite dalla scheda, comandi dal core). Niente servizi in più sul Pi.
+- **CAN della 8DI8DO:** la scheda ha un'interfaccia CAN isolata, quindi in futuro potrà leggere la
+  rete NMEA 2000 al posto della HAT sul Raspberry (sempre solo in lettura).
 - **Stato reale:** lo stato mostrato a schermo è quello confermato dalla scheda, non il comando
   inviato. Se una scheda non risponde, i suoi 16 canali appaiono "non disponibili".
 - **Ingressi:** i 16 ingressi di ogni scheda possono leggere la conferma dei carichi (per esempio

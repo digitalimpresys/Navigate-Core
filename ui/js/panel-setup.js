@@ -1,5 +1,5 @@
 // Setup del pannello elettrico: nomi, descrizioni, simboli, ruolo luci e assorbimento
-// di ciascuno dei 32 canali (schede KC868-A16 A e B).
+// di ciascuno dei 16 canali (scheda KC868-A16).
 
 import { LOCALE, lang, setLang, t, T } from './i18n.js';
 import { initKioskExit } from './kiosk.js';
@@ -17,12 +17,12 @@ const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(
 tick(); setInterval(tick, 10000);
 
 let circuits = loadCircuits();
-let board = new URLSearchParams(location.search).get('board') === 'B' ? 'B' : 'A';
+let side = new URLSearchParams(location.search).get('side') === 'R' ? 'R' : 'L';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function render() {
-  document.querySelectorAll('#board-seg button').forEach((b) => b.classList.toggle('on', b.dataset.board === board));
-  $('#setup-list').innerHTML = circuits.filter((c) => c.board === board).map((c) => `
+  document.querySelectorAll('#board-seg button').forEach((b) => b.classList.toggle('on', b.dataset.side === side));
+  $('#setup-list').innerHTML = circuits.filter((c) => c.side === side).map((c) => `
     <div class="setup-row" data-id="${c.id}">
       <span class="ch-badge">${c.id}</span>
       <input data-k="name" value="${esc(c.name)}" placeholder="Canale ${c.id} (libero)" maxlength="32" enterkeyhint="done">
@@ -57,9 +57,9 @@ $('#setup-list').addEventListener('change', (e) => {
   saved();
 });
 
-document.querySelectorAll('#board-seg button').forEach((b) => b.addEventListener('click', () => { board = b.dataset.board; render(); }));
+document.querySelectorAll('#board-seg button').forEach((b) => b.addEventListener('click', () => { side = b.dataset.side; render(); }));
 $('#reset-btn').addEventListener('click', () => {
-  if (!confirm(t('Ripristinare nomi, simboli e ruoli predefiniti per tutti i 32 canali?'))) return;
+  if (!confirm(t('Ripristinare nomi, simboli e ruoli predefiniti per tutti i 16 canali?'))) return;
   resetCircuits();
   circuits = loadCircuits();
   render();

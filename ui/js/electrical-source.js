@@ -1,7 +1,7 @@
 // Quadro elettrico simulato. Pubblica lo stato dei circuiti e, di conseguenza,
 // quello delle luci di navigazione, nello stesso formato snapshot/delta del core:
 //   elec.selector                 'engine' | 'off' | 'house'
-//   elec.circuit.<id>.on          interruttore acceso/spento (id = A1…A16, B1…B16)
+//   elec.circuit.<id>.on          interruttore acceso/spento (id = A1…A16)
 //   elec.circuit.<id>.powered     alimentato (acceso e selettore non su OFF)
 //   elec.circuit.<id>.current     corrente assorbita [A]
 //   elec.battery.engine.voltage   elec.battery.house.voltage [V]
@@ -11,16 +11,16 @@
 // In fase 1 i comandi diventeranno messaggi { type: "command", path, value } verso il core,
 // che li tradurrà in uscite delle schede KC868-A16.
 
-import { loadCircuits, ROLES } from './circuits.js';
+import { loadCircuits, migrateIds, ROLES } from './circuits.js';
 
 const KEY = 'nc.panel.v2';
 const LIGHT_IDS = ['starboard', 'port', 'stern', 'steaming', 'anchor'];
-const DEFAULT = { selector: 'house', on: { A1: true, A4: true, A6: true, B2: true, B4: true } };
+const DEFAULT = { selector: 'house', on: { A1: true, A4: true, A6: true, A10: true, A12: true } };
 
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (s && s.on && ['engine', 'off', 'house'].includes(s.selector)) return s;
+    if (s && s.on && ['engine', 'off', 'house'].includes(s.selector)) return { ...s, on: migrateIds(s.on) };
   } catch { /* storage non disponibile */ }
   return structuredClone(DEFAULT);
 }
