@@ -156,6 +156,27 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 .su-in b { font-size: 13px; color: var(--text-3); text-align: center; }
 .su-in input { min-height: 44px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 15px; min-width: 0; }
 
+/* ---------- Uscite della 8DI8DO (amministratore) ---------- */
+.su-io.su-ctlwrap { grid-template-columns: 1fr; align-content: start; }
+.su-ctl-card { padding: 14px 16px; display: grid; gap: 10px; align-content: start; }
+.su-ctl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.su-ctl-note { margin: 0; line-height: 1.4; }
+.su-good { color: var(--good) !important; }
+.su-warn { color: var(--warn) !important; }
+.su-ctl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.su-ctl {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  min-height: 58px; padding: 6px 12px 6px 8px; border-radius: 14px; text-align: left;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+}
+.su-ctl.on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.su-ctl.on .c-icon { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.su-ctl.on .sw { background: var(--accent); border-color: var(--accent); }
+.su-ctl.on .sw::after { transform: translateX(18px); background: #fff; }
+.su-ctl.off { opacity: 0.5; }
+.su-ctl .c-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.su-ctl .c-icon svg .fill { fill: currentColor; stroke: none; }
+
 /* ---------- LoRa e giroscopio ---------- */
 .su-status { padding: 14px 18px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .su-status div { display: grid; gap: 4px; min-width: 0; }

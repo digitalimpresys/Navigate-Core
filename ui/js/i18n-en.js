@@ -371,6 +371,12 @@ export const EN = {
   'Lato sinistro': 'Left side',
   'Lato destro': 'Right side',
   // ---------- Setup protetto ----------
+  'Uscite 8DI8DO': '8DI8DO outputs',
+  'Uscite della 8DI8DO': '8DI8DO outputs',
+  'scheda collegata': 'board connected',
+  'nel pannello': 'in the panel',
+  'Spegni': 'Switch off',
+  "Solo l'amministratore le accende e le spegne da qui. Al timone si vedono solo quelle che metti nel pannello di guida. Prima di spegnere si chiede conferma: un'uscita può alimentare router, switch o altre parti vitali.": 'Only the administrator switches them on and off here. At the helm only those you put in the helm panel are shown. Switching off asks for confirmation: an output may power the router, switch or other vital parts.',
   'scheda non collegata': 'board not connected',
   'acceso': 'on',
   'il core non risponde': 'the core does not answer',
