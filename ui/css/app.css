@@ -418,9 +418,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .scene .card.n { fill: var(--bad); font-size: 18px; }
 .scene .deg { fill: var(--text-3); font-size: 10px; text-anchor: middle; dominant-baseline: central; }
 .scene .lubber { fill: var(--accent); }
-.scene .wp-tri { fill: #ff9f1a; stroke: rgba(0,0,0,0.55); stroke-width: 1.5; }
-.scene #wp-mark.off .wp-tri { fill: none; stroke: #ff9f1a; stroke-width: 2.5; }
-.scene .wp-name { fill: #ff9f1a; font-size: 15px; font-weight: 700; dominant-baseline: central; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.boat-stage .cw-name { position: absolute; left: 0; top: 2px; padding: 1px 5px; border-radius: 3px; background: rgba(8,14,22,.72); color: #ff9f1a; font-size: 13px; font-weight: 700; line-height: 16px; white-space: nowrap; pointer-events: none; }
+.boat-stage .cw-tri { position: absolute; left: 0; top: 22px; width: 20px; height: 18px; pointer-events: none; }
+.boat-stage .cw-tri path { fill: #ff9f1a; stroke: rgba(0,0,0,.55); stroke-width: 1.5; }
+.boat-stage .cw-name[hidden], .boat-stage .cw-tri[hidden] { display: none; }
 .scene .ripple { fill: none; stroke: var(--accent); stroke-opacity: 0.12; }
 .scene .wake { fill: none; stroke: var(--hull); stroke-linecap: round; }
 .scene .hull { fill: var(--hull); }

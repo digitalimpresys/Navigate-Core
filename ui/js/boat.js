@@ -52,7 +52,7 @@ export function createBoat(container) {
   }));
 
   container.innerHTML = `
-  <svg class="scene" viewBox="-285 -285 570 570" aria-label="Barca">
+  <svg class="scene" viewBox="-260 -260 520 520" aria-label="Barca">
     <defs>
       <radialGradient id="waterGrad" cx="0" cy="0" r="${R}" gradientUnits="userSpaceOnUse">
         <stop offset="0" stop-color="var(--water-1)"/>
@@ -84,10 +84,6 @@ export function createBoat(container) {
     <g id="wind-true">${windArrow('wind-true', 'R')}</g>
     <g id="wind-app">${windArrow('wind-app', 'A')}</g>
 
-    <g id="wp-mark" style="display:none"><path class="wp-tri" d="M0,${-R - 44} l-10,-17 h20 z"/></g>
-    <circle id="wp-probe" r="1" fill="none"/>
-    <text id="wp-name" class="wp-name" data-i18n-skip style="display:none"></text>
-
     <g id="boat">
       <ellipse class="shadow" cx="10" cy="12" rx="44" ry="124"/>
       <path class="hull-shade" d="${HULL}"/>
@@ -117,31 +113,23 @@ export function createBoat(container) {
       <circle class="mast" cx="0" cy="-38" r="5"/>
     </g>
   </svg>
+  <div class="cw-name" data-i18n-skip hidden></div>
+  <svg class="cw-tri" viewBox="-10 -9 20 18" hidden><path d="M-9,-8 h18 l-9,15 z"/></svg>
   <div class="boat-legend"><span><i style="background:var(--app-wind)"></i>Vento apparente</span><span><i style="background:var(--true-wind)"></i>Vento reale</span></div>`;
 
   const $ = (id) => container.querySelector('#' + id);
   const el = {
     compass: $('compass'), wTrue: $('wind-true'), wApp: $('wind-app'),
     jib: $('jib'), jibSail: $('jib-sail'), main: $('main'), mainSail: $('main-sail'), mainSeam: $('main-seam'),
-    wpMark: $('wp-mark'), wpName: $('wp-name'), wake: $('wake'), waves: [...$('waves').children], boat: $('boat'),
+    wpName: container.querySelector('.cw-name'), wpTri: container.querySelector('.cw-tri'), wake: $('wake'), waves: [...$('waves').children], boat: $('boat'),
   };
 
-  // Fin dove si vede la scena verso il basso (la prospettiva la taglia): si misura con un punto
-  // di prova, in unità del disegno, a ogni cambio di misura del riquadro.
-  const probe = $('wp-probe');
-  function measure() {
-    // sopra la legenda in basso, per non scriverci sopra
-    const lg = container.querySelector('.boat-legend')?.getBoundingClientRect();
-    const lim = (lg && lg.height ? lg.top : container.getBoundingClientRect().bottom) - 4;
-    if (!lim) return;
-    let y = 285;
-    for (; y > 120; y -= 5) { probe.setAttribute('cy', y); if (probe.getBoundingClientRect().bottom <= lim) break; }
-    yMax = y;
-  }
-  new ResizeObserver(measure).observe(container);
+  // Larghezza del riquadro, per muovere l'indicazione del waypoint lungo il bordo in alto.
+  let cw = 0, nameW = 0, wpShown = '';
+  new ResizeObserver(() => { cw = container.clientWidth; nameW = 0; }).observe(container);
 
   // Valori visualizzati, interpolati in modo fluido verso quelli ricevuti.
-  let wpLabel = '', yMax = 200;
+  let wpLabel = '';
   let wpBtw = null; // rilevamento del waypoint attivo (gradi), null senza waypoint
   const shown = { hdg: 0, awa: 40, twa: 50, sog: 0, roll: 0, boom: 10, side: 1 };
   let target = { ...shown };
@@ -174,32 +162,18 @@ export function createBoat(container) {
     el.wApp.setAttribute('transform', `rotate(${shown.awa})`);
     el.wTrue.setAttribute('transform', `rotate(${shown.twa})`);
 
-    // Waypoint attivo: triangolino arancione su un cerchio più largo delle frecce del vento, con
-    // il nome accanto (sopra se è davanti, di lato e spostato in su o in giù altrimenti, così non
-    // copre le frecce). Se finirebbe sotto il bordo del riquadro si ferma più in alto, vuoto,
-    // con la scritta "WP 170° a dritta".
-    if (wpBtw !== null) {
-      let rel = (((wpBtw - shown.hdg) % 360) + 540) % 360 - 180;
-      const RT = R + 52; // centro del triangolino
-      const lim = Math.acos(Math.max(-1, Math.min(1, -(yMax - 44) / RT))) * 180 / Math.PI;
-      const pinned = Math.abs(rel) > lim;
-      const d = Math.round(Math.abs(rel));
-      const txt = pinned ? `WP ${d}°${d === 180 ? '' : ' ' + t(rel > 0 ? 'a dritta' : 'a sinistra')}` : wpLabel;
-      if (pinned) rel = (rel < 0 ? -1 : 1) * lim;
-      const tr = (rel * Math.PI) / 180, sn = Math.sin(tr), cs = Math.cos(tr);
-      el.wpMark.setAttribute('transform', `rotate(${rel.toFixed(1)})`);
-      el.wpMark.classList.toggle('off', pinned);
-      let x, y, anchor = 'middle';
-      if (Math.abs(sn) < 0.35 && cs > 0) { x = sn * (R + 71); y = -cs * (R + 71); }
-      else {
-        x = sn * RT + (sn > 0 ? 10 : -10); y = -cs * RT + (cs >= 0 ? -26 : 34);
-        anchor = sn > 0 ? 'end' : 'start';
-        x = Math.max(-281, Math.min(281, x));
-      }
-      el.wpName.setAttribute('x', x.toFixed(1));
-      el.wpName.setAttribute('y', Math.max(-275, y).toFixed(1));
-      el.wpName.setAttribute('text-anchor', anchor);
-      if (el.wpName.textContent !== txt) el.wpName.textContent = txt;
+    // Waypoint attivo, come nella Strada: staccato dalla bussola, nome in alto e triangolino
+    // sotto che scorrono lungo il bordo superiore (centro = dritto di prua, bordi = 90°).
+    // Oltre i 90° si ferma nell'angolo con la freccia di lato e "WP 135° a dritta".
+    if (wpBtw !== null && cw) {
+      const rel = (((wpBtw - shown.hdg) % 360) + 540) % 360 - 180;
+      const behind = Math.abs(rel) > 90, d = Math.round(Math.abs(rel));
+      const txt = behind ? `WP ${d}°${d === 180 ? '' : ' ' + t(rel > 0 ? 'a dritta' : 'a sinistra')}` : wpLabel;
+      if (txt !== wpShown) { el.wpName.textContent = wpShown = txt; nameW = 0; }
+      if (!nameW) nameW = el.wpName.offsetWidth;
+      const x = cw / 2 + Math.max(-1, Math.min(1, rel / 90)) * (cw / 2 - 20);
+      el.wpTri.style.transform = `translate(${(x - 10).toFixed(1)}px, 0) rotate(${behind ? (rel > 0 ? -90 : 90) : 0}deg)`;
+      el.wpName.style.transform = `translate(${Math.max(4, Math.min(cw - nameW - 4, x - nameW / 2)).toFixed(1)}px, 0)`;
     }
 
     // Randa: ruota attorno all'albero verso sottovento, con pancia.
@@ -240,7 +214,7 @@ export function createBoat(container) {
     update({ heading, cog, awa, twa, sog, roll, wp }) {
       const b = wp && Number.isFinite(wp.btw) ? deg(wp.btw) : null;
       wpBtw = b;
-      el.wpMark.style.display = el.wpName.style.display = b === null ? 'none' : '';
+      el.wpName.hidden = b === null; el.wpTri.toggleAttribute('hidden', b === null);
       wpLabel = b === null ? '' : String(wp.name || 'WP');
       // Senza prua (giroscopio spento o assente) la barca segue il COG quando si muove.
       if (Number.isFinite(heading)) target.hdg = deg(heading);
