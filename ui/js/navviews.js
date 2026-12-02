@@ -275,9 +275,37 @@ export function createHighway(el) {
       labelBox(c, ex + dir * 18, y - 1, `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.col, left ? 'left' : 'right');
     }
     if (!use3d) drawOwn2d();
+    drawWp();
     const info = [list.length || edges.length ? '' : 'nessuna barca davanti entro 2 NM', side ? `${side} ai lati` : '', behind ? `${behind} dietro` : '', far ? `${far} oltre 2 NM` : ''].filter(Boolean).join(' · ');
     note.innerHTML = (alarmsOut.length ? `<div class="lp-alarm">${tr('ALLARME fuori vista:')} ${keep(alarmsOut.join(', '))}</div>` : '') + noteHtml(data.label, info);
     return;
+
+    // Triangolino arancione lungo il bordo in alto: direzione del waypoint rispetto a ciò che
+    // sta in alto nella strada (lo stesso riferimento scritto sotto). Oltre ±90° si ferma
+    // nell'angolo con la scritta "WP 135° a dritta".
+    function drawWp() {
+      const wp = data.wp;
+      if (!wp || !Number.isFinite(wp.btw) || !Number.isFinite(data.hdg)) return;
+      let rel = ((wp.btw - data.hdg) * 180 / Math.PI) % 360;
+      if (rel > 180) rel -= 360; if (rel < -180) rel += 360;
+      const behind = Math.abs(rel) > 90;
+      const m = 22, half = w / 2 - m;
+      const x = cx + Math.max(-1, Math.min(1, rel / 90)) * half, y = 3;
+      const tc = top.c, col = '#ff9f1a';
+      tc.fillStyle = col; tc.strokeStyle = 'rgba(0,0,0,.55)'; tc.lineWidth = 1.5;
+      tc.beginPath();
+      if (behind) { const d = rel > 0 ? 1 : -1; tc.moveTo(x + d * 12, y + 10); tc.lineTo(x - d * 4, y + 1); tc.lineTo(x - d * 4, y + 19); }
+      else { tc.moveTo(x - 9, y); tc.lineTo(x + 9, y); tc.lineTo(x, y + 14); }
+      tc.closePath(); tc.stroke(); tc.fill();
+      const deg = Math.round(Math.abs(rel));
+      const side = deg === 0 || deg === 180 ? '' : ' ' + tr(rel > 0 ? 'a dritta' : 'a sinistra');
+      const txt = behind ? `WP ${deg}°${side}` : (wp.name ? String(wp.name) : 'WP');
+      tc.font = 'bold 11px system-ui';
+      const tw = tc.measureText(txt).width;
+      const lx = Math.max(4, Math.min(w - tw - 10, x - tw / 2 - 3)), ly = y + (behind ? 23 : 18);
+      tc.fillStyle = 'rgba(8,14,22,.72)'; tc.fillRect(lx, ly, tw + 6, 15);
+      tc.fillStyle = col; tc.textAlign = 'left'; tc.fillText(txt, lx + 3, ly + 11);
+    }
 
     // la nostra barca, vista da poppa (disegno semplice, se manca il 3D)
     function drawOwn2d() {

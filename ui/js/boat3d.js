@@ -224,16 +224,23 @@ export function buildSailboat() {
   boat.add(pulpit([[0.5, 1.4, -4.9], [0.42, 1.9, -5.4], [0, 1.95, -5.95], [-0.42, 1.9, -5.4], [-0.5, 1.4, -4.9]]));
   boat.add(pulpit([[1.35, 1.1, 5.0], [1.25, 1.75, 5.55], [0, 1.8, 5.75], [-1.25, 1.75, 5.55], [-1.35, 1.1, 5.0]]));
 
-  // Albero, crocette, boma.
+  // Albero, crocette, boma, sartiame e vele stanno in un gruppo che si può accorciare
+  // in altezza a partire dalla coperta (rig.scale.y), senza cambiare lo scafo.
+  const rig = new THREE.Group();
+  rig.position.y = yc;
+  const rigIn = new THREE.Group();
+  rigIn.position.y = -yc;
+  rig.add(rigIn);
+  boat.add(rig);
   const mastMat = new THREE.MeshStandardMaterial({ color: 0xc3ccd6, metalness: 0.7, roughness: 0.3 });
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, MAST_H - yc, 14), mastMat);
   mast.position.set(0, (MAST_H + yc) / 2, MAST_Z);
-  boat.add(mast);
+  rigIn.add(mast);
   for (const h of [6.2, 11]) {
     const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, h < 8 ? 2.1 : 1.5, 6), mastMat);
     sp.rotation.z = Math.PI / 2;
     sp.position.set(0, h, MAST_Z + 0.05);
-    boat.add(sp);
+    rigIn.add(sp);
   }
   const boomY = yc + 1.85;
   const boomLen = 5.7;
@@ -243,11 +250,11 @@ export function buildSailboat() {
   boom.rotation.x = Math.PI / 2;
   boom.position.z = boomLen / 2;
   boomPivot.add(boom);
-  boat.add(boomPivot);
+  rigIn.add(boomPivot);
 
   // Sartiame.
   const rigMat = new THREE.LineBasicMaterial({ color: 0x8796a6, transparent: true, opacity: 0.7 });
-  const line = (a, b) => boat.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]), rigMat));
+  const line = (a, b) => rigIn.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]), rigMat));
   const top = [0, MAST_H, MAST_Z];
   line(top, [0, deckY(0.985) + 0.05, -6.05]);       // strallo
   line(top, [0, deckY(0) + 0.1, Z_STERN - 0.05]);   // paterazzo
@@ -268,7 +275,7 @@ export function buildSailboat() {
   const jib = new THREE.Mesh(sailGeometry(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 12.4, 3.65), new THREE.Vector3(0, 0.65, 4.95), 0.4), sailMat);
   jibPivot.add(jib);
   sails.add(jibPivot);
-  boat.add(sails);
+  rigIn.add(sails);
   const coverMat = new THREE.MeshStandardMaterial({ color: 0x1f4f7a, roughness: 0.8 });
   const cover = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, boomLen - 0.8, 4, 12), coverMat);
   cover.rotation.x = Math.PI / 2;
@@ -278,7 +285,7 @@ export function buildSailboat() {
   const fs = new THREE.Vector3(0, deckY(0.98) + 0.2, -5.95), fe = new THREE.Vector3(0, 12.8, -2.4);
   furled.position.copy(fs).lerp(fe, 0.5);
   furled.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), fe.clone().sub(fs).normalize());
-  boat.add(furled);
+  rigIn.add(furled);
 
   // Mure a sinistra, andatura al lasco: vele a dritta.
   boomPivot.rotation.y = 0.55;
@@ -295,7 +302,7 @@ export function buildSailboat() {
   rudder.position.set(0, -0.75, 4.3);
   boat.add(keel, bulb, rudder);
 
-  return { boat, boomPivot, jibPivot, main, jib, cover, furled };
+  return { boat, rig, boomPivot, jibPivot, main, jib, cover, furled };
 }
 
 export function createBoat3D(container, { onView, viewShift = 0.16 } = {}) {

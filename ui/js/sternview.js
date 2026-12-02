@@ -21,6 +21,7 @@ export function createSternView(canvas) {
 
   const m = buildSailboat();
   m.cover.visible = m.furled.visible = false; // vele alzate: niente copriranda né fiocco avvolto
+  m.rig.scale.y = 0.8; // albero un po' più corto: più spazio per la strada e le barche
   scene.add(m.boat);
   // Da dietro e un po' dall'alto: specchio di poppa in primo piano, prua lontana.
   const camera = new THREE.PerspectiveCamera(30, 1, 0.5, 200);

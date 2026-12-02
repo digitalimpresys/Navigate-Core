@@ -234,7 +234,8 @@ function render(msg) {
     const roadLabel = simOn ? label : moving ? 'rotta (COG) in alto' : label || 'prua in alto (barca ferma)';
     // La barca 3D si inclina solo con il montaggio del giroscopio verificato; senza vento, vele al centro.
     const boatInfo = { sog, roll: imuMount?.verified === true ? g('nav.roll') : null, awa: g('wind.awa') };
-    highway.update(ok && road !== null ? { own, hdg: road, label: roadLabel, targets, boat: boatInfo } : { boat: boatInfo, none: true });
+    const wp = { btw: g('route.btw'), name: g('route.nextWp')?.name };
+    highway.update(ok && road !== null ? { own, hdg: road, label: roadLabel, targets, boat: boatInfo, wp } : { boat: boatInfo, none: true });
   }
 
   if (msg.values['sim.trackHistory']) chart.seedTrack(msg.values['sim.trackHistory']);
