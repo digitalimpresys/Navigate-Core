@@ -38,9 +38,10 @@ static const int I2C_SDA = 42, I2C_SCL = 41;
 static const int DI_PINS[8] = {4, 5, 6, 7, 8, 9, 10, 11};
 static const gpio_num_t CAN_TX = GPIO_NUM_2, CAN_RX = GPIO_NUM_3;
 static const uint8_t EXP_ADDR = 0x20;  // TCA9554 che comanda le 8 uscite
-// Polarità delle uscite: 1 = un bit alto accende l'uscita. Da verificare a banco con i LED.
+// Polarità delle uscite: sulla 8DI8DO un bit BASSO dell'expander accende l'uscita
+// (verificato a banco il 02/12: con il registro a 0 tutti i LED DO erano accesi).
 #ifndef DO_ACTIVE_HIGH
-#define DO_ACTIVE_HIGH 1
+#define DO_ACTIVE_HIGH 0
 #endif
 
 // arduino-esp32 dichiara Server::begin(uint16_t) astratto e la libreria Ethernet non lo

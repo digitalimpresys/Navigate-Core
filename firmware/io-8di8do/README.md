@@ -62,5 +62,6 @@ pio run -d firmware/io-8di8do -t upload
 Collegare la USB-C all'iMac. Prima di sovrascrivere il programma che c'è sulla scheda, salvarne
 una copia completa (16 MB).
 
-Da verificare a banco: la polarità delle uscite (se `do 1 on` spegne il LED invece di accenderlo,
-si compila con `-DDO_ACTIVE_HIGH=0`).
+Polarità delle uscite verificata a banco: sull'expander un bit basso accende l'uscita
+(`DO_ACTIVE_HIGH=0`, il valore predefinito). Con la polarità sbagliata, all'accensione tutte le
+uscite sarebbero attive.
