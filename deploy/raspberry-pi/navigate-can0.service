@@ -7,7 +7,9 @@ Before=navigate-core.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/sbin/ip link set can0 up type can bitrate 250000 restart-ms 100
+# Se can0 è già accesa (per esempio accesa a mano) la lascia com'è:
+# Linux non permette di cambiare la velocità a una rete accesa.
+ExecStart=/bin/sh -c 'ip link show can0 | grep -q "[<,]UP[,>]" || ip link set can0 up type can bitrate 250000 restart-ms 100'
 ExecStop=/sbin/ip link set can0 down
 
 [Install]
