@@ -162,46 +162,73 @@ export function initPower(io) {
   });
 
   // ---------- Disegno a blocchi ----------
+  // A sinistra rete e solare con i loro caricabatterie, al centro le batterie, a destra il motore:
+  // l'alternatore carica direttamente le batterie, oppure passa da un DC-DC (in mezzo).
   function drawDiagram() {
     const svg = $('#pw-diagram');
     const bats = pw.batteries;
-    const devs = pw.chargers.filter((c) => MODELS[c.model]?.kind !== 'alt');
-    const srcKeys = [...new Set(pw.chargers.map((c) => KINDS[MODELS[c.model]?.kind]?.src).filter(Boolean))];
-    srcKeys.sort((a, b) => ['shore', 'engine', 'solar'].indexOf(a) - ['shore', 'engine', 'solar'].indexOf(b));
-    const RH = 78, W = 900;
-    const rows = Math.max(bats.length, devs.length, srcKeys.length, 1);
+    const kindOf = (c) => MODELS[c.model]?.kind;
+    const left = pw.chargers.filter((c) => ['ac', 'solar'].includes(kindOf(c)));
+    const dcdc = pw.chargers.filter((c) => kindOf(c) === 'dcdc');
+    const engine = pw.chargers.some((c) => ['alt', 'dcdc'].includes(kindOf(c)));
+    const srcKeys = ['shore', 'solar'].filter((k) => left.some((c) => KINDS[kindOf(c)].src === k));
+    const BH = 58, RH = 84;
+    const rows = Math.max(bats.length, left.length, srcKeys.length, dcdc.length, 1);
     const H = rows * RH + 30;
     const yOf = (i, n) => 15 + (H - 30) * (i + 0.5) / n;
-    const X = { src: 10, dev: 320, bat: 630 }, BW = { src: 200, dev: 240, bat: 262 }, BH = 52;
+    // colonne presenti, da sinistra a destra
+    const cols = [];
+    if (srcKeys.length) cols.push(['src', 180, 'DA TERRA E SOLE']);
+    if (left.length) cols.push(['dev', 250, 'CARICABATTERIE']);
+    cols.push(['bat', 280, 'BATTERIE']);
+    if (dcdc.length) cols.push(['dcdc', 230, 'DC-DC']);
+    if (engine) cols.push(['eng', 180, 'MOTORE']);
+    const GAP = 56, X = {}, BW = {};
+    let x = 10;
+    for (const [k, w] of cols) { X[k] = x; BW[k] = w; x += w + GAP; }
+    const W = x - GAP + 10;
     const pos = {};
     srcKeys.forEach((k, i) => { pos[`s:${k}`] = { x: X.src, y: yOf(i, srcKeys.length) }; });
-    devs.forEach((c, i) => { pos[`d:${c.id}`] = { x: X.dev, y: yOf(i, devs.length) }; });
+    left.forEach((c, i) => { pos[`d:${c.id}`] = { x: X.dev, y: yOf(i, left.length) }; });
     bats.forEach((b, i) => { pos[`b:${b.id}`] = { x: X.bat, y: yOf(i, bats.length) }; });
+    // il DC-DC sta all'altezza delle batterie che carica, così i fili diretti dell'alternatore
+    // non gli passano dietro
+    dcdc.forEach((c, i) => {
+      const ys = c.to.map((t) => pos[`b:${t}`]?.y).filter(Number.isFinite);
+      pos[`d:${c.id}`] = { x: X.dcdc, y: ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : yOf(i, dcdc.length) };
+    });
+    if (engine) pos.eng = { x: X.eng, y: yOf(0, 1) };
     const col = { shore: 'var(--pw-shore)', engine: 'var(--pw-engine)', solar: 'var(--pw-solar)' };
-    const line = (a, aw, b, c) => {
-      const x1 = a.x + aw, x2 = b.x, mx = (x1 + x2) / 2;
-      return `<path class="pw-wire" style="stroke:${c}" d="M${x1},${a.y} C${mx},${a.y} ${mx},${b.y} ${x2},${b.y}"/>`;
-    };
+    // filo orizzontale con curva tra il bordo destro di uno e il bordo sinistro dell'altro
+    const wire = (x1, y1, x2, y2, c) => { const mx = (x1 + x2) / 2; return `<path class="pw-wire" style="stroke:${c}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`; };
+    const R = (p, w) => p.x + w;
     let wires = '';
     for (const c of pw.chargers) {
-      const m = MODELS[c.model]; if (!m) continue;
-      const src = KINDS[m.kind].src, s = pos[`s:${src}`];
-      if (m.kind === 'alt') { for (const t of c.to) if (pos[`b:${t}`]) wires += line(s, BW.src, pos[`b:${t}`], col[src]); continue; }
-      const d = pos[`d:${c.id}`];
-      wires += line(s, BW.src, d, col[src]);
-      for (const t of c.to) if (pos[`b:${t}`]) wires += line(d, BW.dev, pos[`b:${t}`], col[src]);
+      const k = kindOf(c); if (!k) continue;
+      if (k === 'ac' || k === 'solar') {
+        const s = pos[`s:${KINDS[k].src}`], d = pos[`d:${c.id}`];
+        wires += wire(R(s, BW.src), s.y, d.x, d.y, col[KINDS[k].src]);
+        for (const t of c.to) { const b = pos[`b:${t}`]; if (b) wires += wire(R(d, BW.dev), d.y, b.x, b.y, col[KINDS[k].src]); }
+      } else if (k === 'alt') {
+        for (const t of c.to) { const b = pos[`b:${t}`]; if (b) wires += wire(R(b, BW.bat), b.y, pos.eng.x, pos.eng.y, col.engine); }
+      } else if (k === 'dcdc') {
+        const d = pos[`d:${c.id}`];
+        wires += wire(R(d, BW.dcdc), d.y, pos.eng.x, pos.eng.y, col.engine);
+        for (const t of c.to) { const b = pos[`b:${t}`]; if (b) wires += wire(R(b, BW.bat), b.y, d.x, d.y, col.engine); }
+      }
     }
     const box = (p, w, cls, t1, t2, bt) => `<g class="pw-box ${cls}" transform="translate(${p.x},${p.y - BH / 2})">
-      <rect width="${w}" height="${BH}" rx="12"/><text x="14" y="22" class="pw-t1">${esc(t1)}</text><text x="14" y="40" class="pw-t2">${esc(t2)}</text>
+      <rect width="${w}" height="${BH}" rx="12"/><text x="14" y="25" class="pw-t1">${esc(t1)}</text><text x="14" y="45" class="pw-t2">${esc(t2)}</text>
       ${bt ? `<g class="pw-btg" transform="translate(${w - 30},-9)"><rect width="26" height="18" rx="6"/><text x="13" y="13">BT</text></g>` : ''}</g>`;
     const short = (n) => n.replace('Victron ', '').replace('Blue Smart ', '');
     let boxes = '';
-    srcKeys.forEach((k) => { boxes += box(pos[`s:${k}`], BW.src, `src ${k}`, SOURCES[k], k === 'engine' ? 'carica in navigazione a motore' : k === 'shore' ? 'in porto' : 'di giorno'); });
-    devs.forEach((c) => { const m = MODELS[c.model]; boxes += box(pos[`d:${c.id}`], BW.dev, `dev ${m.kind}`, short(m.name), KINDS[m.kind].name, m.bt); });
+    srcKeys.forEach((k) => { boxes += box(pos[`s:${k}`], BW.src, `src ${k}`, SOURCES[k], k === 'shore' ? 'in porto' : 'di giorno'); });
+    [...left, ...dcdc].forEach((c) => { const m = MODELS[c.model]; boxes += box(pos[`d:${c.id}`], m.kind === 'dcdc' ? BW.dcdc : BW.dev, `dev ${m.kind}`, short(m.name), KINDS[m.kind].name, m.bt); });
     bats.forEach((b) => { boxes += box(pos[`b:${b.id}`], BW.bat, `bat ${b.role}`, b.name || '?', `${ROLE[b.role]} · ${CHEM[b.chem]} · ${b.volts} V ${b.ah} Ah`, MONITORS[b.monitor]?.bt); });
-    const head = (x, t) => `<text class="pw-col" x="${x}" y="10">${t}</text>`;
+    if (engine) boxes += box(pos.eng, BW.eng, 'src engine', 'Motore', 'alternatore');
+    const heads = cols.map(([k, , t]) => `<text class="pw-col" x="${X[k]}" y="10">${t}</text>`).join('');
     svg.setAttribute('viewBox', `0 -8 ${W} ${H + 8}`);
-    svg.innerHTML = `${head(X.src, 'DA DOVE ARRIVA')}${head(X.dev, 'APPARECCHI DI CARICA')}${head(X.bat, 'BATTERIE')}${wires}${boxes}`
+    svg.innerHTML = `${heads}${wires}${boxes}`
       + (pw.batteries.length ? '' : `<text class="pw-t2" x="${W / 2}" y="${H / 2}" text-anchor="middle">Scegli uno schema o aggiungi una batteria</text>`);
   }
 

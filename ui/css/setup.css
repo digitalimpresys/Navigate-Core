@@ -289,15 +289,15 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 .pw-bt { display: inline-grid; place-items: center; min-width: 26px; height: 20px; padding: 0 4px; border-radius: 6px; font-size: 11px; font-weight: 700; color: #fff; background: #2f6fde; flex: none; }
 [data-theme="red"] .pw-bt { background: #7a1d14; color: #ffb0a0; }
 /* disegno a blocchi */
-.pw-col-t, .pw-diagram .pw-col { fill: var(--text-3); font-size: 11px; letter-spacing: 0.08em; font-weight: 600; }
+.pw-col-t, .pw-diagram .pw-col { fill: var(--text-3); font-size: 13px; letter-spacing: 0.08em; font-weight: 600; }
 .pw-wire { fill: none; stroke-width: 3; stroke-linecap: round; opacity: 0.85; }
 .pw-box rect { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
 .pw-box.bat.engine > rect { stroke: var(--pw-engine); } .pw-box.bat.house > rect { stroke: var(--pw-house); }
 .pw-box.src.shore > rect, .pw-box.dev.ac > rect { stroke: var(--pw-shore); }
 .pw-box.src.engine > rect, .pw-box.dev.dcdc > rect { stroke: var(--pw-engine); }
 .pw-box.src.solar > rect, .pw-box.dev.solar > rect { stroke: var(--pw-solar); }
-.pw-t1 { fill: var(--text); font-size: 15px; font-weight: 600; }
-.pw-t2 { fill: var(--text-2); font-size: 12px; }
+.pw-t1 { fill: var(--text); font-size: 17px; font-weight: 600; }
+.pw-t2 { fill: var(--text-2); font-size: 13.5px; }
 .pw-btg rect { fill: #2f6fde; stroke: none; }
 .pw-btg text { fill: #fff; font-size: 11px; font-weight: 700; text-anchor: middle; }
 [data-theme="red"] .pw-btg rect { fill: #7a1d14; } [data-theme="red"] .pw-btg text { fill: #ffb0a0; }

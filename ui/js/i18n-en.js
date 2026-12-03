@@ -373,6 +373,9 @@ export const EN = {
   'Lato sinistro': 'Left side',
   'Lato destro': 'Right side',
   // ---------- Setup protetto ----------
+  'DA TERRA E SOLE': 'SHORE AND SUN',
+  'CARICABATTERIE': 'CHARGERS',
+  'alternatore': 'alternator',
   'Impianto elettrico': 'Electrical system',
   "Com'è fatto l'impianto": 'How the system is built',
   '1 motore + 1 servizi': '1 engine + 1 house',
