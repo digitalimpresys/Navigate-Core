@@ -149,6 +149,28 @@ export function createMap(container, opts = {}) {
     return e.ok ? e.img : null;
   }
 
+  // Mappa offline con un buco (tassello mai scaricato): si usa un pezzo ingrandito del tassello
+  // di uno zoom più basso che c'è, così non resta un quadrato grigio. È solo meno nitido.
+  function isBad(z, x, y) {
+    const n = 2 ** z, xx = ((x % n) + n) % n;
+    return !!tiles.get(tileUrl(src, z, xx, y))?.bad;
+  }
+  function fillFromParent(z, x, y, dx, dy) {
+    for (let k = 1; k <= 6 && z - k >= 0; k++) {
+      const f = 2 ** k, px = Math.floor(x / f), py = Math.floor(y / f);
+      const before = missing;
+      const img = getTile(z - k, px, py);
+      missing = before;  // il tassello più grande che manca non conta: conta solo quello vero
+      if (img) {
+        const size = TILE / f;
+        c.drawImage(img, (x - px * f) * size, (y - py * f) * size, size, size, dx, dy, TILE, TILE);
+        missing = Math.max(0, missing - 1);  // coperto: niente avviso "mappa non disponibile"
+        return;
+      }
+      if (!isBad(z - k, px, py)) return;  // in arrivo: si riprova al prossimo disegno
+    }
+  }
+
   // Coordinate schermo di un punto, rispetto al centro della vista.
   function proj(lat, lon) {
     const cx = lonToX(view.lon, view.z), cy = latToY(view.lat, view.z);
@@ -201,6 +223,7 @@ export function createMap(container, opts = {}) {
         for (let ty = Math.floor(cy / TILE); ty * TILE < cy + h; ty++) {
           const img = getTile(z, tx, ty);
           if (img) c.drawImage(img, tx * TILE - cx, ty * TILE - cy, TILE, TILE);
+          else if (src === 'offline' && isBad(z, tx, ty)) fillFromParent(z, tx, ty, tx * TILE - cx, ty * TILE - cy);
         }
       }
     }
