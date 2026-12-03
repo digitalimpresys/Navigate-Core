@@ -650,6 +650,13 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .rt-leg { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .rt-leg span { flex: 1; }
 .rt-leg .set-btn { min-height: 40px; min-width: 44px; padding: 0 10px; }
+.rt-leg.new span { color: var(--accent); font-weight: 600; }
+/* Tra due waypoint della rotta: tocca per spezzare il tratto con un waypoint a metà */
+.rt-split { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; margin: 4px 0 0; padding: 0 2px;
+  background: none; border: 0; color: var(--text-2); font-size: 13px; cursor: pointer; }
+.rt-split-line { flex: 1; border-top: 1px dashed var(--line); }
+.rt-split-txt { padding: 4px 10px; border: 1px dashed var(--line); border-radius: 999px; white-space: nowrap; }
+.rt-split:active .rt-split-txt { color: var(--accent); border-color: var(--accent); }
 .rt-hint { color: var(--text-3); font-size: 13px; }
 .rt-empty { color: var(--text-3); text-align: center; padding: 30px 0; }
 .rt-radio { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; }
