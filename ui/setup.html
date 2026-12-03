@@ -259,16 +259,21 @@
           <div class="su-page" data-page="maps" id="su-maps">
             <div class="su-head"><h2>Mappe</h2><span class="su-msg" data-msg="maps"></span><button class="set-btn primary" data-save="maps">Salva</button></div>
             <div class="su-card mp-card">
-              <div class="pw-step"><span class="pw-n">1</span><span>Mappa di sfondo offline</span></div>
-              <p class="muted-s mp-sub">Tasselli z/x/y.jpg (come quelli copiati da NavPlotter). Si usano scegliendo "Offline" in Rotte → Mappe.</p>
+              <div class="pw-step"><span class="pw-n">1</span><span>Mappa vettoriale</span></div>
+              <p class="muted-s mp-sub">Un solo file .pmtiles (dati OpenStreetMap preparati da Protomaps) che il core disegna nitido a ogni zoom. Si usa scegliendo "Vettoriale" in Rotte → Mappe. Si scarica con <code>scarica-mappa.py</code>.</p>
+              <div id="mp-vector"></div>
+            </div>
+            <div class="su-card mp-card">
+              <div class="pw-step"><span class="pw-n">2</span><span>Mappa di sfondo a immagini</span></div>
+              <p class="muted-s mp-sub">Tasselli z/x/y.jpg (come quelli copiati da NavPlotter). Si usano scegliendo "Offline" in Rotte → Mappe; restano come riserva della vettoriale.</p>
               <div id="mp-tiles"></div>
             </div>
             <div class="su-card mp-card">
-              <div class="pw-step"><span class="pw-n">2</span><span>Livelli sopra la mappa</span></div>
+              <div class="pw-step"><span class="pw-n">3</span><span>Livelli sopra la mappa</span></div>
               <p class="muted-s mp-sub">Con la spunta il livello compare in Rotte → Mappe su tutti gli schermi, dove ognuno lo accende o lo spegne. Senza spunta non si vede da nessuna parte.</p>
               <div id="mp-layers"></div>
             </div>
-            <p class="muted su-note">I livelli per l'uso senza internet si scaricano sul Raspberry con <code>~/navigate-core/deploy/raspberry-pi/scarica-livelli.py --zona lat1,lon1,lat2,lon2</code>, che li mette nelle cartelle predefinite. Per un disco esterno usa una cartella come <code>/mnt/ssd/…</code>: le cartelle in /home il core non le può leggere. Profondità e segnali non sono cartografia ufficiale: a bordo resta necessaria la carta nautica.</p>
+            <p class="muted su-note">La mappa vettoriale si scarica sul Raspberry con <code>~/navigate-core/deploy/raspberry-pi/scarica-mappa.py</code> (Adriatico, o <code>--zona lat1,lon1,lat2,lon2</code>), i livelli con <code>scarica-livelli.py --zona lat1,lon1,lat2,lon2</code>: entrambi li mettono nei posti predefiniti. Per un disco esterno usa una cartella come <code>/mnt/ssd/…</code>: le cartelle in /home il core non le può leggere. Profondità e segnali non sono cartografia ufficiale: a bordo resta necessaria la carta nautica.</p>
           </div>
 
           <!-- Account -->

@@ -1,4 +1,5 @@
 import { t as tr } from './i18n.js';
+import { decodeMvt, renderTile } from './vector.js';
 // Carta vera: mappe a tasselli (Web Mercator) su canvas, con barca, traccia, waypoint, rotta e
 // barche LoRa vicine. Mappe: "online" (OpenStreetMap, serve internet), "offline" (tasselli
 // z/x/y.jpg serviti dal core in /tiles, dalla cartella dati) o "nessuna" (sfondo semplice).
@@ -10,7 +11,8 @@ const MOVING_MS = 0.5 * 0.514444;   // sotto mezzo nodo il COG non dice dove pun
 
 export const TILE_SOURCES = [
   ['online', 'Online (OpenStreetMap, serve internet)'],
-  ['offline', 'Offline (mappe nel Raspberry)'],
+  ['vector', 'Vettoriale (mappa nel Raspberry, nitida a ogni zoom)'],
+  ['offline', 'Offline (mappe a immagini nel Raspberry)'],
   ['none', 'Nessuna (sfondo semplice)'],
 ];
 
@@ -85,6 +87,38 @@ let loadingTiles = 0;
 /** Dove manca la mappa: grigio neutro, mai l'azzurro del mare. */
 const NO_MAP = '#7d8288';
 
+// Mappa vettoriale: zoom massimo del file (oltre si ingrandiscono i vettori), tasselli MVT già
+// letti (condivisi dagli zoom più alti) e tasselli disegnati per lo schermo.
+let vecMaxZ = 15;
+fetch('/api/v1/maps', { cache: 'no-store' }).then((r) => r.json()).then((m) => {
+  if (m?.vector?.maxZoom) { vecMaxZ = m.vector.maxZoom; for (const i of instances) i.sourceChanged(); }
+}).catch(() => { /* senza core: 15 */ });
+const vecData = new Map();   // "sz/sx/sy" -> { layers | null, bad, t, pending }
+const vecTiles = new Map();  // "z/x/y" -> canvas
+function vecSource(z, x, y) {
+  const sz = Math.min(z, vecMaxZ), f = 2 ** (z - sz);
+  return [sz, Math.floor(x / f), Math.floor(y / f)];
+}
+function loadVec(sz, sx, sy) {
+  const key = `${sz}/${sx}/${sy}`;
+  let d = vecData.get(key);
+  if (d && d.bad && Date.now() - d.t > RETRY_MS) { vecData.delete(key); d = null; }
+  if (d) return d;
+  if (loadingTiles >= MAX_LOADING) return null;
+  loadingTiles++;
+  d = { layers: null, bad: false, t: Date.now(), pending: true };
+  vecData.set(key, d);
+  if (vecData.size > 80) vecData.delete(vecData.keys().next().value);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 10000);
+  fetch(`/vtiles/${key}`, { signal: ctl.signal })
+    .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    .then((b) => { d.layers = decodeMvt(b); })
+    .catch(() => { d.bad = true; d.t = Date.now(); })
+    .finally(() => { clearTimeout(timer); d.pending = false; loadingTiles--; for (const m of instances) m.redraw(); });
+  return d;
+}
+
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
 /**
@@ -123,6 +157,7 @@ export function createMap(container, opts = {}) {
     const n = 2 ** z;
     if (y < 0 || y >= n) return null;
     const xx = ((x % n) + n) % n;
+    if (!layer && src === 'vector') return vecTile(z, xx, y);
     const url = layer ? layerUrl(layer, z, xx, y) : tileUrl(src, z, xx, y);
     if (!url) return null;
     let e = tiles.get(url);
@@ -147,6 +182,20 @@ export function createMap(container, opts = {}) {
     // un livello che manca (zona non scaricata, niente segnali) non fa scattare l'avviso "mappa non disponibile"
     if (e.bad) { if (!layer) missing++; } else if (!e.ok) waiting++;
     return e.ok ? e.img : null;
+  }
+
+  function vecTile(z, x, y) {
+    const key = `${z}/${x}/${y}`;
+    const done = vecTiles.get(key);
+    if (done) return done;
+    const [sz, sx, sy] = vecSource(z, x, y);
+    const d = loadVec(sz, sx, sy);
+    if (!d || d.pending) { waiting++; return null; }
+    if (d.bad) { missing++; return null; }
+    const cv = renderTile(d.layers, z, x, y, sz, sx, sy, Math.min(2, window.devicePixelRatio || 1));
+    vecTiles.set(key, cv);
+    if (vecTiles.size > 120) vecTiles.delete(vecTiles.keys().next().value);
+    return cv;
   }
 
   // Mappa offline con un buco (tassello mai scaricato): si usa un pezzo ingrandito del tassello
@@ -364,7 +413,7 @@ export function createMap(container, opts = {}) {
     c.strokeStyle = '#fff'; c.lineWidth = 2;
     c.beginPath(); c.moveTo(w - 20 - px, h - 26); c.lineTo(w - 20 - px, h - 20); c.lineTo(w - 20, h - 20); c.lineTo(w - 20, h - 26); c.stroke();
     label(m >= 926 ? `${(m / 1852).toFixed(m >= 1852 ? 0 : 1)} NM` : `${m} m`, w - 20 - px, h - 30, '#fff');
-    const credits = [src === 'online' ? '© OpenStreetMap' : '', ...new Set(LAYERS.filter((l) => isOn(l.id)).map((l) => l.credit))].filter(Boolean);
+    const credits = [src === 'online' ? '© OpenStreetMap' : src === 'vector' ? '© OpenStreetMap · Protomaps' : '', ...new Set(LAYERS.filter((l) => isOn(l.id)).map((l) => l.credit))].filter(Boolean);
     if (credits.length) label(`${credits.join(' · ')}${LAYERS.some((l) => isOn(l.id)) ? ` · ${tr('non cartografia ufficiale')}` : ''}`, 10, h - 10, '#fff');
     if (overlay) {
       c.save();
@@ -554,7 +603,7 @@ export function createMap(container, opts = {}) {
   try { const z = Number(localStorage.getItem('nc.mapZoom')); if (z >= 3 && z <= 18) view.z = z; } catch { /* ignorato */ }
 
   const api = {
-    sourceChanged: () => { tiles.clear(); dirty = true; },
+    sourceChanged: () => { tiles.clear(); vecTiles.clear(); dirty = true; },
     destroy: () => { instances.delete(api); cv.remove(); alive = false; },
     zoom: (d) => setZoom(view.z + d),
     recenter: () => setFollow(true),

@@ -388,7 +388,7 @@ export function createRoutesView(root, { mapEl }) {
   function renderMaps() {
     return `<div class="rt-card"><div class="rt-title">Mappa di sfondo</div>
       ${TILE_SOURCES.map(([k, l]) => `<label class="rt-radio"><input type="radio" name="tiles" value="${k}" ${map.source() === k ? 'checked' : ''}> ${l}</label>`).join('')}
-      <div class="rt-sub">Le mappe offline vanno copiate nel Raspberry in /var/lib/navigate/tiles (z/x/y.jpg). Le mappe di sfondo non sono carte nautiche.</div></div>
+      <div class="rt-sub">La mappa vettoriale si scarica nel Raspberry con scarica-mappa.py, quella a immagini va in /var/lib/navigate/tiles (z/x/y.jpg). Le mappe di sfondo non sono carte nautiche.</div></div>
       <div class="rt-card"><div class="rt-title">Livelli sopra la mappa</div>
       ${LAYERS.filter((l) => layerAvailable(l.id)).map((l) => `<label class="rt-radio"><input type="checkbox" name="layer" value="${l.id}" ${layerOn(l.id) ? 'checked' : ''}> ${l.name}</label>`).join('') || '<div class="rt-sub">Nessun livello attivo: si scelgono nel Setup → Mappe.</div>'}
       <div class="rt-sub">Profondità e linee di profondità le prepara il Raspberry per la tua zona (scarica-livelli.py); i segnali con "Offline" arrivano dal Raspberry, altrimenti da internet. Non sono cartografia ufficiale: la griglia delle profondità è di circa 100 m, a bordo resta necessaria la carta nautica.</div></div>`;

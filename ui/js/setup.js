@@ -60,6 +60,8 @@ async function mockApi(method, path, body) {
     const m = fake.data.maps || {}, p = (d, def, zooms) => ({ dir: (d || '').trim() || def, default: def, state: (d || '').trim() ? 'missing' : zooms.length ? 'ok' : 'missing', zooms });
     return { ok: true, status: 200, json: {
       tiles: p(m.tilesDir, '/var/lib/navigate/tiles', [8, 9, 10, 11, 12, 13, 14, 15, 16]),
+      vector: (m.vectorFile || '').trim() ? { file: m.vectorFile.trim(), default: '/var/lib/navigate/mappa.pmtiles', state: 'missing' }
+        : { file: '/var/lib/navigate/mappa.pmtiles', default: '/var/lib/navigate/mappa.pmtiles', state: 'ok', bytes: 1288490188, minZoom: 0, maxZoom: 14, bounds: [12, 39.9, 20.2, 46.1] },
       layers: { depth: p(m.layers?.depth?.dir, '/var/lib/navigate/layers/depth', [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]), contours: p(m.layers?.contours?.dir, '/var/lib/navigate/layers/contours', [8, 9, 10, 11, 12, 13]), seamark: p(m.layers?.seamark?.dir, '/var/lib/navigate/layers/seamark', []) },
     } };
   }

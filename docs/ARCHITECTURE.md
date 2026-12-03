@@ -202,6 +202,15 @@ nel Setup → Mappe (sezione `maps` di setup.json; vuote = `/var/lib/navigate/ti
 solo nomi numerici z/x/y, e le cartelle in /home non sono leggibili dal servizio (ProtectHome).
 Non sono cartografia ufficiale.
 
+Mappa vettoriale: un file PMTiles v3 di Protomaps (dati OpenStreetMap, tasselli MVT) in
+`/var/lib/navigate/mappa.pmtiles` (o `maps.vectorFile` nel Setup), ritagliato sulla zona da
+`deploy/raspberry-pi/scarica-mappa.py` con il programma `pmtiles extract`. Il core lo legge con
+`core/src/pmtiles.rs` (intestazione, directory gzip, indice di Hilbert; riapre il file se cambia)
+e serve `/vtiles/z/x/y` così com'è (`Content-Encoding: gzip`); `GET /api/v1/maps` ne dà stato,
+zoom e zona. La carta (`ui/js/vector.js`) decodifica i tasselli e li disegna su canvas con
+colori da barca; oltre lo zoom massimo del file ingrandisce gli stessi vettori. La mappa a
+immagini `/tiles` resta come riserva ("Offline").
+
 I comandi (`command`) non sono ancora eseguiti: il core risponde con un `alarm` di livello
 `info`. Arriveranno con le schede KinCony.
 

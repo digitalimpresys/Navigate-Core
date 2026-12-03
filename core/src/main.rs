@@ -20,6 +20,7 @@ mod navplotter_api;
 mod nmea0183;
 mod nmea2000;
 mod onboard;
+mod pmtiles;
 mod routesim;
 mod setup;
 mod sim;
@@ -221,7 +222,11 @@ async fn main() {
         .clone()
         .or_else(|| data_dir.as_ref().map(|d| d.join("tiles")));
     // Mappe offline: cartelle predefinite, il Setup → Mappe può sceglierne altre.
-    maps::init(tiles_dir, data_dir.as_ref().map(|d| d.join("layers")));
+    maps::init(
+        tiles_dir,
+        data_dir.as_ref().map(|d| d.join("layers")),
+        data_dir.as_ref().map(|d| d.join("mappa.pmtiles")),
+    );
     let nav = navplotter_api::NavApp {
         node,
         userdata,
