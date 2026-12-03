@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Scarica per una zona i livelli della carta da usare senza internet:
-profondità a colori e linee di profondità (EMODnet Bathymetry, UE) e segnali, boe e fari
-(OpenSeaMap). Li mette in una cartella e poi, con sudo, li copia dove li serve Navigate Core
-(/var/lib/navigate/layers/<livello>/z/x/y.png).
+"""Prepara per una zona i livelli della carta da usare senza internet: profondità a colori e
+linee di profondità (disegnate qui dai dati EMODnet Bathymetry, UE: vedi profondita.py) e
+segnali, boe e fari (tasselli OpenSeaMap). Li mette in una cartella e poi, con sudo, li copia
+dove li serve Navigate Core (/var/lib/navigate/layers/<livello>/z/x/y.png).
 
 Non sono cartografia ufficiale: servono a orientarsi, a bordo resta necessaria la carta nautica.
 
@@ -23,28 +23,25 @@ import time
 import urllib.error
 import urllib.request
 
-MERC = 20037508.342789244
 UA = "NavigateCore-offline/1.0 (uso personale, scaricamento una tantum)"
 
 
-def emodnet(layer):
-    def url(z, x, y):
-        s = 2 * MERC / 2**z
-        bbox = ",".join(f"{v:.2f}" for v in (-MERC + x * s, MERC - (y + 1) * s, -MERC + (x + 1) * s, MERC - y * s))
-        return (
-            "https://ows.emodnet-bathymetry.eu/wms?service=WMS&request=GetMap&version=1.1.1"
-            f"&layers={layer}&styles=&format=image/png&transparent=true&width=256&height=256"
-            f"&srs=EPSG:3857&bbox={bbox}"
-        )
-    return url
 
 
-# stesso elenco della carta (ui/js/map.js): id, zoom minimo, zoom massimo, indirizzo
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import profondita  # noqa: E402
+
+# stesso elenco della carta (ui/js/map.js): id, zoom minimo, zoom massimo, indirizzo, fonte.
+# Indirizzo None = livello disegnato qui (profondita.py) invece che scaricato a tasselli.
+# Se la fonte cambia (un altro stile o livello), i tasselli già scaricati di quel livello si rifanno.
 LAYERS = {
-    "depth": (3, 12, emodnet("emodnet:mean_multicolour")),
-    "contours": (8, 13, emodnet("emodnet:contours")),
-    "seamark": (9, 15, lambda z, x, y: f"https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png"),
+    "depth": (3, 11, None, profondita.FONTE),
+    "contours": (8, 12, None, profondita.FONTE),
+    "seamark": (9, 15, lambda z, x, y: f"https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", "openseamap"),
 }
+
+# Le fonti della prima versione dello script (3 dicembre 2026), per le cartelle senza ".fonte".
+PRIMA = {"depth": "emodnet:mean_multicolour", "contours": "emodnet:contours", "seamark": "openseamap"}
 
 
 def tile_xy(lat, lon, z):
@@ -86,21 +83,46 @@ def main():
         if l not in LAYERS:
             sys.exit(f"livello sconosciuto: {l} (validi: {', '.join(LAYERS)})")
 
+    generati = [l for l in scelti if LAYERS[l][2] is None]
+    scaricati = [l for l in scelti if LAYERS[l][2] is not None]
+    zmax_of = lambda l: LAYERS[l][1] if a.zoom_max is None else min(LAYERS[l][1], a.zoom_max)  # noqa: E731
+
+    # livelli scaricati da una fonte diversa da quella di adesso: si riscaricano tutti
+    rifare = set()
+    for l in scaricati:
+        f = os.path.join(a.cartella, l, ".fonte")
+        try:
+            vecchia = open(f).read().strip()
+        except OSError:
+            vecchia = PRIMA.get(l)  # cartelle scaricate prima che si scrivesse la fonte
+        if os.path.isdir(os.path.join(a.cartella, l)) and vecchia != LAYERS[l][3]:
+            rifare.add(l)
+            print(f"{l}: la fonte è cambiata, riscarico tutti i suoi tasselli")
+
     lavoro = []
-    for l in scelti:
-        zmin, zmax, _ = LAYERS[l]
-        if a.zoom_max is not None:
-            zmax = min(zmax, a.zoom_max)
-        lavoro += [(l, z, x, y) for z, x, y in tiles(zona, zmin, zmax)]
-    da_fare = [t for t in lavoro if not os.path.exists(os.path.join(a.cartella, t[0], str(t[1]), str(t[2]), f"{t[3]}.png"))]
+    for l in scaricati:
+        lavoro += [(l, z, x, y) for z, x, y in tiles(zona, LAYERS[l][0], zmax_of(l))]
+    da_fare = [t for t in lavoro if t[0] in rifare or not os.path.exists(os.path.join(a.cartella, t[0], str(t[1]), str(t[2]), f"{t[3]}.png"))]
     minuti = len(da_fare) * (a.pausa + 0.4) / 60
-    print(f"Tasselli: {len(lavoro)} ({len(da_fare)} da scaricare), circa {minuti:.0f} minuti.")
-    for l in scelti:
+    if generati:
+        print(f"Da disegnare qui con i dati EMODnet: {', '.join(generati)} (qualche minuto).")
+    if scaricati:
+        print(f"Tasselli da scaricare: {len(lavoro)} ({len(da_fare)} mancanti), circa {minuti:.0f} minuti.")
+    for l in scaricati:
         print(f"  {l}: {sum(1 for t in lavoro if t[0] == l)}")
     if len(da_fare) > 60000:
         sys.exit("Troppi tasselli: rimpicciolisci la zona o usa --zoom-max.")
-    if da_fare and not a.si and input("Procedo? [s/N] ").strip().lower() not in ("s", "si", "sì", "y"):
+    if (da_fare or generati) and not a.si and input("Procedo? [s/N] ").strip().lower() not in ("s", "si", "sì", "y"):
         return
+
+    fatti = []
+    if generati:
+        ok_gen = profondita.make(
+            zona, a.cartella, generati, {l: (LAYERS[l][0], zmax_of(l)) for l in generati}, UA,
+            lambda z1, z2: tiles(zona, z1, z2),
+        )
+        if ok_gen:
+            fatti += generati
 
     ok = vuoti = errori = 0
     for i, (l, z, x, y) in enumerate(da_fare, 1):
@@ -135,6 +157,11 @@ def main():
         print(f"\r{i}/{len(da_fare)}  scaricati {ok}  vuoti {vuoti}  errori {errori}", end="", flush=True)
         time.sleep(a.pausa)
     print()
+    fatti += scaricati
+    for l in fatti:
+        os.makedirs(os.path.join(a.cartella, l), exist_ok=True)
+        with open(os.path.join(a.cartella, l, ".fonte"), "w") as f:
+            f.write(LAYERS[l][3] + "\n")
     if errori:
         print("Alcuni tasselli non sono arrivati: rilancia lo stesso comando per riprovare solo quelli.")
 
@@ -142,10 +169,17 @@ def main():
         return
     print("Copio nel Raspberry per Navigate Core (serve la password di sudo)...")
     subprocess.run(["sudo", "mkdir", "-p", "/var/lib/navigate/layers"], check=True)
+    src = a.cartella.rstrip("/") + "/"
     subprocess.run(
-        ["sudo", "rsync", "-rt", "--chmod=D755,F644", a.cartella.rstrip("/") + "/", "/var/lib/navigate/layers/"],
+        ["sudo", "rsync", "-rt", "--chmod=D755,F644", "--exclude=_dtm", src, "/var/lib/navigate/layers/"],
         check=True,
     )
+    # i livelli disegnati qui si rifanno da capo: nel Raspberry non restano tasselli vecchi
+    for l in [x for x in fatti if x in generati]:
+        subprocess.run(
+            ["sudo", "rsync", "-rt", "--delete", "--chmod=D755,F644", f"{src}{l}/", f"/var/lib/navigate/layers/{l}/"],
+            check=True,
+        )
     print("Fatto. In Rotte → Mappe scegli \"Offline\" e spunta i livelli.")
 
 

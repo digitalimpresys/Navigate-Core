@@ -258,7 +258,7 @@ export const EN = {
   'Profondità a colori (EMODnet)': 'Colour depth (EMODnet)',
   'Linee di profondità (EMODnet)': 'Depth contours (EMODnet)',
   'Segnali, boe e fari (OpenSeaMap)': 'Seamarks, buoys and lights (OpenSeaMap)',
-  'Con "Offline" si usano i livelli scaricati nel Raspberry per la tua zona (scarica-livelli.py), altrimenti arrivano da internet. Non sono cartografia ufficiale: servono a orientarsi, a bordo resta necessaria la carta nautica.': 'With "Offline" the layers downloaded to the Raspberry for your area are used (scarica-livelli.py), otherwise they come from the internet. They are not official charts: they help you get your bearings, an official nautical chart is still required on board.',
+  'Profondità e linee di profondità le prepara il Raspberry per la tua zona (scarica-livelli.py); i segnali con "Offline" arrivano dal Raspberry, altrimenti da internet. Non sono cartografia ufficiale: la griglia delle profondità è di circa 100 m, a bordo resta necessaria la carta nautica.': 'Depth colours and contours are prepared by the Raspberry for your area (scarica-livelli.py); seamarks come from the Raspberry with "Offline", otherwise from the internet. They are not official charts: the depth grid is about 100 m, an official nautical chart is still required on board.',
   'non cartografia ufficiale': 'not official charts',
   'Caricamento di waypoint e rotte dal core…': 'Loading waypoints and routes from the core…',
   'Salvataggio non riuscito: il core non risponde. La modifica non è stata salvata.': 'Save failed: the core is not responding. The change was not saved.',

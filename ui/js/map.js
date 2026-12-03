@@ -20,18 +20,13 @@ function tileUrl(src, z, x, y) {
   return null;
 }
 
-// Livelli sopra la mappa di sfondo. Online dai loro server, offline dal core (/layers/<id>/z/x/y.png,
-// cartella dati "layers", scaricati con deploy/raspberry-pi/scarica-livelli.py).
-// Non sono cartografia ufficiale: servono a orientarsi.
-const MERC = 20037508.342789244;
-const bbox3857 = (z, x, y) => {
-  const s = (2 * MERC) / 2 ** z;
-  return [-MERC + x * s, MERC - (y + 1) * s, -MERC + (x + 1) * s, MERC - y * s].map((v) => v.toFixed(2)).join(',');
-};
-const emodnet = (layer) => (z, x, y) => `https://ows.emodnet-bathymetry.eu/wms?service=WMS&request=GetMap&version=1.1.1&layers=${layer}&styles=&format=image/png&transparent=true&width=256&height=256&srs=EPSG:3857&bbox=${bbox3857(z, x, y)}`;
+// Livelli sopra la mappa di sfondo. Profondità e linee di profondità li disegna
+// deploy/raspberry-pi/scarica-livelli.py dai dati EMODnet Bathymetry (colori per acque basse, linee
+// a 2-50 m) e il core li serve sempre da /layers/<id>/z/x/y.png; i segnali OpenSeaMap arrivano dal
+// loro server, o dal core con la mappa "Offline". Non sono cartografia ufficiale: servono a orientarsi.
 export const LAYERS = [
-  { id: 'depth', name: 'Profondità a colori (EMODnet)', credit: 'EMODnet Bathymetry', alpha: 0.7, minZ: 3, maxZ: 12, online: emodnet('emodnet:mean_multicolour') },
-  { id: 'contours', name: 'Linee di profondità (EMODnet)', credit: 'EMODnet Bathymetry', alpha: 1, minZ: 8, maxZ: 13, online: emodnet('emodnet:contours') },
+  { id: 'depth', name: 'Profondità a colori (EMODnet)', credit: 'EMODnet Bathymetry', alpha: 0.85, minZ: 3, maxZ: 11, online: null },
+  { id: 'contours', name: 'Linee di profondità (EMODnet)', credit: 'EMODnet Bathymetry', alpha: 1, minZ: 8, maxZ: 12, online: null },
   { id: 'seamark', name: 'Segnali, boe e fari (OpenSeaMap)', credit: 'OpenSeaMap', alpha: 1, minZ: 9, maxZ: 15, online: (z, x, y) => `https://tiles.openseamap.org/seamark/${z}/${x}/${y}.png` },
 ];
 let layersOn = { depth: false, contours: false, seamark: true };
@@ -54,7 +49,7 @@ export function setLayer(id, on) {
 }
 function layerUrl(l, z, x, y) {
   if (z < l.minZ) return null;
-  return src === 'offline' ? `/layers/${l.id}/${z}/${x}/${y}.png` : l.online(z, x, y);
+  return src === 'offline' || !l.online ? `/layers/${l.id}/${z}/${x}/${y}.png` : l.online(z, x, y);
 }
 
 const world = (z) => TILE * 2 ** z;

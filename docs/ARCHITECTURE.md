@@ -192,8 +192,10 @@ Setup → Barca (il nostro trasponder) non sono traffico. Setup → Traffico acc
 LoRa (sezione `traffic`); `GET /api/v1/traffic` dà messaggi ricevuti e bersagli.
 
 **Mappe offline e livelli.** Il core serve la mappa di sfondo in `/tiles/z/x/y.jpg` e i livelli
-sopra la mappa in `/layers/<id>/z/x/y.png` (`depth` e `contours` da EMODnet Bathymetry, `seamark`
-da OpenSeaMap; si scaricano con `deploy/raspberry-pi/scarica-livelli.py`). Le cartelle si scelgono
+sopra la mappa in `/layers/<id>/z/x/y.png` (`depth` e `contours` disegnati da `deploy/raspberry-pi/profondita.py`
+dalla griglia EMODnet Bathymetry, con colori per acque basse e linee a 2-50 m, perché i livelli
+già colorati di EMODnet vanno da 0 a 6000 m; `seamark` scaricato da OpenSeaMap; tutto con
+`deploy/raspberry-pi/scarica-livelli.py`). Le cartelle si scelgono
 nel Setup → Mappe (sezione `maps` di setup.json; vuote = `/var/lib/navigate/tiles` e
 `/var/lib/navigate/layers/<id>`), dove si decide anche quali livelli si possono usare a bordo.
 `GET /api/v1/maps` dice per ogni cartella se il core la trova e quali zoom contiene. Si servono
