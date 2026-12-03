@@ -373,7 +373,7 @@ mod tests {
     #[test]
     fn fast_packet() {
         // 129029 lungo 43 byte: latitudine e longitudine ai byte 7 e 15
-        let mut msg = vec![0u8; 43];
+        let mut msg = [0u8; 43];
         msg[7..15].copy_from_slice(&((10.5 * 1e16) as i64).to_le_bytes());
         msg[15..23].copy_from_slice(&((10.25 * 1e16) as i64).to_le_bytes());
         let mut a = Assembler::default();

@@ -33,7 +33,7 @@ pub struct NavApp {
     pub host: String,
 }
 
-pub fn router(app: NavApp, tiles_dir: Option<PathBuf>) -> Router {
+pub fn router(app: NavApp, tiles_dir: Option<PathBuf>, layers_dir: Option<PathBuf>) -> Router {
     let mut r = Router::new()
         .route("/api/state", get(state))
         .route("/api/config", get(config_get).post(config_post))
@@ -49,6 +49,10 @@ pub fn router(app: NavApp, tiles_dir: Option<PathBuf>) -> Router {
         .with_state(app);
     if let Some(dir) = tiles_dir {
         r = r.nest_service("/tiles", ServeDir::new(dir));
+    }
+    // Livelli sopra la mappa (profondità EMODnet, segnali OpenSeaMap) scaricati per l'uso offline.
+    if let Some(dir) = layers_dir {
+        r = r.nest_service("/layers", ServeDir::new(dir));
     }
     r.layer(CorsLayer::permissive())
 }

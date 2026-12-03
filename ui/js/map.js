@@ -20,6 +20,33 @@ function tileUrl(src, z, x, y) {
   return null;
 }
 
+// Livelli sopra la mappa di sfondo. Online dai loro server, offline dal core (/layers/<id>/z/x/y.png,
+// cartella dati "layers", scaricati con deploy/raspberry-pi/scarica-livelli.py).
+// Non sono cartografia ufficiale: servono a orientarsi.
+const MERC = 20037508.342789244;
+const bbox3857 = (z, x, y) => {
+  const s = (2 * MERC) / 2 ** z;
+  return [-MERC + x * s, MERC - (y + 1) * s, -MERC + (x + 1) * s, MERC - y * s].map((v) => v.toFixed(2)).join(',');
+};
+const emodnet = (layer) => (z, x, y) => `https://ows.emodnet-bathymetry.eu/wms?service=WMS&request=GetMap&version=1.1.1&layers=${layer}&styles=&format=image/png&transparent=true&width=256&height=256&srs=EPSG:3857&bbox=${bbox3857(z, x, y)}`;
+export const LAYERS = [
+  { id: 'depth', name: 'Profondità a colori (EMODnet)', credit: 'EMODnet Bathymetry', alpha: 0.7, minZ: 3, maxZ: 12, online: emodnet('emodnet:mean_multicolour') },
+  { id: 'contours', name: 'Linee di profondità (EMODnet)', credit: 'EMODnet Bathymetry', alpha: 1, minZ: 8, maxZ: 13, online: emodnet('emodnet:contours') },
+  { id: 'seamark', name: 'Segnali, boe e fari (OpenSeaMap)', credit: 'OpenSeaMap', alpha: 1, minZ: 9, maxZ: 15, online: (z, x, y) => `https://tiles.openseamap.org/seamark/${z}/${x}/${y}.png` },
+];
+let layersOn = { depth: false, contours: false, seamark: true };
+try { Object.assign(layersOn, JSON.parse(localStorage.getItem('nc.layers') || '{}')); } catch { /* ignorato */ }
+export const layerOn = (id) => !!layersOn[id];
+export function setLayer(id, on) {
+  layersOn[id] = !!on;
+  try { localStorage.setItem('nc.layers', JSON.stringify(layersOn)); } catch { /* ignorato */ }
+  for (const m of instances) m.sourceChanged();
+}
+function layerUrl(l, z, x, y) {
+  if (z < l.minZ) return null;
+  return src === 'offline' ? `/layers/${l.id}/${z}/${x}/${y}.png` : l.online(z, x, y);
+}
+
 const world = (z) => TILE * 2 ** z;
 const lonToX = (lon, z) => (lon + 180) / 360 * world(z);
 const latToY = (lat, z) => {
@@ -87,10 +114,11 @@ export function createMap(container, opts = {}) {
   // Si ridisegna ogni tanto anche da fermi, per riprovare i tasselli mancanti.
   setInterval(() => { if (missing) dirty = true; }, RETRY_MS / 2);
 
-  function getTile(z, x, y) {
+  function getTile(z, x, y, layer = null) {
     const n = 2 ** z;
     if (y < 0 || y >= n) return null;
-    const url = tileUrl(src, z, ((x % n) + n) % n, y);
+    const xx = ((x % n) + n) % n;
+    const url = layer ? layerUrl(layer, z, xx, y) : tileUrl(src, z, xx, y);
     if (!url) return null;
     let e = tiles.get(url);
     if (e && e.bad && Date.now() - e.t > RETRY_MS) { tiles.delete(url); e = null; }
@@ -109,10 +137,10 @@ export function createMap(container, opts = {}) {
       setTimeout(() => { if (!done) { e.bad = true; e.t = Date.now(); e.img.src = ''; end(); } }, 10000);
       e.img.src = url;
       tiles.set(url, e);
-      if (tiles.size > 200) tiles.delete(tiles.keys().next().value);
+      if (tiles.size > 500) tiles.delete(tiles.keys().next().value);
     }
-    if (e.bad) missing++;
-    else if (!e.ok) waiting++;
+    // un livello che manca (zona non scaricata, niente segnali) non fa scattare l'avviso "mappa non disponibile"
+    if (e.bad) { if (!layer) missing++; } else if (!e.ok) waiting++;
     return e.ok ? e.img : null;
   }
 
@@ -169,6 +197,24 @@ export function createMap(container, opts = {}) {
           const img = getTile(z, tx, ty);
           if (img) c.drawImage(img, tx * TILE - cx, ty * TILE - cy, TILE, TILE);
         }
+      }
+    }
+    // Livelli (profondità, linee, segnali) sopra lo sfondo, anche senza mappa di sfondo
+    {
+      const z = view.z;
+      const cx = lonToX(view.lon, z) - w / 2, cy = latToY(view.lat, z) - h / 2;
+      for (const l of LAYERS) {
+        if (!layersOn[l.id]) continue;
+        c.globalAlpha = l.alpha;
+        // oltre il suo dettaglio massimo il livello si ingrandisce (i dati non hanno più dettaglio)
+        const zz = Math.min(z, l.maxZ), T = TILE * 2 ** (z - zz);
+        for (let tx = Math.floor(cx / T); tx * T < cx + w; tx++) {
+          for (let ty = Math.floor(cy / T); ty * T < cy + h; ty++) {
+            const img = getTile(zz, tx, ty, l);
+            if (img) c.drawImage(img, tx * T - cx, ty * T - cy, T, T);
+          }
+        }
+        c.globalAlpha = 1;
       }
     }
 
@@ -290,7 +336,8 @@ export function createMap(container, opts = {}) {
     c.strokeStyle = '#fff'; c.lineWidth = 2;
     c.beginPath(); c.moveTo(w - 20 - px, h - 26); c.lineTo(w - 20 - px, h - 20); c.lineTo(w - 20, h - 20); c.lineTo(w - 20, h - 26); c.stroke();
     label(m >= 926 ? `${(m / 1852).toFixed(m >= 1852 ? 0 : 1)} NM` : `${m} m`, w - 20 - px, h - 30, '#fff');
-    if (src === 'online') label('© OpenStreetMap', 10, h - 10, '#fff');
+    const credits = [src === 'online' ? '© OpenStreetMap' : '', ...new Set(LAYERS.filter((l) => layersOn[l.id]).map((l) => l.credit))].filter(Boolean);
+    if (credits.length) label(`${credits.join(' · ')}${LAYERS.some((l) => layersOn[l.id]) ? ` · ${tr('non cartografia ufficiale')}` : ''}`, 10, h - 10, '#fff');
     if (overlay) {
       c.save();
       try { overlay(c, { w, h, px: proj, ll: unproj }); } catch (err) { console.warn('overlay', err); }

@@ -218,13 +218,14 @@ async fn main() {
         .tiles_dir
         .clone()
         .or_else(|| data_dir.as_ref().map(|d| d.join("tiles")));
+    let layers_dir = data_dir.as_ref().map(|d| d.join("layers"));
     let nav = navplotter_api::NavApp {
         node,
         userdata,
         host,
     };
     let router = api::router(app, cfg.server.ui_dir.clone())
-        .merge(navplotter_api::router(nav, tiles_dir))
+        .merge(navplotter_api::router(nav, tiles_dir, layers_dir))
         .merge(routesim::router(onboard_app.clone()))
         .merge(imu::router())
         .merge(io::router())
