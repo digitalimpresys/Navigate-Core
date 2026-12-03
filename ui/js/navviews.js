@@ -147,8 +147,26 @@ export function createHighway(el) {
   const HALF = 0.3 * NM; // metà larghezza della strada vicino a noi
   const LANE = 0.05 * NM; // metà della nostra corsia
   let data = null;
+  // Senso di movimento, come nella Bussola: tratteggi e increspature dell'acqua scorrono verso di
+  // noi tanto più in fretta quanto più va la barca (velocità esagerata, solo per l'effetto).
+  const FLOW = 15;                // m/s sullo schermo per ogni nodo
+  const DASH = 0.1 * NM;          // passo dei tratteggi laterali
+  const NEAR = -CAM * 0.5;        // punto più vicino disegnato
+  const ripples = Array.from({ length: 42 }, () => ({ f: NEAR + Math.random() * (AHEAD - NEAR), s: (Math.random() * 2 - 1) * HALF * 1.6, k: 0.6 + Math.random() * 0.8 }));
+  let travel = 0, lastT = 0, moveTimer = 0;
 
   function draw() {
+    const now = performance.now();
+    const dt = lastT ? Math.min(0.25, (now - lastT) / 1000) : 0;
+    lastT = now;
+    const sogKn = Number.isFinite(boatInfo?.sog) ? boatInfo.sog / 0.514444 : 0;
+    const moving = sogKn > 0.3;
+    const step = moving ? sogKn * FLOW * dt : 0;
+    travel = (travel + step) % DASH;
+    for (const r of ripples) {
+      r.f -= step;
+      if (r.f < NEAR) { r.f += AHEAD - NEAR; r.s = (Math.random() * 2 - 1) * HALF * 1.6; }
+    }
     let { c, w, h } = fitCanvas(cv);
     c.clearRect(0, 0, w, h);
     const top = fitCanvas(cvTop);
@@ -169,20 +187,38 @@ export function createHighway(el) {
     c.strokeStyle = `rgba(${ink},${0.18 * inkK})`; c.lineWidth = 1;
     c.beginPath(); c.moveTo(0, hz); c.lineTo(w, hz); c.stroke();
 
-    // corsia della nostra rotta e linee laterali tratteggiate
-    const lane = (s, dash, alpha, width) => {
-      c.setLineDash(dash); c.strokeStyle = `rgba(${ink},${Math.min(1, alpha * inkK)})`; c.lineWidth = width;
-      c.beginPath();
-      for (let f = -CAM * 0.5; f <= AHEAD; f += AHEAD / 60) { const [x, y] = P(f, s); f === -CAM * 0.5 ? c.moveTo(x, y) : c.lineTo(x, y); }
-      c.stroke(); c.setLineDash([]);
-    };
+    // increspature dell'acqua: piccoli archi che vengono incontro alla barca
+    const rc = th0 === 'red' ? '255,90,70' : th0 === 'day' ? '30,95,150' : '190,225,255';
+    c.lineCap = 'round';
+    for (const r of ripples) {
+      const k = scale(r.f), [x, y] = P(r.f, r.s);
+      if (y < hz + 2 || y > h || x < -20 || x > w + 20) continue;
+      const half = Math.max(1.5, 26 * k * r.k);
+      c.strokeStyle = `rgba(${rc},${Math.min(0.32, 0.05 + 0.3 * k) * (moving ? 1 : 0.6)})`;
+      c.lineWidth = Math.max(0.8, 2.2 * k);
+      c.beginPath(); c.moveTo(x - half, y); c.quadraticCurveTo(x, y - half * 0.18, x + half, y); c.stroke();
+    }
+    c.lineCap = 'butt';
+
+    // corsia della nostra rotta
     c.fillStyle = 'rgba(80,170,255,.10)';
     c.beginPath();
     [[-CAM * 0.5, -LANE], [AHEAD, -LANE], [AHEAD, LANE], [-CAM * 0.5, LANE]].forEach(([f, s], i) => { const [x, y] = P(f, s); i ? c.lineTo(x, y) : c.moveTo(x, y); });
     c.fill();
-    // solo le due linee tratteggiate; le distanze stanno lungo quella di destra
+    // solo le due linee tratteggiate (in prospettiva, scorrono con la velocità);
+    // le distanze stanno lungo quella di destra
     const EDGE = HALF * 0.8;
-    lane(-EDGE, [10, 12], 0.3, 1.5); lane(EDGE, [10, 12], 0.3, 1.5);
+    c.strokeStyle = `rgba(${ink},${Math.min(1, 0.3 * inkK)})`;
+    for (const sd of [-EDGE, EDGE]) {
+      for (let f = NEAR - travel; f < AHEAD; f += DASH) {
+        const f0 = Math.max(NEAR, f), f1 = Math.min(AHEAD, f + DASH * 0.45);
+        if (f1 <= f0) continue;
+        const [x0, y0] = P(f0, sd), [x1, y1] = P(f1, sd);
+        c.lineWidth = Math.max(1, 3 * scale(f0));
+        c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+      }
+    }
+    c.lineWidth = 1;
     c.font = '11px system-ui'; c.textAlign = 'left';
     for (const d of [0.25, 0.5, 1, 2]) {
       const [xa, ya] = P(d * NM, -EDGE), [xb] = P(d * NM, EDGE);
@@ -192,8 +228,7 @@ export function createHighway(el) {
     }
 
     // scia: più lunga e chiara con la velocità
-    const sogKn = Number.isFinite(boatInfo?.sog) ? boatInfo.sog / 0.514444 : 0;
-    if (sogKn > 0.3) {
+    if (moving) {
       const a = Math.min(0.35, 0.08 + sogKn * 0.03), spread = Math.min(0.09, 0.03 + sogKn * 0.008);
       const wg = c.createLinearGradient(0, by - 6, 0, h);
       const wc = document.documentElement.dataset.theme === 'red' ? '255,70,50' : '225,242,255';
@@ -214,6 +249,9 @@ export function createHighway(el) {
       stern.set({ rollRad: boatInfo?.roll, awaRad: boatInfo?.awa, sailsUp: boatInfo?.sailsUp });
       stern.render();
     }
+    // in movimento si ridisegna circa 25 volte al secondo finché la Strada è visibile
+    clearTimeout(moveTimer);
+    if (moving) moveTimer = setTimeout(() => p.request(), 40); else lastT = 0;
     // barche e scritte sul livello sopra la nostra barca, così non le nascondono le vele
     c = top.c;
     if (!data) { note.innerHTML = noteHtml('', 'nessuna posizione o direzione della barca'); if (!use3d) drawOwn2d(); return; }
