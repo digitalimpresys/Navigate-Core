@@ -60,6 +60,8 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
  * opts.onMoveWaypoint(id, {lat, lon}, from): se c'è, un waypoint (non MOB) tenuto premuto mezzo
  * secondo si solleva, segue il dito e si posa dove il dito si alza; la carta intanto resta ferma.
  * opts.onTap({lat, lon}): tocco sul mare, lontano dai waypoint.
+ * opts.onTapRoute(i, {lat, lon}): tocco sul tratteggiato della rotta, tra il punto i e i+1 di
+ * data.route; il punto passato è quello del tratto più vicino al dito.
  * api.setOverlay(fn): fn(ctx, {w, h, px(lat, lon), ll(x, y)}) disegna sopra la carta (meteo, piano).
  */
 export function createMap(container, opts = {}) {
@@ -377,7 +379,14 @@ export function createMap(container, opts = {}) {
           dirty = true;
         }, 500);
       } else {
-        press = setTimeout(() => { if (!moved && pts.size === 1) { moved = true; opts.onLongPress?.(unproj(e.offsetX, e.offsetY)); } }, 700);
+        press = setTimeout(() => {
+          if (moved || pts.size !== 1) return;
+          moved = true;
+          // Tenuto premuto sul tratteggiato della rotta: il waypoint nuovo entra in quel tratto.
+          const leg = opts.onTapRoute ? routeHit(e.offsetX, e.offsetY) : null;
+          if (leg) opts.onTapRoute(leg.i, leg.ll);
+          else opts.onLongPress?.(unproj(e.offsetX, e.offsetY));
+        }, 700);
       }
     }
   });
@@ -437,10 +446,27 @@ export function createMap(container, opts = {}) {
         const d = Math.hypot(x - e.offsetX, y - e.offsetY);
         if (d < bd) { bd = d; best = wp; }
       }
+      const leg = best ? null : routeHit(e.offsetX, e.offsetY);
       if (best) opts.onTapWaypoint?.(best.id);
+      else if (leg && opts.onTapRoute) opts.onTapRoute(leg.i, leg.ll);
       else opts.onTap?.(unproj(e.offsetX, e.offsetY));
     }
   };
+  // Tratto della rotta entro 18 px dal dito: indice e punto più vicino sul tratto.
+  function routeHit(x, y) {
+    let hit = null, bd = 18;
+    for (let i = 0; i < data.route.length - 1; i++) {
+      const [ax, ay] = proj(at(data.route[i]).lat, at(data.route[i]).lon);
+      const [bx, by] = proj(at(data.route[i + 1]).lat, at(data.route[i + 1]).lon);
+      const vx = bx - ax, vy = by - ay, len2 = vx * vx + vy * vy;
+      if (len2 < 1) continue;
+      const t = Math.max(0.05, Math.min(0.95, ((x - ax) * vx + (y - ay) * vy) / len2));
+      const px = ax + t * vx, py = ay + t * vy;
+      const d = Math.hypot(x - px, y - py);
+      if (d < bd) { bd = d; hit = { i, ll: unproj(px, py) }; }
+    }
+    return hit;
+  }
   cv.addEventListener('pointerup', up);
   cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', (e) => { e.preventDefault(); setZoom(view.z + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
