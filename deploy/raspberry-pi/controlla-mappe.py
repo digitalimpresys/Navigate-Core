@@ -6,7 +6,7 @@ suoi fratelli (gli altri tre figli dello stesso tassello dello zoom più basso) 
 è il buco tipico di uno scaricamento interrotto. Scrive l'elenco in un file di testo.
 
 Esempio:
-    ./controlla-mappe.py                       # /var/lib/navigate/tiles
+    sudo ./controlla-mappe.py                  # /var/lib/navigate/tiles (è del servizio)
     ./controlla-mappe.py --cartella /un/altra/cartella
 """
 
@@ -26,9 +26,13 @@ def lon_of(x, z):
 def main():
     ap = argparse.ArgumentParser(description="Trova i tasselli mancanti nelle mappe offline.")
     ap.add_argument("--cartella", default="/var/lib/navigate/tiles")
-    ap.add_argument("--elenco", default=os.path.expanduser("~/tasselli-mancanti.txt"))
+    ap.add_argument("--elenco", default="/tmp/tasselli-mancanti.txt")
     a = ap.parse_args()
 
+    try:
+        os.listdir(a.cartella)
+    except PermissionError:
+        raise SystemExit(f"{a.cartella} è del servizio Navigate Core: lancia lo script con sudo davanti.")
     have = {}
     for zs in sorted(os.listdir(a.cartella), key=lambda s: int(s) if s.isdigit() else -1):
         if not zs.isdigit():
