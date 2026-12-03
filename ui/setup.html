@@ -49,6 +49,7 @@
         <nav class="su-tabs" id="su-tabs">
           <button data-page="boat"><svg viewBox="0 0 24 24" class="ic"><path d="M4 15h16l-2 4H6z"/><path d="M12 3v12M12 4l6 9h-6"/></svg>Barca</button>
           <button data-page="arch"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/><path d="M7 11v5h6"/></svg>Architettura</button>
+          <button data-page="power"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="7" width="16" height="12" rx="2"/><path d="M19 11h2v4h-2M7 4v3M15 4v3M8 13h3M9.5 11.5v3M13 13h3"/></svg>Impianto elettrico</button>
           <button data-page="io"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="11" r="1.5"/></svg>Ingressi e uscite</button>
           <button data-page="lora"><svg viewBox="0 0 24 24" class="ic"><path d="M12 20v-8"/><circle cx="12" cy="10" r="2"/><path d="M8 6a6 6 0 0 0 0 8M16 6a6 6 0 0 1 0 8M5 3a10 10 0 0 0 0 14M19 3a10 10 0 0 1 0 14"/></svg>LoRa</button>
           <button data-page="gyro"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3"/><path d="M12 4v16"/></svg>Giroscopio</button>
@@ -107,6 +108,34 @@
               </div>
             </div>
             <p class="muted su-note">Togliendo l'estensione, le sue uscite spariscono dal pannello di guida (la composizione resta salvata e torna se la riattivi).</p>
+          </div>
+
+          <!-- Impianto elettrico -->
+          <div class="su-page" data-page="power" id="su-power">
+            <div class="su-head"><h2>Impianto elettrico</h2><span class="su-msg" data-msg="power"></span><button class="set-btn primary" data-save="power">Salva</button></div>
+            <div class="su-card pw-layout-card">
+              <div class="pw-step"><span class="pw-n">1</span><span>Com'è fatto l'impianto</span></div>
+              <div class="seg pw-layouts">
+                <button data-layout="1m1s">1 motore + 1 servizi</button>
+                <button data-layout="1m2s">1 motore + 2 servizi</button>
+                <button data-layout="2m1s">2 motore + 1 servizi</button>
+                <button data-layout="custom">Personalizzato</button>
+              </div>
+              <span class="muted-s pw-sum" id="pw-sum"></span>
+            </div>
+            <div class="su-card pw-diagram-card"><svg id="pw-diagram" class="pw-diagram" role="img" aria-label="Schema a blocchi dell'impianto"></svg></div>
+            <div class="pw-cols">
+              <div class="su-card pw-col">
+                <div class="pw-step"><span class="pw-n">2</span><span>Batterie</span><button class="set-btn pw-add" data-add-bat>+ Batteria</button></div>
+                <div id="pw-bats" class="pw-list"></div>
+              </div>
+              <div class="su-card pw-col">
+                <div class="pw-step"><span class="pw-n">3</span><span>Chi le carica</span></div>
+                <div class="pw-adds"><button class="set-btn pw-add" data-add-chg="ac">+ Da rete</button><button class="set-btn pw-add" data-add-chg="alt">+ Alternatore</button><button class="set-btn pw-add" data-add-chg="dcdc">+ DC-DC</button><button class="set-btn pw-add" data-add-chg="solar">+ Solare</button></div>
+                <div id="pw-chgs" class="pw-list"></div>
+              </div>
+            </div>
+            <p class="muted su-note"><b class="pw-bt">BT</b> = l'apparecchio trasmette i suoi dati in Bluetooth. La lettura dal Raspberry arriva in un passo successivo: per i Victron servirà la chiave che si trova nell'app VictronConnect.</p>
           </div>
 
           <!-- Ingressi e uscite -->

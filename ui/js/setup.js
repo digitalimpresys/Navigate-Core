@@ -13,6 +13,7 @@ import {
   channelMeta, displayName, displaySub, cacheSetup, cachedSetup,
 } from './circuits.js';
 import { initSensitive, refreshSensitive } from './setup-sensors.js';
+import { initPower, defaultPower } from './setup-power.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -71,7 +72,8 @@ let cfg = null;              // ultima lettura di /api/v1/setup
 let arch = clone(DEFAULT_ARCH);
 let panel = defaultPanel();
 let inputNames = {};
-let dirty = { boat: false, arch: false, panel: false };
+let dirty = { boat: false, arch: false, panel: false, power: false };
+let power = null;
 
 async function load() {
   let r;
@@ -90,7 +92,8 @@ async function load() {
   panel = cfg.panel?.slots ? clone(cfg.panel) : defaultPanel();
   panel.channels ??= {};
   inputNames = clone(cfg.inputs) || {};
-  dirty = { boat: false, arch: false, panel: false };
+  power = cfg.power?.batteries ? clone(cfg.power) : defaultPower();
+  dirty = { boat: false, arch: false, panel: false, power: false };
   showMain();
 }
 
@@ -156,12 +159,12 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---------- Pagine ----------
-const PAGES = ['boat', 'arch', 'io', 'lora', 'gyro', 'account'];
+const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'account'];
 function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
   $('#su-logout').hidden = false;
-  fillBoat(); renderArch(); renderIo(); renderInputs();
+  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
   showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
@@ -192,6 +195,19 @@ async function save(key, body) {
   dirty[key] = false;
   msg(key, preview ? '✓ salvato (anteprima: solo in questo schermo)' : '✓ salvato', 'good');
 }
+
+// ---------- Impianto elettrico ----------
+const powerPage = initPower({
+  get: () => power,
+  set: (p) => { power = p; },
+  dirty: () => markDirty('power'),
+  confirm: (text, ok) => confirmBox(text, ok),
+});
+$('[data-save="power"]').addEventListener('click', () => {
+  const bad = power.batteries.find((b) => !String(b.name).trim() || !(b.ah > 0));
+  if (bad) return msg('power', `Controlla nome e capacità di ${bad.name || 'una batteria'}`, 'bad');
+  save('power', { power: clone(power) });
+});
 
 // ---------- A) Barca ----------
 const BOAT_NUM = ['loa', 'beam', 'height', 'draft'];
