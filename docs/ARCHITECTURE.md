@@ -349,7 +349,9 @@ Le chiavi stanno in `setup.json` sotto `victronKeys`, si scrivono con
 `GET /api/v1/ble` dà gli apparecchi visti e i valori. L'ascolto è acceso solo se c'è almeno una
 chiave o durante una ricerca dal Setup (3 minuti): la radio è la stessa del Wi-Fi del tablet.
 Da verificare a bordo: permessi D-Bus del servizio, convivenza con il Wi-Fi, portata dalla
-posizione del Raspberry. Tester delle batterie e BMS LiTime arrivano dopo (protocolli non ufficiali).
+posizione del Raspberry. Tester BM6 e BMS LiTime/Redodo (protocolli non ufficiali, da progetti
+open source) non trasmettono da soli: il core si collega ogni 20 secondi (GATT), chiede i dati e si
+scollega, così l'app del telefono può ancora collegarsi. L'indirizzo sta nella batteria (`mac`).
 
 ### 7.4 Opzionali
 

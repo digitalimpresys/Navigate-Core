@@ -155,6 +155,7 @@ async fn main() {
     imupair::init(data_dir.as_ref());
     imupair::spawn();
     ble::spawn(bus.clone());
+    ble::spawn_poller(bus.clone());
     let userdata = waypoints::UserStore::new(data_dir.as_ref());
     waypoints::spawn(bus.clone(), userdata.clone());
     let onboard_app = onboard::Onboard {

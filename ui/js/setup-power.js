@@ -11,8 +11,8 @@ export const CHEM = { lead: 'Piombo acido', agm: 'AGM', gel: 'Gel', lifepo4: 'Li
 export const ROLE = { engine: 'Motore', house: 'Servizi' };
 export const MONITORS = {
   none: { name: 'Nessuno' },
-  'bt-tester': { name: 'Tester Bluetooth 12 V', bt: true },
-  bms: { name: 'BMS della batteria (Bluetooth)', bt: true },
+  'bt-tester': { name: 'Tester Bluetooth BM6', bt: true },
+  bms: { name: 'BMS LiTime / Redodo (Bluetooth)', bt: true },
   'victron-shunt': { name: 'Victron SmartShunt / BMV', bt: true },
 };
 // Apparecchi di carica: tipo → modelli. "outs" = quante batterie può caricare.
@@ -35,6 +35,8 @@ export const MODELS = {
 // Modelli Victron letti dal core ("Instant Readout"): tipo dell'annuncio Bluetooth.
 const VICTRON = { 'ip22-3': 'ac', 'ip22-1': 'ac', 'orion-tr-30': 'dcdc', 'mppt-100-50': 'solar' };
 const STATES = { 0: 'Spento', 1: 'Basso consumo', 2: 'Guasto', 3: 'Bulk', 4: 'Assorbimento', 5: 'Mantenimento', 6: 'Conservazione', 7: 'Equalizzazione', 11: 'Alimentatore', 245: 'Avvio', 246: 'Ripete assorbimento', 247: 'Ricondizionamento', 248: 'Protezione batteria', 249: 'Attivo', 252: 'Controllo esterno' };
+// Tester e BMS che il core sa leggere: monitor → tipo visto in Bluetooth.
+const MON_KIND = { 'bt-tester': 'bm6', bms: 'litime' };
 const macId = (m) => String(m || '').toLowerCase().replace(/[^0-9a-f]/g, '');
 const fmt = (v, d = 1) => Number(v).toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d });
 const SOURCES = { shore: 'Rete 230 V', engine: 'Motore (alternatore)', solar: 'Pannelli solari' };
@@ -84,6 +86,7 @@ export function initPower(io) {
         <label class="su-field"><span>Tensione</span><select data-f="volts">${opts({ 12: '12 V', 24: '24 V' }, String(b.volts))}</select></label>
         <label class="su-field"><span>Capacità (Ah)</span><input data-f="ah" type="text" inputmode="numeric" maxlength="4" value="${esc(b.ah)}"></label>
         <label class="su-field pw-wide"><span>Misura</span><select data-f="monitor">${opts(MONITORS, b.monitor)}</select></label>
+        ${MON_KIND[b.monitor] ? `<div class="pw-wide pw-ble" data-ble-bat="${b.id}">${monBlock(b)}</div>` : ''}
       </div></div>`;
   }
   function chgCard(c) {
@@ -163,7 +166,49 @@ export function initPower(io) {
     else if (hasKey && !d) data = `<div class="pw-live muted-s">${ble.problem ? `<span class="bad">${esc(ble.problem)}</span>` : 'In attesa del segnale…'}</div>`;
     return `<div class="pw-lab">Bluetooth</div>${head}${key}${data}`;
   }
+  function monLive(d) {
+    const v = d.values || {};
+    const parts = [];
+    if (v.v != null) parts.push(`<b>${fmt(v.v, 2)} V</b>`);
+    if (v.i != null) parts.push(`${v.i > 0 ? '+' : ''}${fmt(v.i, 1)} A`);
+    if (v.soc != null) parts.push(`${fmt(v.soc, 0)}%${v.ah != null ? ` (${fmt(v.ah, 1)} Ah)` : ''}`);
+    if (v.temp != null) parts.push(`${fmt(v.temp, 0)} °C`);
+    if (v.cycles != null) parts.push(`${fmt(v.cycles, 0)} cicli`);
+    const cells = Object.keys(v).filter((k) => /^cell\d+$/.test(k)).map((k) => v[k]);
+    if (cells.length) parts.push(`celle ${fmt(Math.min(...cells), 3)}…${fmt(Math.max(...cells), 3)} V`);
+    if (v.problem) parts.push('<span class="bad">allarme del BMS</span>');
+    return parts.join(' · ');
+  }
+  function monBlock(b) {
+    const kind = MON_KIND[b.monitor];
+    const id = macId(b.mac);
+    if (!id) {
+      const used = new Set(pw.batteries.map((x) => macId(x.mac)).filter(Boolean));
+      const cand = ble.devices.filter((d) => d.kind === kind && !used.has(d.id));
+      const chips = cand.map((d) => `<button type="button" class="pw-chip" data-ble-pick="${esc(d.mac)}">${esc(d.name || kind.toUpperCase())} <span class="muted-s">${esc(d.mac.slice(-5))}${d.rssi != null ? ` · ${d.rssi} dBm` : ''}</span></button>`).join('');
+      let state;
+      if (ble.problem) state = `<span class="bad">${esc(ble.problem)}</span>`;
+      else if (ble.searching) state = cand.length ? (kind === 'bm6' ? 'Tocca il tester di questa batteria (se sono più di uno, il segnale più forte è il più vicino):' : 'Tocca la batteria:') : 'Cerco… deve essere montato sulla batteria e vicino al Raspberry.';
+      else state = 'Non ancora abbinato al suo segnale Bluetooth.';
+      return `<div class="pw-lab">Bluetooth</div><div class="pw-ble-row"><span class="muted-s">${state}</span>
+        ${ble.searching ? '' : '<button type="button" class="set-btn pw-add" data-ble-search>Cerca</button>'}</div>
+        ${chips ? `<div class="pw-to">${chips}</div>` : ''}`;
+    }
+    const d = ble.devices.find((x) => x.id === id);
+    const ok = d && d.key === 'ok' && Object.keys(d.values || {}).length;
+    const head = `<div class="pw-ble-row"><span class="pw-ble-dot${ok && !d.error ? ' on' : ''}"></span><b>${esc(d?.name || (kind === 'bm6' ? 'BM6' : 'LiTime'))}</b><span class="muted-s">${esc(b.mac)}</span>
+      <button type="button" class="set-btn pw-add pw-ble-x" data-ble-unlink>Scollega</button></div>`;
+    let data;
+    if (ok) data = `<div class="pw-live">${monLive(d)}${d.error ? ` <span class="muted-s">(ultima lettura: ${esc(d.error)})</span>` : ''}</div>`;
+    else if (d?.error) data = `<div class="pw-live"><span class="bad">${esc(d.error)}</span></div>`;
+    else data = `<div class="pw-live muted-s">${ble.problem ? `<span class="bad">${esc(ble.problem)}</span>` : 'Si collega ogni 20 secondi: dopo aver salvato arriva la prima lettura…'}</div>`;
+    return `<div class="pw-lab">Bluetooth</div>${head}${data}`;
+  }
   function renderBle() {
+    root.querySelectorAll('[data-ble-bat]').forEach((el) => {
+      const b = pw.batteries.find((x) => x.id === el.dataset.bleBat);
+      if (b) el.innerHTML = monBlock(b);
+    });
     root.querySelectorAll('[data-ble-for]').forEach((el) => {
       if (el.contains(document.activeElement) && document.activeElement.matches('input')) return;
       const c = pw.chargers.find((x) => x.id === el.dataset.bleFor);
@@ -177,7 +222,7 @@ export function initPower(io) {
     });
   }
   async function pollBle() {
-    if (!pw || root.hidden || !pw.chargers.some((c) => VICTRON[c.model])) return;
+    if (!pw || root.hidden || !(pw.chargers.some((c) => VICTRON[c.model]) || pw.batteries.some((b) => MON_KIND[b.monitor]))) return;
     try {
       const r = await io.api('GET', '/api/v1/ble');
       if (r.ok) { ble = r.json; renderBle(); }
@@ -219,6 +264,10 @@ export function initPower(io) {
       pw.layout = 'custom'; return changed(true);
     }
     if (t.dataset.delChg) { pw.chargers = pw.chargers.filter((x) => x.id !== t.dataset.delChg); return changed(true); }
+    const bEl = t.closest('[data-bat]');
+    const bt = bEl && pw.batteries.find((x) => x.id === bEl.dataset.bat);
+    if (bt && t.dataset.blePick) { bt.mac = t.dataset.blePick; return changed(true); }
+    if (bt && t.dataset.bleUnlink !== undefined) { bt.mac = ''; return changed(true); }
     const cEl = t.closest('[data-chg]');
     const ch = cEl && pw.chargers.find((x) => x.id === cEl.dataset.chg);
     if (t.dataset.bleSearch !== undefined) {
@@ -274,6 +323,7 @@ export function initPower(io) {
       const b = pw.batteries.find((x) => x.id === bEl.dataset.bat);
       b[f] = f === 'volts' ? +e.target.value : e.target.value;
       if (f === 'role') pw.layout = 'custom';
+      if (f === 'monitor') b.mac = '';
       return changed(true);
     }
     if (cEl) {

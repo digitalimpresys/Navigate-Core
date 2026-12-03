@@ -78,7 +78,10 @@ function mockBle(method, path, body) {
     dev('C0:1D:52:7A:10:02', 'IP22 Servizi', 'ac', { state: 4, error: 0, v1: w(14.1, 14.3), i1: w(8, 12), temp: 31 }),
     dev('D4:2B:11:66:20:03', 'Orion Smart', 'dcdc', { state: 0, error: 0, vin: 12.71, offReason: 128 }),
     dev('E8:9C:3F:05:30:04', 'SmartSolar 100/50', 'solar', { state: 3, error: 0, v: w(13.2, 13.4), i: w(9, 14), pvW: Math.round(w(120, 190)), yieldWh: 640 }),
-  ].filter((d) => bleFake.searching || bleFake.keys.includes(d.id));
+    { ...dev('A4:C1:38:5B:00:11', 'BM6', 'bm6', {}), key: 'ok', values: { v: w(12.6, 12.8), soc: 88, temp: 17 } },
+    { ...dev('A4:C1:38:5B:00:12', 'BM6', 'bm6', {}), key: 'ok', values: { v: w(12.5, 12.7), soc: 84, temp: 17 } },
+    { ...dev('C8:47:80:12:00:21', 'L-12320BNNA70', 'litime', {}), key: 'ok', values: { v: w(13.2, 13.3), i: w(-4, 9), soc: 76, ah: 243.2, temp: 19, cycles: 41, cell1: 3.311, cell2: 3.314, cell3: 3.309, cell4: 3.312 } },
+  ].filter((d) => bleFake.searching || bleFake.keys.includes(d.id) || d.kind === 'bm6' || d.kind === 'litime');
   return { ok: true, status: 200, json: { listening: true, searching: bleFake.searching, problem: null, keys: bleFake.keys, devices } };
 }
 async function api(method, path, body) {

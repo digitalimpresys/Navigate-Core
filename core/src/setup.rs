@@ -158,6 +158,27 @@ pub fn victron_keys() -> HashMap<String, [u8; 16]> {
     })
 }
 
+/// Tester e BMS Bluetooth abbinati alle batterie nel Setup: (indirizzo, "bt-tester" | "bms").
+pub fn ble_targets() -> Vec<(String, String)> {
+    with(|s| {
+        s.data
+            .get("power")
+            .and_then(|p| p.get("batteries"))
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|b| {
+                        let mac = b["mac"].as_str()?;
+                        let m = b["monitor"].as_str()?;
+                        (crate::ble::mac_id(mac).len() == 12 && (m == "bt-tester" || m == "bms"))
+                            .then(|| (mac.to_string(), m.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
 /// Salva (o con chiave vuota cancella) la chiave di un apparecchio Victron. Solo amministratore.
 async fn victron_key(headers: HeaderMap, Json(b): Json<Value>) -> Response {
     if !admin(&headers) {
