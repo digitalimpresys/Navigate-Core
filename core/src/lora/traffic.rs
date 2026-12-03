@@ -51,6 +51,13 @@ pub struct Target {
     pub tcpa_s: f64,
     pub dist_nm: f64,
     pub brg: f64,
+    /// Arriva dal ricevitore AIS (id = MMSI), non da LoRa.
+    pub ais: bool,
+    /// AIS: 'A' o 'B'
+    pub class: char,
+    pub ship_type: u8,
+    pub callsign: String,
+    pub heading: Option<f64>,
 }
 
 impl Target {
@@ -138,9 +145,17 @@ impl AlarmSettings {
     }
 }
 
+/// AIS: le navi ferme trasmettono ogni 3 minuti.
+const AIS_STALE_S: f64 = 200.0;
+const AIS_EXPIRE_S: f64 = 600.0;
+const AIS_MAX: usize = 300;
+
 #[derive(Default)]
 pub struct Traffic {
     pub targets: BTreeMap<u32, Target>,
+    /// Dal Setup → Traffico: barche LoRa o AIS da non mostrare né controllare.
+    pub hide_lora: bool,
+    pub hide_ais: bool,
     pub quiet: Vec<u32>,
     pub alarm_name: String,
     pub alarm_active: bool,
@@ -151,7 +166,12 @@ impl Traffic {
     /// Una posizione nuova (non una copia già vista).
     pub fn heard(&mut self, pos: &Position, rssi: f64, now: f64) -> Option<&Target> {
         self.rx_count += 1;
-        if !self.targets.contains_key(&pos.id) && self.targets.len() >= MAX_TARGETS {
+        if self.targets.get(&pos.id).is_some_and(|t| t.ais) {
+            return None; // stesso numero di un MMSI: vince l'AIS
+        }
+        if !self.targets.contains_key(&pos.id)
+            && self.targets.values().filter(|t| !t.ais).count() >= MAX_TARGETS
+        {
             return None;
         }
         let t = self.targets.entry(pos.id).or_insert_with(|| Target {
@@ -171,6 +191,44 @@ impl Traffic {
         t.rssi = rssi;
         t.relayed = pos.ttl < MESH_TTL;
         Some(t)
+    }
+
+    /// Una posizione dal ricevitore AIS.
+    pub fn heard_ais(&mut self, r: &crate::ais::Report, st: Option<&crate::ais::Static>, now: f64) {
+        if self.targets.get(&r.mmsi).is_some_and(|t| !t.ais) {
+            return; // un nodo LoRa con lo stesso numero: caso rarissimo, resta il LoRa
+        }
+        if !self.targets.contains_key(&r.mmsi)
+            && self.targets.values().filter(|t| t.ais).count() >= AIS_MAX
+        {
+            return;
+        }
+        let t = self.targets.entry(r.mmsi).or_insert_with(|| Target {
+            id: r.mmsi,
+            ais: true,
+            ..Default::default()
+        });
+        if let Some(st) = st {
+            if !st.name.is_empty() {
+                t.name = st.name.clone();
+            }
+            t.ship_type = st.ship_type;
+            t.callsign = st.callsign.clone();
+        }
+        t.class = r.class;
+        t.lat = r.lat;
+        t.lon = r.lon;
+        // senza rotta valida si usa la prua; senza velocità la si considera ferma
+        t.cog = r.cog.or(r.heading).unwrap_or(0.0);
+        t.sog = r.sog.unwrap_or(0.0);
+        t.heading = r.heading;
+        t.last_seen = now;
+        t.stale_after = AIS_STALE_S;
+        t.expire_after = AIS_EXPIRE_S;
+    }
+
+    pub fn hidden(&self, t: &Target) -> bool {
+        if t.ais { self.hide_ais } else { self.hide_lora }
     }
 
     pub fn set_quiet(&mut self, id: u32, on: bool) {
@@ -193,10 +251,21 @@ impl Traffic {
             .retain(|_, t| now - t.last_seen <= t.expire_after);
         let quiet = self.quiet.clone();
         let mut worst: Option<(f64, String)> = None;
+        let (hide_lora, hide_ais) = (self.hide_lora, self.hide_ais);
         for t in self.targets.values_mut() {
             update_target(t, own, alarm, &quiet, now);
+            if (t.ais && hide_ais) || (!t.ais && hide_lora) {
+                t.alarm = false;
+            }
             if t.alarm && worst.as_ref().is_none_or(|w| t.tcpa_s < w.0) {
-                worst = Some((t.tcpa_s, t.name.clone()));
+                worst = Some((
+                    t.tcpa_s,
+                    if t.name.is_empty() {
+                        format!("MMSI {}", t.id)
+                    } else {
+                        t.name.clone()
+                    },
+                ));
             }
         }
         self.alarm_active = worst.is_some();

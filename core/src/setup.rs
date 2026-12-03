@@ -22,8 +22,8 @@ const ITER: u32 = 100_000;
 /// La sessione scade dopo 10 minuti senza richieste: ogni uso la rinnova.
 const SESSION: Duration = Duration::from_secs(10 * 60);
 /// Parti della configurazione che le pagine possono salvare (l'account no: ha le sue chiamate).
-const SECTIONS: [&str; 7] = [
-    "boat", "arch", "panel", "inputs", "sensors", "power", "maps",
+const SECTIONS: [&str; 8] = [
+    "boat", "arch", "panel", "inputs", "sensors", "power", "maps", "traffic",
 ];
 const MAX_BODY: usize = 128 * 1024;
 

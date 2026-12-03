@@ -182,6 +182,15 @@ espone l'API JSON dei nodi (`/api/state`, `/api/config`, `/api/userdata`, `/api/
 e l'app Android funzionano senza modifiche. Waypoint, rotte e traccia restano in
 `/var/lib/navigate`.
 
+**AIS.** Il core legge le navi AIS dal ricevitore di bordo (Quark-elec QK-A026+): dalla rete
+NMEA 2000 (PGN 129038/129039 posizione, 129794/129809/129810 nome, nominativo e tipo) o da frasi
+NMEA 0183 `!AIVDM` (messaggi 1-3, 5, 18, 19, 24) su qualunque sorgente seriale/UDP/TCP
+(`core/src/ais.rs`). Le navi entrano nella stessa tabella delle barche LoRa (id = MMSI), con lo
+stesso calcolo CPA/TCPA e allarme, e vanno in `ais.targets` con `src: "ais"`. Una barca vista sia
+via AIS sia via LoRa (entro 60 m, stessa velocità) compare una volta. `!AIVDO` e l'MMSI del
+Setup → Barca (il nostro trasponder) non sono traffico. Setup → Traffico accende o spegne AIS e
+LoRa (sezione `traffic`); `GET /api/v1/traffic` dà messaggi ricevuti e bersagli.
+
 **Mappe offline e livelli.** Il core serve la mappa di sfondo in `/tiles/z/x/y.jpg` e i livelli
 sopra la mappa in `/layers/<id>/z/x/y.png` (`depth` e `contours` da EMODnet Bathymetry, `seamark`
 da OpenSeaMap; si scaricano con `deploy/raspberry-pi/scarica-livelli.py`). Le cartelle si scelgono

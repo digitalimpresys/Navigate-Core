@@ -110,7 +110,7 @@ export function createMap(container, opts = {}) {
   const view = { lat: 43.7, lon: 10.3, z: 13, follow: true, crosshair: false };
   const data = {
     own: null,          // { lat, lon, heading rad, cog rad, sog m/s, stale }
-    targets: [],        // barche LoRa (ais.targets): { name, lat, lon, cog rad, sog m/s, alarm }
+    targets: [],        // barche LoRa e navi AIS (ais.targets): { name, lat, lon, cog rad, sog m/s, alarm, src }
     wps: [], dest: null, route: [], track: [], showTrack: true,
     anchor: null,       // { lat, lon, radius m, alarm }
   };
@@ -284,11 +284,11 @@ export function createMap(container, opts = {}) {
       label(p.name, x + 11, y + 5, '#fff');
     }
 
-    // Barche LoRa vicine
+    // Barche LoRa (verdi) e navi AIS (azzurre) vicine
     for (const t of data.targets) {
       if (!Number.isFinite(t.lat)) continue;
       const [x, y] = proj(t.lat, t.lon);
-      const color = t.alarm ? '#ff4d4d' : '#3fd07f';
+      const color = t.alarm ? '#ff4d4d' : t.src === 'ais' ? '#4fc3f7' : '#3fd07f';
       c.save(); c.translate(x, y);
       if (Number.isFinite(t.cog) && t.sog > MOVING_MS) {   // cog in radianti, sog in m/s
         c.rotate(t.cog);
@@ -300,7 +300,7 @@ export function createMap(container, opts = {}) {
       }
       c.fillStyle = color; c.fill(); c.lineWidth = 2; c.strokeStyle = '#111'; c.stroke();
       c.restore();
-      label(t.name || '?', x + 12, y - 8, color);
+      label(t.name || (t.src === 'ais' ? `MMSI ${t.mmsi}` : '?'), x + 12, y - 8, color);
     }
 
     // La nostra barca: prua se c'è, altrimenti COG in movimento, altrimenti un cerchio.

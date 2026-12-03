@@ -3,6 +3,7 @@
 //! Legge i sensori (NMEA 0183 da seriale/USB, UDP, TCP), mantiene il bus dati e
 //! lo trasmette all'interfaccia touch via WebSocket. Serve anche i file della UI.
 
+mod ais;
 mod api;
 mod bgwrite;
 mod ble;
@@ -229,6 +230,7 @@ async fn main() {
     let router = api::router(app, cfg.server.ui_dir.clone())
         .merge(navplotter_api::router(nav))
         .merge(maps::router())
+        .merge(ais::router())
         .merge(routesim::router(onboard_app.clone()))
         .merge(imu::router())
         .merge(io::router())

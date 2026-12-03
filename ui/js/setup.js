@@ -107,7 +107,7 @@ let cfg = null;              // ultima lettura di /api/v1/setup
 let arch = clone(DEFAULT_ARCH);
 let panel = defaultPanel();
 let inputNames = {};
-let dirty = { boat: false, arch: false, panel: false, power: false, maps: false };
+let dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false };
 let power = null;
 let maps = null;
 
@@ -131,7 +131,7 @@ async function load() {
   power = cfg.power?.batteries ? clone(cfg.power) : defaultPower();
   maps = { ...defaultMaps(), ...(clone(cfg.maps) || {}) };
   maps.layers = { ...defaultMaps().layers, ...(maps.layers || {}) };
-  dirty = { boat: false, arch: false, panel: false, power: false, maps: false };
+  dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false };
   showMain();
 }
 
@@ -197,12 +197,12 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---------- Pagine ----------
-const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'maps', 'account'];
+const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'maps', 'account'];
 function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
   $('#su-logout').hidden = false;
-  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render();
+  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); fillTraffic();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
   showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
@@ -215,6 +215,7 @@ function showPage(p) {
   if (p === 'arch') loadMasterState();
   if (p === 'lora') loadLoraState();
   if (p === 'maps') mapsPage.refresh();
+  if (p === 'traffic') loadTraffic();
 }
 $$('#su-tabs button').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
 window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'boat'); });
@@ -250,6 +251,35 @@ $('[data-save="power"]').addEventListener('click', () => {
   if (bad) return msg('power', `Controlla nome e capacità di ${bad.name || 'una batteria'}`, 'bad');
   save('power', { power: clone(power) });
 });
+
+// ---------- Traffico (navi AIS, barche LoRa) ----------
+function fillTraffic() {
+  const tr = cfg.traffic || {};
+  $$('[data-traffic]').forEach((el) => { el.checked = tr[el.dataset.traffic] !== false; });
+}
+$$('[data-traffic]').forEach((el) => el.addEventListener('change', () => markDirty('traffic')));
+$('[data-save="traffic"]').addEventListener('click', () => {
+  const traffic = {};
+  $$('[data-traffic]').forEach((el) => { traffic[el.dataset.traffic] = el.checked; });
+  save('traffic', { traffic });
+});
+let trafficTimer = null;
+async function loadTraffic() {
+  clearTimeout(trafficTimer);
+  if ($('#su-traffic').hidden || $('#su-main').hidden) return;
+  let st = null;
+  if (preview) st = { ais: { messages: 1284, own: 0, lastAgeS: 1, targets: 6 }, lora: { targets: 2 } };
+  else { try { const r = await api('GET', '/api/v1/traffic'); if (r.ok) st = r.json; } catch { /* ignorato */ } }
+  const set = (id, text, cls) => { const el = $(id); el.textContent = text; el.className = `su-state ${cls}`; };
+  if (!st) set('#tr-ais-state', 'il core non risponde', 'warn');
+  else {
+    const a = st.ais;
+    if (!a.messages) set('#tr-ais-state', 'nessun messaggio AIS ricevuto finora', 'warn');
+    else set('#tr-ais-state', `ricevitore attivo: ${a.messages} messaggi, l'ultimo ${a.lastAgeS ?? '?'} s fa · ${a.targets} navi sulla carta`, a.lastAgeS != null && a.lastAgeS < 120 ? 'good' : 'warn');
+    set('#tr-lora-state', `${st.lora.targets} barche LoRa sulla carta`, '');
+  }
+  trafficTimer = setTimeout(loadTraffic, 3000);
+}
 
 // ---------- Mappe ----------
 const mapsPage = initMaps({

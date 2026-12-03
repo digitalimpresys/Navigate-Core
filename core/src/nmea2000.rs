@@ -10,7 +10,7 @@ use serde_json::json;
 use std::collections::HashMap;
 
 /// PGN che viaggiano in più frame ("fast packet") fra quelli che ci interessano.
-const FAST: &[u32] = &[126996, 129029];
+const FAST: &[u32] = &[126996, 129029, 129038, 129039, 129794, 129809, 129810];
 /// Un fast packet incompleto si butta dopo questo tempo.
 const FAST_TIMEOUT_MS: u64 = 750;
 

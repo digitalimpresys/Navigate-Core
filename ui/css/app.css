@@ -471,6 +471,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .chart .ais { fill: none; stroke: var(--good); stroke-width: 2; }
 .chart .ais-vec { stroke: var(--good); stroke-width: 1.5; }
 .chart .ais-label { fill: var(--good); font-size: 11px; font-weight: 600; }
+.chart .t-ais .ais, .chart .t-ais .ais-vec { stroke: #4fc3f7; }
+.chart .ais-label.t-ais { fill: #4fc3f7; }
+.chart .t-alarm .ais, .chart .t-alarm .ais-vec { stroke: var(--bad); }
+.chart .ais-label.t-alarm { fill: var(--bad); }
 .chart .scale { stroke: var(--text-2); stroke-width: 2; }
 .chart .scale-label { fill: var(--text-2); font-size: 12px; }
 

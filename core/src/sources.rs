@@ -221,6 +221,11 @@ impl Input {
         if text.trim().is_empty() {
             return;
         }
+        if text.starts_with('!') && crate::ais::feed_0183(text) {
+            self.stats.sentences.fetch_add(1, Ordering::Relaxed);
+            self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
+            return;
+        }
         match nmea0183::parse(text) {
             Ok(mut updates) => {
                 if imu {
@@ -333,6 +338,11 @@ impl Input {
                 &self.source,
                 [("sys.n2k.simulator", serde_json::json!(now_ms()))],
             );
+            return;
+        }
+        if crate::ais::feed_n2k(pgn, data) {
+            self.stats.sentences.fetch_add(1, Ordering::Relaxed);
+            self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
             return;
         }
         match nmea2000::decode(pgn, data) {

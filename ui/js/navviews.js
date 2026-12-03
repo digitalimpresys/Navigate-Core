@@ -1,10 +1,11 @@
 import { t as tr, lang, keep } from './i18n.js';
 // Pannello sinistro della Navigazione: indicatore di sbandamento e tre schermate da scorrere
 // (bussola con la barca, "strada" in prospettiva con le barche davanti, radar prua in alto).
-// Le barche sono quelle sentite via LoRa (`ais.targets`). Grafica originale del progetto.
+// Le barche sono quelle sentite via LoRa e le navi AIS (`ais.targets`). Grafica originale del progetto.
 
+const tname = (t) => t.name || (t.src === 'ais' ? `MMSI ${t.mmsi}` : '?');
 const NM = 1852;
-const ONLY_LORA = 'Solo barche LoRa · non è un radar: vuoto non vuol dire mare libero';
+const ONLY_LORA = 'Barche LoRa e navi AIS · non è un radar: vuoto non vuol dire mare libero';
 const noteHtml = (label, info) => `<div>${label ? `<b>${esc(label)}</b>${info ? ' · ' : ''}` : ''}${esc(info)}</div><div class="lp-warn">${ONLY_LORA}</div>`;
 /** Barca ferma (o quasi): la rotta non dice dove guarda. */
 const STILL_MS = 0.3;
@@ -264,13 +265,13 @@ export function createHighway(el) {
       if (!Number.isFinite(t.lat)) continue;
       const r = relative(own, hdg, t);
       const th = threat(t);
-      if (r.fwd > AHEAD) { far++; if (th.alarm) alarmsOut.push(`${t.name || '?'} ${tr('oltre 2 NM')}`); continue; }
+      if (r.fwd > AHEAD) { far++; if (th.alarm) alarmsOut.push(`${tname(t)} ${tr('oltre 2 NM')}`); continue; }
       const [x, y] = P(r.fwd, r.side);
       const sz = Math.max(10, 80 * scale(r.fwd));
-      if (r.fwd < 0 && y + sz * 0.3 > h) { behind++; if (th.alarm) alarmsOut.push(`${t.name || '?'} ${tr('dietro')}`); continue; }
+      if (r.fwd < 0 && y + sz * 0.3 > h) { behind++; if (th.alarm) alarmsOut.push(`${tname(t)} ${tr('dietro')}`); continue; }
       if (x - sz * 0.6 < 0 || x + sz * 0.6 > w || y + sz * 0.3 > h) {
         side++; edges.push({ t, r, th, left: x < cx, y: Math.min(h - 24, Math.max(hz + 14, y)) });
-        if (th.alarm) alarmsOut.push(`${t.name || '?'} ${tr(x < cx ? 'a sinistra' : 'a dritta')}`);
+        if (th.alarm) alarmsOut.push(`${tname(t)} ${tr(x < cx ? 'a sinistra' : 'a dritta')}`);
         continue;
       }
       list.push({ t, r, th, x, y, s: sz });
@@ -295,7 +296,7 @@ export function createHighway(el) {
       c.fill();
       c.restore();
       const ly = Math.max(hz + 14, y - s * 0.45 - 16);
-      labelBox(c, x, ly, `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.kind, 'center', Math.round(Math.max(11, Math.min(15, s * 0.3))));
+      labelBox(c, x, ly, `${tname(t)}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.kind, 'center', Math.round(Math.max(11, Math.min(15, s * 0.3))));
     }
     // barche fuori dai lati: freccia sul bordo con nome e distanza, senza sovrapporle
     // (prima quelle in allarme, poi le più vicine; le altre scendono di una riga)
@@ -312,7 +313,7 @@ export function createHighway(el) {
       const ex = left ? 6 : w - 6, dir = left ? 1 : -1;
       c.fillStyle = th.col;
       c.beginPath(); c.moveTo(ex, y); c.lineTo(ex + dir * 14, y - 9); c.lineTo(ex + dir * 14, y + 9); c.closePath(); c.fill();
-      labelBox(c, ex + dir * 18, y - 1, `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.kind, left ? 'left' : 'right');
+      labelBox(c, ex + dir * 18, y - 1, `${tname(t)}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.kind, left ? 'left' : 'right');
     }
     if (!use3d) drawOwn2d();
     drawWp();
@@ -444,7 +445,7 @@ export function createRadar(el) {
     const alarmsOut = [], labels = [];
     for (const { t, r } of rel) {
       const d = r.dist * px;
-      if (d > R) { out++; if (t.alarm) alarmsOut.push(t.name || '?'); continue; }
+      if (d > R) { out++; if (t.alarm) alarmsOut.push(tname(t)); continue; }
       const x = cx + r.side * px, y = cy - r.fwd * px;
       const th = threat(t);
       const heading = (t.cog ?? 0) - data.hdg;
@@ -469,7 +470,7 @@ export function createRadar(el) {
     labels.sort((a, b) => (b.th.alarm ? 1 : 0) - (a.th.alarm ? 1 : 0) || a.r.dist - b.r.dist);
     const boxes = [];
     for (const { t, r, th, x, y } of labels) {
-      const l1 = `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, l2 = `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`;
+      const l1 = `${tname(t)}${t.sim ? ' (sim)' : ''}`, l2 = `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`;
       c.font = '12px system-ui'; const tw = Math.max(c.measureText(l1).width, c.measureText(l2).width + 2);
       const lx = x + 10 + tw <= w - 4 ? x + 10 : Math.max(4, x - 10 - tw);
       let ly = Math.max(12, Math.min(h - 16, y - 2));
