@@ -338,6 +338,19 @@ Da verificare sulla scheda vera: se dopo un'interruzione di corrente i relè tor
 - **Nomi:** la pagina **Setup** del pannello assegna nome, descrizione, simbolo, ruolo (luci di
   navigazione, fanale di via, fonda) e assorbimento a ogni canale.
 
+### 7.3.1 Impianto elettrico e Bluetooth
+
+Nel Setup → Impianto elettrico l'amministratore descrive batterie e apparecchi di carica. I Victron
+con "Dati istantanei" (Blue Smart IP22, Orion-Tr Smart, SmartSolar) si leggono senza collegarsi:
+il core ascolta i loro annunci Bluetooth tramite BlueZ (D-Bus di sistema, gruppo `bluetooth`),
+li decifra (AES-128 CTR) con la chiave copiata da VictronConnect e pubblica `elec.ble.<mac>.*`.
+Le chiavi stanno in `setup.json` sotto `victronKeys`, si scrivono con
+`PUT /api/v1/setup/victron-key` (solo amministratore) e non escono mai dal core;
+`GET /api/v1/ble` dà gli apparecchi visti e i valori. L'ascolto è acceso solo se c'è almeno una
+chiave o durante una ricerca dal Setup (3 minuti): la radio è la stessa del Wi-Fi del tablet.
+Da verificare a bordo: permessi D-Bus del servizio, convivenza con il Wi-Fi, portata dalla
+posizione del Raspberry. Tester delle batterie e BMS LiTime arrivano dopo (protocolli non ufficiali).
+
 ### 7.4 Opzionali
 
 Ricevitore AIS (o transponder classe B), IMU 9 assi, adattatore VE.Direct per Victron,

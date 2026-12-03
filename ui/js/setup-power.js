@@ -1,7 +1,8 @@
 // Setup → Impianto elettrico: prima lo schema (quante batterie motore e servizi), poi chi carica
 // cosa (caricabatterie da rete, alternatore, DC-DC, solare) e chi misura (tester e BMS Bluetooth).
-// Dallo schema si disegna il disegno a blocchi. La lettura dei dati Bluetooth arriverà dopo:
-// qui si segna solo quali apparecchi la permettono.
+// Dallo schema si disegna il disegno a blocchi. I Victron (IP22, Orion-Tr, SmartSolar) si
+// abbinano qui al loro annuncio Bluetooth, con la chiave presa da VictronConnect, e mostrano i
+// valori dal vivo. La chiave va al core e non torna mai indietro.
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -31,6 +32,11 @@ export const MODELS = {
   'mppt-100-50': { kind: 'solar', name: 'Victron SmartSolar MPPT 100/50', outs: 1, bt: true },
   'solar-other': { kind: 'solar', name: 'Altro regolatore solare', outs: 1 },
 };
+// Modelli Victron letti dal core ("Instant Readout"): tipo dell'annuncio Bluetooth.
+const VICTRON = { 'ip22-3': 'ac', 'ip22-1': 'ac', 'orion-tr-30': 'dcdc', 'mppt-100-50': 'solar' };
+const STATES = { 0: 'Spento', 1: 'Basso consumo', 2: 'Guasto', 3: 'Bulk', 4: 'Assorbimento', 5: 'Mantenimento', 6: 'Conservazione', 7: 'Equalizzazione', 11: 'Alimentatore', 245: 'Avvio', 246: 'Ripete assorbimento', 247: 'Ricondizionamento', 248: 'Protezione batteria', 249: 'Attivo', 252: 'Controllo esterno' };
+const macId = (m) => String(m || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+const fmt = (v, d = 1) => Number(v).toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d });
 const SOURCES = { shore: 'Rete 230 V', engine: 'Motore (alternatore)', solar: 'Pannelli solari' };
 
 const bat = (id, name, role, chem = 'lead', ah = 100) => ({ id, name, role, chem, volts: 12, ah, monitor: 'none' });
@@ -42,9 +48,11 @@ export const LAYOUTS = {
 };
 export const defaultPower = () => ({ layout: '1m2s', ...LAYOUTS['1m2s'].make() });
 
-/** Pagina dell'impianto. `io` = { get(), set(power), dirty(), confirm(text, ok) }. */
+/** Pagina dell'impianto. `io` = { get(), set(power), dirty(), confirm(text, ok), api(method, path, body), denied(), msg(text, cls) }. */
 export function initPower(io) {
   let pw = null;
+  let ble = { devices: [], keys: [] };   // ultima lettura di /api/v1/ble
+  const keyEdit = new Set();              // apparecchi con il campo chiave aperto
   const root = $('#su-power');
   const nextId = (p, arr) => { let n = 1; while (arr.some((x) => x.id === `${p}${n}`)) n++; return `${p}${n}`; };
   const changed = (lists = false) => { io.set(pw); io.dirty(); if (lists) renderLists(); renderLayout(); drawDiagram(); };
@@ -52,6 +60,7 @@ export function initPower(io) {
   function render() {
     pw = io.get();
     renderLayout(); renderLists(); drawDiagram();
+    pollBle();
   }
 
   function renderLayout() {
@@ -92,8 +101,90 @@ export function initPower(io) {
           const on = c.to.includes(b.id);
           return `<button type="button" class="pw-chip${on ? ' on' : ''}" data-to="${b.id}" ${!on && full ? 'disabled' : ''}>${esc(b.name || '?')}</button>`;
         }).join('')}</div></div>
+        ${VICTRON[c.model] ? `<div class="pw-wide pw-ble" data-ble-for="${c.id}">${bleBlock(c)}</div>` : ''}
       </div></div>`;
   }
+
+  // ---------- Bluetooth (Victron) ----------
+  function live(c, d) {
+    const v = d.values || {};
+    const st = STATES[v.state] ? `<b>${STATES[v.state]}</b>` : '';
+    const parts = [];
+    if (d.kind === 'ac') {
+      [1, 2, 3].forEach((n) => {
+        if (v[`v${n}`] == null) return;
+        const b = pw.batteries.find((x) => x.id === c.to[n - 1]);
+        parts.push(`${esc(b?.name || `Uscita ${n}`)} ${fmt(v[`v${n}`], 2)} V${v[`i${n}`] != null ? ` ${fmt(v[`i${n}`])} A` : ''}`);
+      });
+      if (v.temp != null) parts.push(`${fmt(v.temp, 0)} °C`);
+    } else if (d.kind === 'dcdc') {
+      if (v.vin != null) parts.push(`ingresso ${fmt(v.vin, 2)} V`);
+      if (v.vout != null) parts.push(`uscita ${fmt(v.vout, 2)} V`);
+      if (v.offReason & 0x80) parts.push('motore spento');
+    } else if (d.kind === 'solar') {
+      if (v.pvW != null) parts.push(`pannelli ${fmt(v.pvW, 0)} W`);
+      if (v.v != null) parts.push(`batteria ${fmt(v.v, 2)} V${v.i != null ? ` ${fmt(v.i)} A` : ''}`);
+      if (v.yieldWh != null) parts.push(`oggi ${fmt(v.yieldWh / 1000, 2)} kWh`);
+    }
+    if (v.error) parts.push(`<span class="bad">errore ${v.error}</span>`);
+    return [st, ...parts].filter(Boolean).join(' · ');
+  }
+  function bleBlock(c) {
+    const kind = VICTRON[c.model];
+    const id = macId(c.mac);
+    if (!id) {
+      const used = new Set(pw.chargers.map((x) => macId(x.mac)).filter(Boolean));
+      const cand = ble.devices.filter((d) => d.kind === kind && !used.has(d.id));
+      const chips = cand.map((d) => `<button type="button" class="pw-chip" data-ble-pick="${esc(d.mac)}">${esc(d.name || d.modelName || 'Victron')} <span class="muted-s">${esc(d.mac.slice(-5))}${d.rssi != null ? ` · ${d.rssi} dBm` : ''}</span></button>`).join('');
+      let state;
+      if (ble.problem) state = `<span class="bad">${esc(ble.problem)}</span>`;
+      else if (ble.searching) state = cand.length ? 'Tocca quello giusto (il nome è quello di VictronConnect):' : 'Cerco… l\'apparecchio deve essere acceso e vicino al Raspberry.';
+      else state = 'Non ancora abbinato al suo segnale Bluetooth.';
+      return `<div class="pw-lab">Bluetooth</div><div class="pw-ble-row"><span class="muted-s">${state}</span>
+        ${ble.searching ? '' : '<button type="button" class="set-btn pw-add" data-ble-search>Cerca</button>'}</div>
+        ${chips ? `<div class="pw-to">${chips}</div>` : ''}`;
+    }
+    const d = ble.devices.find((x) => x.id === id);
+    const hasKey = ble.keys.includes(id);
+    const head = `<div class="pw-ble-row"><span class="pw-ble-dot${d?.key === 'ok' ? ' on' : ''}"></span><b>${esc(d?.name || d?.modelName || 'Victron')}</b><span class="muted-s">${esc(c.mac)}</span>
+      <button type="button" class="set-btn pw-add pw-ble-x" data-ble-unlink>Scollega</button></div>`;
+    let key;
+    if (!hasKey || keyEdit.has(c.id)) {
+      key = `<div class="pw-ble-row"><input class="pw-key" data-ble-key type="password" autocomplete="off" spellcheck="false" maxlength="40" placeholder="Chiave: 32 caratteri da VictronConnect" aria-label="Chiave Victron">
+        <button type="button" class="set-btn pw-add" data-ble-savekey>Salva chiave</button>${hasKey ? '<button type="button" class="set-btn pw-add" data-ble-cancelkey>Annulla</button>' : ''}</div>
+        <span class="muted-s">In VictronConnect: apri l'apparecchio → ⚙ → ⋮ → Info prodotto → "Dati istantanei" → Mostra (chiave di crittografia).</span>`;
+    } else if (d?.key === 'wrongkey') {
+      key = `<div class="pw-ble-row"><span class="bad">La chiave salvata non corrisponde: ricopiala da VictronConnect.</span><button type="button" class="set-btn pw-add" data-ble-editkey>Cambia chiave</button></div>`;
+    } else {
+      key = `<div class="pw-ble-row"><span class="muted-s">Chiave salvata ✓</span><button type="button" class="set-btn pw-add" data-ble-editkey>Cambia chiave</button></div>`;
+    }
+    let data = '';
+    if (hasKey && d?.key === 'ok') data = `<div class="pw-live">${live(c, d)}</div>`;
+    else if (hasKey && !d) data = `<div class="pw-live muted-s">${ble.problem ? `<span class="bad">${esc(ble.problem)}</span>` : 'In attesa del segnale…'}</div>`;
+    return `<div class="pw-lab">Bluetooth</div>${head}${key}${data}`;
+  }
+  function renderBle() {
+    root.querySelectorAll('[data-ble-for]').forEach((el) => {
+      if (el.contains(document.activeElement) && document.activeElement.matches('input')) return;
+      const c = pw.chargers.find((x) => x.id === el.dataset.bleFor);
+      if (c) el.innerHTML = bleBlock(c);
+    });
+    // nel disegno il BT dei Victron che stanno mandando dati diventa verde
+    root.querySelectorAll('#pw-diagram [data-dev]').forEach((g) => {
+      const c = pw.chargers.find((x) => x.id === g.dataset.dev);
+      const d = c && ble.devices.find((x) => x.id === macId(c.mac));
+      g.classList.toggle('live', !!(d && d.key === 'ok' && d.ageS < 15));
+    });
+  }
+  async function pollBle() {
+    if (!pw || root.hidden || !pw.chargers.some((c) => VICTRON[c.model])) return;
+    try {
+      const r = await io.api('GET', '/api/v1/ble');
+      if (r.ok) { ble = r.json; renderBle(); }
+    } catch { /* il core non risponde: si riprova */ }
+  }
+  setInterval(pollBle, 2000);
+
   function renderLists() {
     $('#pw-bats').innerHTML = pw.batteries.map(batCard).join('') || '<p class="muted su-left">Nessuna batteria</p>';
     $('#pw-chgs').innerHTML = pw.chargers.map(chgCard).join('') || '<p class="muted su-left">Nessun apparecchio di carica</p>';
@@ -128,11 +219,43 @@ export function initPower(io) {
       pw.layout = 'custom'; return changed(true);
     }
     if (t.dataset.delChg) { pw.chargers = pw.chargers.filter((x) => x.id !== t.dataset.delChg); return changed(true); }
+    const cEl = t.closest('[data-chg]');
+    const ch = cEl && pw.chargers.find((x) => x.id === cEl.dataset.chg);
+    if (t.dataset.bleSearch !== undefined) {
+      const r = await io.api('POST', '/api/v1/ble/search').catch(() => null);
+      if (r?.status === 401) return io.denied();
+      ble.searching = true; renderBle();
+      return pollBle();
+    }
+    if (t.dataset.blePick) {
+      ch.mac = t.dataset.blePick;
+      if (!ble.keys.includes(macId(ch.mac))) keyEdit.add(ch.id);
+      changed(true);
+      return root.querySelector(`[data-ble-for="${ch.id}"] [data-ble-key]`)?.focus();
+    }
+    if (t.dataset.bleUnlink !== undefined) { ch.mac = ''; keyEdit.delete(ch.id); return changed(true); }
+    if (t.dataset.bleEditkey !== undefined) { keyEdit.add(ch.id); renderBle(); return root.querySelector(`[data-ble-for="${ch.id}"] [data-ble-key]`)?.focus(); }
+    if (t.dataset.bleCancelkey !== undefined) { keyEdit.delete(ch.id); document.activeElement?.blur(); return renderBle(); }
+    if (t.dataset.bleSavekey !== undefined) {
+      const inp = cEl.querySelector('[data-ble-key]');
+      const key = inp.value.replace(/[\s:-]/g, '');
+      if (!/^[0-9a-fA-F]{32}$/.test(key)) return io.msg('La chiave deve avere 32 caratteri (cifre e lettere a-f)', 'bad');
+      const r = await io.api('PUT', '/api/v1/setup/victron-key', { mac: ch.mac, key }).catch(() => null);
+      if (r?.status === 401) return io.denied();
+      if (!r?.ok) return io.msg(r?.json?.error || 'Chiave NON salvata: il core non ha risposto', 'bad');
+      inp.value = ''; inp.blur(); keyEdit.delete(ch.id);
+      if (!ble.keys.includes(macId(ch.mac))) ble.keys.push(macId(ch.mac));
+      io.msg('✓ chiave salvata', 'good');
+      renderBle(); return pollBle();
+    }
     if (t.dataset.to) {
       const c = pw.chargers.find((x) => x.id === t.closest('[data-chg]').dataset.chg);
       c.to = c.to.includes(t.dataset.to) ? c.to.filter((x) => x !== t.dataset.to) : [...c.to, t.dataset.to];
       return changed(true);
     }
+  });
+  root.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.matches('[data-ble-key]')) e.target.closest('[data-ble-for]').querySelector('[data-ble-savekey]')?.click();
   });
   root.addEventListener('input', (e) => {
     const f = e.target.dataset.f;
@@ -217,19 +340,20 @@ export function initPower(io) {
         for (const t of c.to) { const b = pos[`b:${t}`]; if (b) wires += wire(R(b, BW.bat), b.y, d.x, d.y, col.engine); }
       }
     }
-    const box = (p, w, cls, t1, t2, bt) => `<g class="pw-box ${cls}" transform="translate(${p.x},${p.y - BH / 2})">
+    const box = (p, w, cls, t1, t2, bt, dev = '') => `<g class="pw-box ${cls}"${dev ? ` data-dev="${dev}"` : ''} transform="translate(${p.x},${p.y - BH / 2})">
       <rect width="${w}" height="${BH}" rx="12"/><text x="14" y="25" class="pw-t1">${esc(t1)}</text><text x="14" y="45" class="pw-t2">${esc(t2)}</text>
       ${bt ? `<g class="pw-btg" transform="translate(${w - 30},-9)"><rect width="26" height="18" rx="6"/><text x="13" y="13">BT</text></g>` : ''}</g>`;
     const short = (n) => n.replace('Victron ', '').replace('Blue Smart ', '');
     let boxes = '';
     srcKeys.forEach((k) => { boxes += box(pos[`s:${k}`], BW.src, `src ${k}`, SOURCES[k], k === 'shore' ? 'in porto' : 'di giorno'); });
-    [...left, ...dcdc].forEach((c) => { const m = MODELS[c.model]; boxes += box(pos[`d:${c.id}`], m.kind === 'dcdc' ? BW.dcdc : BW.dev, `dev ${m.kind}`, short(m.name), KINDS[m.kind].name, m.bt); });
+    [...left, ...dcdc].forEach((c) => { const m = MODELS[c.model]; boxes += box(pos[`d:${c.id}`], m.kind === 'dcdc' ? BW.dcdc : BW.dev, `dev ${m.kind}`, short(m.name), KINDS[m.kind].name, m.bt, c.id); });
     bats.forEach((b) => { boxes += box(pos[`b:${b.id}`], BW.bat, `bat ${b.role}`, b.name || '?', `${ROLE[b.role]} · ${CHEM[b.chem]} · ${b.volts} V ${b.ah} Ah`, MONITORS[b.monitor]?.bt); });
     if (engine) boxes += box(pos.eng, BW.eng, 'src engine', 'Motore', 'alternatore');
     const heads = cols.map(([k, , t]) => `<text class="pw-col" x="${X[k]}" y="10">${t}</text>`).join('');
     svg.setAttribute('viewBox', `0 -8 ${W} ${H + 8}`);
     svg.innerHTML = `${heads}${wires}${boxes}`
       + (pw.batteries.length ? '' : `<text class="pw-t2" x="${W / 2}" y="${H / 2}" text-anchor="middle">Scegli uno schema o aggiungi una batteria</text>`);
+    renderBle();
   }
 
   return { render };

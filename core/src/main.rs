@@ -5,6 +5,7 @@
 
 mod api;
 mod bgwrite;
+mod ble;
 mod bus;
 mod config;
 mod derived;
@@ -153,6 +154,7 @@ async fn main() {
     setup::init(data_dir.as_ref());
     imupair::init(data_dir.as_ref());
     imupair::spawn();
+    ble::spawn(bus.clone());
     let userdata = waypoints::UserStore::new(data_dir.as_ref());
     waypoints::spawn(bus.clone(), userdata.clone());
     let onboard_app = onboard::Onboard {

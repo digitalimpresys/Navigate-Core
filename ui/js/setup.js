@@ -55,7 +55,31 @@ async function mockApi(method, path, body) {
     if ((body.password || '').length < 6) return { ok: false, status: 400, json: { error: 'La password deve avere almeno 6 caratteri' } };
     fake.account = true; fake.session = true; fake.email = body.email; return { ok: true, status: 200, json: { ok: true, token: 'anteprima' } };
   }
+  if (path.startsWith('/api/v1/ble') || path === '/api/v1/setup/victron-key') return mockBle(method, path, body);
   return { ok: false, status: 404, json: {} };
+}
+// Anteprima della lettura Bluetooth: tre Victron finti come quelli di bordo, valori inventati.
+const bleFake = { keys: [], searching: false };
+function mockBle(method, path, body) {
+  if (!fake.session && method !== 'GET') return { ok: false, status: 401, json: {} };
+  if (path === '/api/v1/ble/search') { bleFake.searching = true; return { ok: true, status: 200, json: { ok: true } }; }
+  if (path === '/api/v1/setup/victron-key') {
+    const id = String(body.mac).toLowerCase().replace(/[^0-9a-f]/g, '');
+    bleFake.keys = bleFake.keys.filter((k) => k !== id); if (body.key) bleFake.keys.push(id);
+    return { ok: true, status: 200, json: { ok: true } };
+  }
+  const t = Date.now() / 1000, w = (a, b) => +(a + (b - a) * (0.5 + 0.5 * Math.sin(t / 7))).toFixed(2);
+  const dev = (mac, name, kind, values) => {
+    const id = mac.toLowerCase().replace(/:/g, '');
+    return { mac, id, name, kind, rssi: -60 - (id.charCodeAt(11) % 20), ageS: 0, key: bleFake.keys.includes(id) ? 'ok' : 'nokey', values: bleFake.keys.includes(id) ? values : {} };
+  };
+  const devices = [
+    dev('C0:1D:52:7A:10:01', 'IP22 Barca 3 uscite', 'ac', { state: 5, error: 0, v1: w(13.5, 13.6), i1: w(0.4, 1.2), v2: w(13.5, 13.6), i2: 0.3, v3: 13.4, i3: 0, temp: 24 }),
+    dev('C0:1D:52:7A:10:02', 'IP22 Servizi', 'ac', { state: 4, error: 0, v1: w(14.1, 14.3), i1: w(8, 12), temp: 31 }),
+    dev('D4:2B:11:66:20:03', 'Orion Smart', 'dcdc', { state: 0, error: 0, vin: 12.71, offReason: 128 }),
+    dev('E8:9C:3F:05:30:04', 'SmartSolar 100/50', 'solar', { state: 3, error: 0, v: w(13.2, 13.4), i: w(9, 14), pvW: Math.round(w(120, 190)), yieldWh: 640 }),
+  ].filter((d) => bleFake.searching || bleFake.keys.includes(d.id));
+  return { ok: true, status: 200, json: { listening: true, searching: bleFake.searching, problem: null, keys: bleFake.keys, devices } };
 }
 async function api(method, path, body) {
   if (preview) return mockApi(method, path, body);
@@ -202,6 +226,9 @@ const powerPage = initPower({
   set: (p) => { power = p; },
   dirty: () => markDirty('power'),
   confirm: (text, ok) => confirmBox(text, ok),
+  api: (method, path, body) => api(method, path, body),
+  denied: () => denied(),
+  msg: (text, cls) => msg('power', text, cls),
 });
 $('[data-save="power"]').addEventListener('click', () => {
   const bad = power.batteries.find((b) => !String(b.name).trim() || !(b.ah > 0));

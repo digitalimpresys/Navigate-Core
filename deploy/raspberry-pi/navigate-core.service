@@ -5,8 +5,9 @@ After=network.target
 [Service]
 ExecStart=/opt/navigate-core/bin/navigate-core --config /etc/navigate/core.toml --ui /opt/navigate-core/ui --listen 0.0.0.0:@PORT@
 DynamicUser=yes
-# Accesso ai GPS USB e agli adattatori seriali NMEA (/dev/ttyACM*, /dev/ttyUSB*).
-SupplementaryGroups=dialout
+# Accesso ai GPS USB e agli adattatori seriali NMEA (/dev/ttyACM*, /dev/ttyUSB*) e, se il gruppo
+# esiste, al Bluetooth (lettura dei Victron tramite BlueZ): install.sh mette qui i gruppi.
+SupplementaryGroups=@GROUPS@
 RuntimeDirectory=navigate
 RuntimeDirectoryMode=0755
 ConfigurationDirectory=navigate

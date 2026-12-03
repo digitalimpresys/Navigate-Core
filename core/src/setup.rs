@@ -142,6 +142,70 @@ pub fn admin(headers: &HeaderMap) -> bool {
     with(|s| has_account(s) && session_ok(s, headers))
 }
 
+/// Chiavi Victron salvate dall'amministratore, per apparecchio (mac senza ":" in minuscolo).
+/// Stanno in `setup.json` sotto "victronKeys", fuori dalle sezioni: GET /api/v1/setup non le dà.
+pub fn victron_keys() -> HashMap<String, [u8; 16]> {
+    with(|s| {
+        s.data
+            .get("victronKeys")
+            .and_then(Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(id, k)| Some((id.clone(), crate::ble::parse_key(k.as_str()?)?)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// Salva (o con chiave vuota cancella) la chiave di un apparecchio Victron. Solo amministratore.
+async fn victron_key(headers: HeaderMap, Json(b): Json<Value>) -> Response {
+    if !admin(&headers) {
+        return denied();
+    }
+    let id = crate::ble::mac_id(b["mac"].as_str().unwrap_or(""));
+    if id.len() != 12 {
+        return bad("Indirizzo Bluetooth non valido");
+    }
+    let key = b["key"].as_str().unwrap_or("").replace([' ', ':', '-'], "");
+    if !key.is_empty() && crate::ble::parse_key(&key).is_none() {
+        return bad("La chiave deve avere 32 caratteri (0-9, a-f)");
+    }
+    with(|s| {
+        let m = s
+            .data
+            .entry("victronKeys")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !m.is_object() {
+            *m = Value::Object(Map::new());
+        }
+        let m = m.as_object_mut().expect("oggetto");
+        if key.is_empty() {
+            m.remove(&id);
+        } else {
+            m.insert(id.clone(), key.to_ascii_lowercase().into());
+        }
+        save(&s.data);
+    });
+    if key.is_empty() {
+        crate::ble::forget(&id);
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn ble_status() -> Json<Value> {
+    Json(crate::ble::status())
+}
+
+/// Cerca gli apparecchi Bluetooth per qualche minuto (anche senza chiavi). Solo amministratore.
+async fn ble_search(headers: HeaderMap) -> Response {
+    if !admin(&headers) {
+        return denied();
+    }
+    crate::ble::search();
+    Json(json!({ "ok": true })).into_response()
+}
+
 pub fn denied() -> Response {
     (
         StatusCode::UNAUTHORIZED,
@@ -308,6 +372,9 @@ pub fn router() -> Router {
         .route("/api/v1/setup/login", routing::post(login))
         .route("/api/v1/setup/logout", routing::post(logout))
         .route("/api/v1/setup/account", routing::post(account))
+        .route("/api/v1/setup/victron-key", routing::put(victron_key))
+        .route("/api/v1/ble", routing::get(ble_status))
+        .route("/api/v1/ble/search", routing::post(ble_search))
 }
 
 /// `navigate-core account-reset [cartella]`: cancella l'account del Setup (password dimenticata).

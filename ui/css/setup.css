@@ -299,6 +299,28 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 .pw-t1 { fill: var(--text); font-size: 17px; font-weight: 600; }
 .pw-t2 { fill: var(--text-2); font-size: 13.5px; }
 .pw-btg rect { fill: #2f6fde; stroke: none; }
+.pw-box.live .pw-btg rect { fill: #1f9d5a; }
+.pw-ble { display: grid; gap: 6px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.pw-ble .pw-lab { margin-bottom: 0; }
+.pw-ble-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.pw-ble-row b { font-size: 15px; }
+.pw-ble-x { margin-left: auto; }
+.pw-ble-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-3); flex: none; }
+.pw-ble-dot.on { background: #1f9d5a; box-shadow: 0 0 0 3px color-mix(in srgb, #1f9d5a 30%, transparent); }
+.pw-key { flex: 1 1 220px; min-width: 0; min-height: 42px; font: inherit; font-family: ui-monospace, monospace; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; }
+.pw-live { font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.pw-ble .bad, .pw-live .bad { color: var(--bad, #e5484d); }
 .pw-btg text { fill: #fff; font-size: 11px; font-weight: 700; text-anchor: middle; }
-[data-theme="red"] .pw-btg rect { fill: #7a1d14; } [data-theme="red"] .pw-btg text { fill: #ffb0a0; }
+[data-theme="red"] .pw-btg rect { fill: #7a1d14; } [data-theme="red"] .pw-box.live .pw-btg rect { fill: #1f9d5a; }
+.pw-ble { display: grid; gap: 6px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.pw-ble .pw-lab { margin-bottom: 0; }
+.pw-ble-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.pw-ble-row b { font-size: 15px; }
+.pw-ble-x { margin-left: auto; }
+.pw-ble-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-3); flex: none; }
+.pw-ble-dot.on { background: #1f9d5a; box-shadow: 0 0 0 3px color-mix(in srgb, #1f9d5a 30%, transparent); }
+.pw-key { flex: 1 1 220px; min-width: 0; min-height: 42px; font: inherit; font-family: ui-monospace, monospace; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; }
+.pw-live { font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.pw-ble .bad, .pw-live .bad { color: var(--bad, #e5484d); }
+.pw-btg text { fill: #ffb0a0; }
 @media (max-width: 1100px) { .pw-cols { grid-template-columns: 1fr; } }
