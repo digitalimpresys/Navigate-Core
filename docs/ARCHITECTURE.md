@@ -182,6 +182,15 @@ espone l'API JSON dei nodi (`/api/state`, `/api/config`, `/api/userdata`, `/api/
 e l'app Android funzionano senza modifiche. Waypoint, rotte e traccia restano in
 `/var/lib/navigate`.
 
+**Mappe offline e livelli.** Il core serve la mappa di sfondo in `/tiles/z/x/y.jpg` e i livelli
+sopra la mappa in `/layers/<id>/z/x/y.png` (`depth` e `contours` da EMODnet Bathymetry, `seamark`
+da OpenSeaMap; si scaricano con `deploy/raspberry-pi/scarica-livelli.py`). Le cartelle si scelgono
+nel Setup → Mappe (sezione `maps` di setup.json; vuote = `/var/lib/navigate/tiles` e
+`/var/lib/navigate/layers/<id>`), dove si decide anche quali livelli si possono usare a bordo.
+`GET /api/v1/maps` dice per ogni cartella se il core la trova e quali zoom contiene. Si servono
+solo nomi numerici z/x/y, e le cartelle in /home non sono leggibili dal servizio (ProtectHome).
+Non sono cartografia ufficiale.
+
 I comandi (`command`) non sono ancora eseguiti: il core risponde con un `alarm` di livello
 `info`. Arriveranno con le schede KinCony.
 

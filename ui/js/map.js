@@ -36,6 +36,16 @@ export const LAYERS = [
 ];
 let layersOn = { depth: false, contours: false, seamark: true };
 try { Object.assign(layersOn, JSON.parse(localStorage.getItem('nc.layers') || '{}')); } catch { /* ignorato */ }
+// Il Setup → Mappe decide quali livelli si possono usare a bordo (tutti, se non dice niente);
+// ogni schermo poi accende e spegne quelli permessi dalla scheda Mappe di Rotte.
+const layersAvail = {};
+export const layerAvailable = (id) => layersAvail[id] !== false;
+const isOn = (id) => layerAvailable(id) && !!layersOn[id];
+fetch('/api/v1/setup', { cache: 'no-store' }).then((r) => r.json()).then((c) => {
+  const l = c?.maps?.layers || {};
+  for (const x of LAYERS) layersAvail[x.id] = l[x.id]?.on !== false;
+  for (const m of instances) m.sourceChanged();
+}).catch(() => { /* senza core: tutti disponibili */ });
 export const layerOn = (id) => !!layersOn[id];
 export function setLayer(id, on) {
   layersOn[id] = !!on;
@@ -204,7 +214,7 @@ export function createMap(container, opts = {}) {
       const z = view.z;
       const cx = lonToX(view.lon, z) - w / 2, cy = latToY(view.lat, z) - h / 2;
       for (const l of LAYERS) {
-        if (!layersOn[l.id]) continue;
+        if (!isOn(l.id)) continue;
         c.globalAlpha = l.alpha;
         // oltre il suo dettaglio massimo il livello si ingrandisce (i dati non hanno più dettaglio)
         const zz = Math.min(z, l.maxZ), T = TILE * 2 ** (z - zz);
@@ -336,8 +346,8 @@ export function createMap(container, opts = {}) {
     c.strokeStyle = '#fff'; c.lineWidth = 2;
     c.beginPath(); c.moveTo(w - 20 - px, h - 26); c.lineTo(w - 20 - px, h - 20); c.lineTo(w - 20, h - 20); c.lineTo(w - 20, h - 26); c.stroke();
     label(m >= 926 ? `${(m / 1852).toFixed(m >= 1852 ? 0 : 1)} NM` : `${m} m`, w - 20 - px, h - 30, '#fff');
-    const credits = [src === 'online' ? '© OpenStreetMap' : '', ...new Set(LAYERS.filter((l) => layersOn[l.id]).map((l) => l.credit))].filter(Boolean);
-    if (credits.length) label(`${credits.join(' · ')}${LAYERS.some((l) => layersOn[l.id]) ? ` · ${tr('non cartografia ufficiale')}` : ''}`, 10, h - 10, '#fff');
+    const credits = [src === 'online' ? '© OpenStreetMap' : '', ...new Set(LAYERS.filter((l) => isOn(l.id)).map((l) => l.credit))].filter(Boolean);
+    if (credits.length) label(`${credits.join(' · ')}${LAYERS.some((l) => isOn(l.id)) ? ` · ${tr('non cartografia ufficiale')}` : ''}`, 10, h - 10, '#fff');
     if (overlay) {
       c.save();
       try { overlay(c, { w, h, px: proj, ll: unproj }); } catch (err) { console.warn('overlay', err); }

@@ -13,6 +13,7 @@ mod imu;
 mod imupair;
 mod io;
 mod lora;
+mod maps;
 mod modbus;
 mod navplotter_api;
 mod nmea0183;
@@ -218,14 +219,16 @@ async fn main() {
         .tiles_dir
         .clone()
         .or_else(|| data_dir.as_ref().map(|d| d.join("tiles")));
-    let layers_dir = data_dir.as_ref().map(|d| d.join("layers"));
+    // Mappe offline: cartelle predefinite, il Setup → Mappe può sceglierne altre.
+    maps::init(tiles_dir, data_dir.as_ref().map(|d| d.join("layers")));
     let nav = navplotter_api::NavApp {
         node,
         userdata,
         host,
     };
     let router = api::router(app, cfg.server.ui_dir.clone())
-        .merge(navplotter_api::router(nav, tiles_dir, layers_dir))
+        .merge(navplotter_api::router(nav))
+        .merge(maps::router())
         .merge(routesim::router(onboard_app.clone()))
         .merge(imu::router())
         .merge(io::router())

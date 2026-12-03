@@ -210,6 +210,16 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 .su-rows .set-row > span { line-height: 1.4; }
 .su-rows .set-row .muted { text-align: left; }
 
+/* ---------- Mappe ---------- */
+.mp-card { padding: 16px 20px; display: grid; gap: 10px; margin-bottom: 14px; }
+.mp-sub { margin: 0; line-height: 1.4; }
+.mp-row { display: grid; gap: 6px; padding: 10px 12px; border-radius: 14px; background: var(--panel-2); }
+.mp-row + .mp-row { margin-top: 8px; }
+.mp-on { min-height: 32px; }
+.mp-on .muted-s { margin-left: auto; }
+.mp-path input { font-family: ui-monospace, monospace; font-size: 14px; }
+.mp-state { line-height: 1.3; }
+
 /* ---------- Schermi piccoli (1024×600) ---------- */
 @media (max-width: 1100px), (max-height: 720px) {
   .su-main { grid-template-columns: 64px minmax(0, 1fr); gap: 10px; }

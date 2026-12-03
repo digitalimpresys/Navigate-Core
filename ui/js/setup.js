@@ -14,6 +14,7 @@ import {
 } from './circuits.js';
 import { initSensitive, refreshSensitive } from './setup-sensors.js';
 import { initPower, defaultPower } from './setup-power.js';
+import { initMaps, defaultMaps } from './setup-maps.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -54,6 +55,13 @@ async function mockApi(method, path, body) {
   if (path === '/api/v1/setup/account') {
     if ((body.password || '').length < 6) return { ok: false, status: 400, json: { error: 'La password deve avere almeno 6 caratteri' } };
     fake.account = true; fake.session = true; fake.email = body.email; return { ok: true, status: 200, json: { ok: true, token: 'anteprima' } };
+  }
+  if (path === '/api/v1/maps') {
+    const m = fake.data.maps || {}, p = (d, def, zooms) => ({ dir: (d || '').trim() || def, default: def, state: (d || '').trim() ? 'missing' : zooms.length ? 'ok' : 'missing', zooms });
+    return { ok: true, status: 200, json: {
+      tiles: p(m.tilesDir, '/var/lib/navigate/tiles', [8, 9, 10, 11, 12, 13, 14, 15, 16]),
+      layers: { depth: p(m.layers?.depth?.dir, '/var/lib/navigate/layers/depth', [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]), contours: p(m.layers?.contours?.dir, '/var/lib/navigate/layers/contours', [8, 9, 10, 11, 12, 13]), seamark: p(m.layers?.seamark?.dir, '/var/lib/navigate/layers/seamark', []) },
+    } };
   }
   if (path.startsWith('/api/v1/ble') || path === '/api/v1/setup/victron-key') return mockBle(method, path, body);
   return { ok: false, status: 404, json: {} };
@@ -99,8 +107,9 @@ let cfg = null;              // ultima lettura di /api/v1/setup
 let arch = clone(DEFAULT_ARCH);
 let panel = defaultPanel();
 let inputNames = {};
-let dirty = { boat: false, arch: false, panel: false, power: false };
+let dirty = { boat: false, arch: false, panel: false, power: false, maps: false };
 let power = null;
+let maps = null;
 
 async function load() {
   let r;
@@ -120,7 +129,9 @@ async function load() {
   panel.channels ??= {};
   inputNames = clone(cfg.inputs) || {};
   power = cfg.power?.batteries ? clone(cfg.power) : defaultPower();
-  dirty = { boat: false, arch: false, panel: false, power: false };
+  maps = { ...defaultMaps(), ...(clone(cfg.maps) || {}) };
+  maps.layers = { ...defaultMaps().layers, ...(maps.layers || {}) };
+  dirty = { boat: false, arch: false, panel: false, power: false, maps: false };
   showMain();
 }
 
@@ -186,12 +197,12 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---------- Pagine ----------
-const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'account'];
+const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'maps', 'account'];
 function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
   $('#su-logout').hidden = false;
-  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render();
+  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
   showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
@@ -203,6 +214,7 @@ function showPage(p) {
   if ((p === 'lora' || p === 'gyro') && !preview) refreshSensitive();
   if (p === 'arch') loadMasterState();
   if (p === 'lora') loadLoraState();
+  if (p === 'maps') mapsPage.refresh();
 }
 $$('#su-tabs button').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
 window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'boat'); });
@@ -237,6 +249,19 @@ $('[data-save="power"]').addEventListener('click', () => {
   const bad = power.batteries.find((b) => !String(b.name).trim() || !(b.ah > 0));
   if (bad) return msg('power', `Controlla nome e capacità di ${bad.name || 'una batteria'}`, 'bad');
   save('power', { power: clone(power) });
+});
+
+// ---------- Mappe ----------
+const mapsPage = initMaps({
+  get: () => maps,
+  dirty: () => markDirty('maps'),
+  api: (method, path, body) => api(method, path, body),
+});
+$('[data-save="maps"]').addEventListener('click', async () => {
+  const err = mapsPage.check();
+  if (err) return msg('maps', err, 'bad');
+  await save('maps', { maps: clone(maps) });
+  mapsPage.refresh();
 });
 
 // ---------- A) Barca ----------

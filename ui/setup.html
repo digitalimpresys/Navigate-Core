@@ -53,6 +53,7 @@
           <button data-page="io"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="11" r="1.5"/></svg>Ingressi e uscite</button>
           <button data-page="lora"><svg viewBox="0 0 24 24" class="ic"><path d="M12 20v-8"/><circle cx="12" cy="10" r="2"/><path d="M8 6a6 6 0 0 0 0 8M16 6a6 6 0 0 1 0 8M5 3a10 10 0 0 0 0 14M19 3a10 10 0 0 1 0 14"/></svg>LoRa</button>
           <button data-page="gyro"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3"/><path d="M12 4v16"/></svg>Giroscopio</button>
+          <button data-page="maps"><svg viewBox="0 0 24 24" class="ic"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Mappe</button>
           <button data-page="account"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Account</button>
         </nav>
 
@@ -235,6 +236,22 @@
                 <button class="set-btn" id="gp-undo" type="button" hidden>Torna al giroscopio di prima</button>
               </div>
             </div>
+          </div>
+
+          <!-- Mappe -->
+          <div class="su-page" data-page="maps" id="su-maps">
+            <div class="su-head"><h2>Mappe</h2><span class="su-msg" data-msg="maps"></span><button class="set-btn primary" data-save="maps">Salva</button></div>
+            <div class="su-card mp-card">
+              <div class="pw-step"><span class="pw-n">1</span><span>Mappa di sfondo offline</span></div>
+              <p class="muted-s mp-sub">Tasselli z/x/y.jpg (come quelli copiati da NavPlotter). Si usano scegliendo "Offline" in Rotte → Mappe.</p>
+              <div id="mp-tiles"></div>
+            </div>
+            <div class="su-card mp-card">
+              <div class="pw-step"><span class="pw-n">2</span><span>Livelli sopra la mappa</span></div>
+              <p class="muted-s mp-sub">Con la spunta il livello compare in Rotte → Mappe su tutti gli schermi, dove ognuno lo accende o lo spegne. Senza spunta non si vede da nessuna parte.</p>
+              <div id="mp-layers"></div>
+            </div>
+            <p class="muted su-note">I livelli per l'uso senza internet si scaricano sul Raspberry con <code>~/navigate-core/deploy/raspberry-pi/scarica-livelli.py --zona lat1,lon1,lat2,lon2</code>, che li mette nelle cartelle predefinite. Per un disco esterno usa una cartella come <code>/mnt/ssd/…</code>: le cartelle in /home il core non le può leggere. Profondità e segnali non sono cartografia ufficiale: a bordo resta necessaria la carta nautica.</p>
           </div>
 
           <!-- Account -->
