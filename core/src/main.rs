@@ -14,6 +14,7 @@ mod derived;
 mod imu;
 mod imupair;
 mod io;
+mod logbook;
 mod lora;
 mod maps;
 mod modbus;
@@ -171,6 +172,8 @@ async fn main() {
         simulated: cfg.simulator.enabled,
     };
     onboard::spawn(onboard_app.clone());
+    let logbook = logbook::Logbook::new(data_dir.as_ref(), bus.clone());
+    logbook::spawn(logbook.clone());
     // Simulazione lungo la rotta per le prove al tavolo: sempre spenta all'avvio.
     routesim::spawn(onboard_app.clone());
 
@@ -237,6 +240,7 @@ async fn main() {
         .merge(navplotter_api::router(nav))
         .merge(maps::router())
         .merge(cameras::router())
+        .merge(logbook::router(logbook))
         .merge(ais::router())
         .merge(routesim::router(onboard_app.clone()))
         .merge(imu::router())

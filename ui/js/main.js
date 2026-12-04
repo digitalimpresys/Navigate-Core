@@ -14,6 +14,7 @@ import { initSafety } from './safety.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
 import { createCamerasView } from './cameras.js';
+import { createLogbookView } from './logbook.js';
 import * as userdata from './userdata.js';
 import { confirmBox, notice } from './dialogs.js';
 import { savedLights } from './electrical-source.js';
@@ -79,6 +80,7 @@ initOnScreenKeyboard();
 // ---------- Dock / app ----------
 let routesView = null, anchorView = null, boatsView = null;
 const camerasView = createCamerasView(document.querySelector('.view-cameras'));
+const logbookView = createLogbookView(document.querySelector('.view-logbook'), { coreBase: () => coreBase });
 function openApp(name) {
   document.querySelectorAll('.dock-btn').forEach((b) => b.classList.toggle('active', b.dataset.app === name));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === name));
@@ -87,6 +89,7 @@ function openApp(name) {
   if (name === 'boats') boatsView?.show();
   if (name === 'nav') realMap?.redraw();
   if (name === 'cameras') camerasView.show(); else camerasView.hide();
+  if (name === 'logbook') logbookView.show(); else logbookView.hide();
 }
 document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => openApp(b.dataset.app)));
 if (params.get('app')) openApp(params.get('app'));

@@ -66,7 +66,7 @@ Scelte di fondo:
 | Seriale | `tokio-serial` | NMEA 0183, GPS, AIS su USB/RS-422. |
 | CAN / NMEA 2000 | SocketCAN (`socketcan` crate) | Supporto nativo nel kernel Linux, funziona con HAT CAN e adattatori USB. |
 | HTTP + WebSocket | `axum` | API REST, WebSocket per dati in tempo reale, file statici della UI. |
-| Persistenza | **SQLite** (WAL) | Logbook, tracce, rotte, configurazione. Un file, robusto ai blackout. |
+| Persistenza | File JSON/JSONL scritti in modo atomico o in sola aggiunta | Giornale di bordo, tracce, rotte, configurazione. Robusti ai blackout, leggibili a mano, nessuna dipendenza in più (SQLite resta un'opzione se i dati crescono). |
 | Configurazione | TOML in `/etc/navigate/` | Leggibile e modificabile anche da terminale. |
 | Servizio | `systemd` (watchdog attivo) | Riavvio automatico, log su journald. |
 
@@ -301,6 +301,25 @@ distanza; quelle in allarme in rosso. La distanza in scena è compressa: è un'i
 
 ---
 
+### 4.5 Giornale di bordo
+
+`core/src/logbook.rs` e la voce **Giornale** della plancia. Un file per giorno
+(`<data_dir>/logbook/AAAA-MM-GG.jsonl`, ora locale), una riga per voce, solo aggiunte: le voci non
+si cancellano né si modificano (una correzione è una nuova nota). Ogni voce porta i dati del
+momento: posizione, rotta e velocità, prua, vento reale, fondale, pressione, temperature, e le
+miglia percorse dalla voce precedente (sommate dal core ogni 5 s, salti del GPS esclusi).
+
+- **Automatiche:** partenza (sopra 1,5 nodi per un minuto), arrivo (sotto 0,5 nodi per dieci
+  minuti), ogni ora piena in navigazione, ancora giù e su, uomo a mare. Dopo un riavvio in
+  navigazione non si scrive una nuova partenza.
+- **A mano:** nota, partenza, arrivo, motore acceso e spento, vele su e giù, terzarolo, meteo,
+  equipaggio, manovra, con testo facoltativo.
+- Le voci con la posizione del simulatore sono segnate "simulazione".
+- `GET /api/v1/logbook/days`, `GET /api/v1/logbook?day=`, `GET /api/v1/logbook.csv?day=`,
+  `POST /api/v1/logbook {ev, text}`.
+
+Il giornale aiuta, ma non sostituisce quello di carta richiesto a bordo.
+
 ## 5. Carte nautiche
 
 - **Formato:** tile vettoriali **PMTiles** (un file, servito dal core via HTTP range request).
@@ -465,7 +484,7 @@ navigate-core/
 | **0** | Architettura + starter UI con dati simulati | Questo documento; UI navigabile nel browser |
 | **1** | Core minimo: GPS + NMEA 0183 (seriale, UDP, TCP), bus dati, WebSocket, UI collegata, simulatore NMEA; Heltec modem con rete LoRa e API NavPlotter (waypoint, rotte, traccia, meteo) | Posizione, COG/SOG, prua e profondità reali sullo schermo (core e simulatore pronti; manca la prova con i sensori di bordo) |
 | **2** | NMEA 2000 via SocketCAN, priorità sorgenti, vento reale calcolato, energia | Strumenti N2K di bordo visibili; vento reale corretto (**chiusa a banco il 4 dic 2026**: simulatore N2K 0.2.0 senza errori; prova in barca nella fase 8) |
-| **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, logbook SQLite | Navigazione su rotta con DTW/BTW/ETA/XTE |
+| **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, giornale di bordo | Navigazione su rotta con DTW/BTW/ETA/XTE |
 | **4** | Telecamere RTSP → WebRTC, vista griglia e singola | Video a bassa latenza sullo schermo touch |
 | **5** | Allarmi (fondale, ancora, AIS CPA/TCPA, batteria), AIS su carta | Allarme ancora funzionante in rada |
 | **6** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout |
