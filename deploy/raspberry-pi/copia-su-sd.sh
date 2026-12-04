@@ -3,6 +3,9 @@
 #
 #   sudo ./deploy/raspberry-pi/copia-su-sd.sh            mostra i dischi USB collegati
 #   sudo ./deploy/raspberry-pi/copia-su-sd.sh /dev/sda   copia su quel disco (lo CANCELLA)
+#   ... /dev/sda --escludi /home/gianni/vecchio --escludi /var/lib/navplotter
+#                                     lascia fuori dalla copia cartelle che in barca non servono
+# Restano sempre fuori: file di compilazione (*/target del core), cache, swap.
 #
 # La scheda nuova va in un lettore USB collegato al Pi. Il risultato:
 #   1 bootfs   512 MB  FAT32   avvio (in sola lettura durante l'uso)
@@ -35,7 +38,18 @@ if [ $# -eq 0 ]; then
   exit 0
 fi
 
-DEV="$1"
+DEV="$1"; shift
+ESCLUDI=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --escludi) [ -e "${2:-}" ] || die "Non esiste: ${2:-}"; ESCLUDI+=("$(realpath "$2")"); shift 2 ;;
+    *) die "Opzione sconosciuta: $1" ;;
+  esac
+done
+# Sempre fuori: compilazioni del core (si rifanno o arrivano da GitHub) e cache.
+for d in "$KIOSK_HOME"/navigate-core/core/target "$KIOSK_HOME"/.cache /root/.cache; do
+  [ -e "$d" ] && ESCLUDI+=("$d")
+done
 [ -b "$DEV" ] || die "$DEV non è un disco."
 [ "$(lsblk -dno TYPE "$DEV")" = disk ] || die "Indica il disco intero (es. /dev/sda), non una partizione."
 [ "$DEV" != "$ROOTDISK" ] || die "$DEV è il disco da cui sta girando il Pi!"
@@ -64,14 +78,17 @@ command -v mkfs.vfat >/dev/null || apt-get install -y dosfstools
 USED_ROOT=$(( $(df -B1 --output=used / | tail -1) ))
 USED_DATA=0
 for p in "${PERSIST[@]}"; do USED_DATA=$(( USED_DATA + $(du -sxb "$p" | cut -f1) )); done
+USED_ESCL=0
+for p in "${ESCLUDI[@]:-}"; do [ -n "$p" ] && USED_ESCL=$(( USED_ESCL + $(du -sxb "$p" | cut -f1) )); done
 GB=$((1024 ** 3))
-ROOT_GB=$(( (USED_ROOT - USED_DATA) * 3 / 2 / GB + 4 ))
+SYS=$(( USED_ROOT - USED_DATA - USED_ESCL ))
+ROOT_GB=$(( SYS * 13 / 10 / GB + 4 ))   # 30% di margine + 4 GB
 [ "$ROOT_GB" -lt 12 ] && ROOT_GB=12
 DATA_GB=$(( SIZE / GB - ROOT_GB - 1 ))
 [ "$DATA_GB" -gt $(( USED_DATA * 3 / 2 / GB + 2 )) ] || die "La scheda è troppo piccola: sistema $ROOT_GB GB + dati $((USED_DATA / GB)) GB."
 
 echo "Scheda nuova: $DEV  $(lsblk -dno SIZE,MODEL "$DEV")"
-echo "  sistema  $ROOT_GB GB  (in uso adesso: $(( (USED_ROOT - USED_DATA) / GB )) GB)"
+echo "  sistema  $ROOT_GB GB  (da copiare: $(( SYS / GB )) GB; lasciati fuori: $(( USED_ESCL / GB )) GB)"
 echo "  dati     ~$DATA_GB GB  (in uso adesso: $(( USED_DATA / 1024 ** 2 )) MB)"
 echo "  nella partizione dati:"; printf '    %s\n' "${PERSIST[@]}"
 echo
@@ -121,6 +138,7 @@ EXCL=(--exclude=/proc/* --exclude=/sys/* --exclude=/dev/* --exclude=/run/* --exc
   --exclude=/mnt/* --exclude=/media/* --exclude=/lost+found --exclude=/boot/firmware/*
   --exclude=/data/* --exclude=/var/swap --exclude=/var/tmp/* --exclude=/var/cache/apt/archives/*.deb)
 for p in "${PERSIST[@]}"; do EXCL+=("--exclude=$p/*"); done
+for p in "${ESCLUDI[@]:-}"; do [ -n "$p" ] && EXCL+=("--exclude=$p"); done
 rsync -aHAXx --numeric-ids --info=progress2 "${EXCL[@]}" / "$T/"
 rsync -rt --modify-window=2 /boot/firmware/ "$T/boot/firmware/"
 
@@ -161,8 +179,14 @@ awk '$2!="/" && $2!="/boot/firmware" && $2!="/data" && $0!~/navigate: dati/' "$F
 # Registro di sistema nella partizione dati (per capire cosa è successo dopo un blackout).
 mkdir -p "$T/etc/systemd/journald.conf.d"
 printf '[Journal]\nStorage=persistent\nSystemMaxUse=150M\n' > "$T/etc/systemd/journald.conf.d/navigate.conf"
-# Niente file di swap sul sistema in sola lettura.
-ln -sf /dev/null "$T/etc/systemd/system/dphys-swapfile.service"
+# Niente file di swap sul sistema in sola lettura: solo zram (in RAM).
+ln -sf /dev/null "$T/etc/systemd/system/dphys-swapfile.service"     # Bookworm
+if [ -d "$T/etc/rpi" ] || [ -e "$T/usr/lib/systemd/system/rpi-swap.service" ] || ls "$T"/usr/lib/systemd/system/rpi-*swap* >/dev/null 2>&1; then
+  mkdir -p "$T/etc/rpi/swap.conf.d"                               # Trixie (rpi-swap)
+  printf '[Main]\nMechanism=zram\n' > "$T/etc/rpi/swap.conf.d/60-navigate-zram.conf"
+fi
+# cloud-init serve solo al primo avvio di un'immagine nuova.
+[ -d "$T/etc/cloud" ] && touch "$T/etc/cloud/cloud-init.disabled"
 # fsck sistemi da solo gli errori all'avvio, senza fermarsi a chiedere.
 grep -q 'fsck.repair' "$C" || sed -i '1s/$/ fsck.repair=yes/' "$C"
 
