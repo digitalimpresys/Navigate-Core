@@ -155,20 +155,22 @@ export function createSky(scene) {
     return { name, body, sp, lab };
   });
 
-  // ---- gradi sull'orizzonte (fissi rispetto al nord) ----
+  // ---- rosa dei venti sul bordo del mare attorno alla barca (fissa rispetto al nord) ----
+  const RING = 58;
   const ticks = [];
   for (let a = 0; a < 360; a += 10) {
     const card = { 0: 'N', 90: 'E', 180: 'S', 270: 'O' }[a];
-    const p0 = dir(a, 0, R - 4), p1 = dir(a, a % 30 ? 0.4 : 0.9, R - 4);
+    const p0 = dir(a, 0, RING), p1 = dir(a, 0, RING - (a % 30 ? 1.6 : 3.2)); p0.y = p1.y = 0.09;
     ticks.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
     if (a % 30 === 0) {
-      const lab = textSprite(card || String(a).padStart(3, '0'), card === 'N' ? '#ff6b6b' : '#cfdcf0', card ? 0.013 : 0.009);
-      lab.position.copy(dir(a, 1.3, R - 6)); lab.center.set(0.5, 0); group.add(lab);
+      const lab = textSprite(card || String(a).padStart(3, '0'), card === 'N' ? '#ff6b6b' : '#cfdcf0', card ? 0.017 : 0.012);
+      lab.position.copy(dir(a, 0, RING - 5.2)); lab.position.y = 0.3; lab.center.set(0.5, 0.5); lab.renderOrder = 1; lab.material.depthTest = true; group.add(lab);
     }
   }
+  for (let a = 0; a < 360; a += 2) { const q0 = dir(a, 0, RING), q1 = dir(a + 2, 0, RING); ticks.push(q0.x, 0.09, q0.z, q1.x, 0.09, q1.z); }
   const tickGeo = new THREE.BufferGeometry(); tickGeo.setAttribute('position', new THREE.Float32BufferAttribute(ticks, 3));
-  const tickMat = new THREE.LineBasicMaterial({ color: 0xb8c8de, transparent: true, opacity: 0.6, depthWrite: false });
-  const tickLines = new THREE.LineSegments(tickGeo, tickMat); tickLines.renderOrder = -14; group.add(tickLines);
+  const tickMat = new THREE.LineBasicMaterial({ color: 0xb8c8de, transparent: true, opacity: 0.7, depthWrite: false });
+  const tickLines = new THREE.LineSegments(tickGeo, tickMat); tickLines.renderOrder = 1; group.add(tickLines);
 
   let cat = null, A = null, last = { t: 0, lat: null, lon: null }, info = null, dayK = 0, redMode = false;
   fetch(new URL('../vendor/sky/stars.json', import.meta.url)).then((r) => r.json()).then((j) => { cat = j; last.t = 0; }).catch(() => {});

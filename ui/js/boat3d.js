@@ -392,24 +392,45 @@ export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky
   let theme = 'night';
 
   // ---------- Barche vicine (AIS e LoRa) come sagome trasparenti sul mare ----------
-  // Stanno oltre il mare della scena, nel loro rilevamento rispetto alla prua; più sono vicine,
-  // più sono vicine all'orizzonte della barca (scala logaritmica: 50 m – 20 km). La distanza vera
-  // è scritta accanto. Solo un'indicazione, non un radar.
-  const ghostGeo = (() => {
-    const hull = hullGeometry().clone(); hull.deleteAttribute('color');
-    return hull;
+  // Stanno sul mare, dentro la rosa dei venti, nel loro rilevamento rispetto alla prua; più sono
+  // vicine, più sono vicine alla barca e grandi (scala logaritmica: 50 m – 20 km). La distanza
+  // vera è scritta accanto. Solo un'indicazione, non un radar.
+  // Sagoma morbida: scafo arrotondato (pianta con curve, estrusa con smusso), vele con la balumina
+  // curva, albero sottile. Coordinate della pianta: x verso dritta, y verso prua.
+  const ghostHull = (() => {
+    const sh = new THREE.Shape();
+    sh.moveTo(0, -5.4);
+    sh.bezierCurveTo(1.5, -5.4, 2.05, -3.5, 2.05, -0.6);
+    sh.bezierCurveTo(2.05, 2.4, 1.2, 4.6, 0, 6.2);
+    sh.bezierCurveTo(-1.2, 4.6, -2.05, 2.4, -2.05, -0.6);
+    sh.bezierCurveTo(-2.05, -3.5, -1.5, -5.4, 0, -5.4);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.7, bevelEnabled: true, bevelThickness: 0.45, bevelSize: 0.35, bevelSegments: 4, curveSegments: 24 });
+    g.rotateX(-Math.PI / 2); g.translate(0, 0.45, 0); g.computeVertexNormals();
+    return g;
   })();
-  const ghostSail = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0, 11), new THREE.Vector2(3.6, 0)]));
-  const ghostMast = new THREE.CylinderGeometry(0.06, 0.08, 12, 6).translate(0, 6, 0);
+  // Vele nel piano della barca: x verso poppa, y in alto (poi ruotate lungo la chiglia).
+  const ghostMain = (() => {
+    const sh = new THREE.Shape();
+    sh.moveTo(0, 1.9); sh.lineTo(0, 13.2);
+    sh.quadraticCurveTo(3.4, 7.2, 4.6, 2.1); sh.quadraticCurveTo(2.3, 1.7, 0, 1.9);
+    return new THREE.ShapeGeometry(sh, 20);
+  })();
+  const ghostJib = (() => {
+    const sh = new THREE.Shape();
+    sh.moveTo(-5.2, 1.6); sh.lineTo(-0.15, 11.6);
+    sh.quadraticCurveTo(-0.4, 5.8, -1.1, 1.9); sh.quadraticCurveTo(-3.2, 1.5, -5.2, 1.6);
+    return new THREE.ShapeGeometry(sh, 20);
+  })();
+  const ghostMast = new THREE.CylinderGeometry(0.07, 0.1, 13.4, 8).translate(0, 7.4, -0.6);
   const ghosts = new Map();
   const ghostGroup = new THREE.Group(); scene.add(ghostGroup);
   function ghostMat(col) {
-    return new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide });
+    return new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.35, roughness: 0.55, transparent: true, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide });
   }
   function makeGhost(t) {
     const g = new THREE.Group(), mat = ghostMat(0xcfe6ff);
-    g.add(new THREE.Mesh(ghostGeo, mat), new THREE.Mesh(ghostMast, mat));
-    const sail = new THREE.Mesh(ghostSail, mat); sail.rotation.y = Math.PI / 2; sail.position.set(0, 1.2, -0.4); g.add(sail);
+    g.add(new THREE.Mesh(ghostHull, mat), new THREE.Mesh(ghostMast, mat));
+    for (const geo of [ghostMain, ghostJib]) { const sail = new THREE.Mesh(geo, mat); sail.rotation.y = -Math.PI / 2; sail.position.z = -0.6; g.add(sail); }
     const label = textSprite('', '#dfeeff', 0.011); label.renderOrder = 2;
     const holder = new THREE.Group(); holder.add(g, label);
     ghostGroup.add(holder);
@@ -420,7 +441,7 @@ export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky
     gh.text = text;
     const sp = textSprite(text, color, 0.011); sp.renderOrder = 2;
     gh.holder.remove(gh.label); gh.label.material.map.dispose(); gh.label.material.dispose();
-    gh.label = sp; gh.label.position.set(2, 16, 0); gh.holder.add(sp);
+    gh.label = sp; gh.label.position.set(1.2, 8.5, 0); gh.holder.add(sp);
   }
   function setGhosts(list) {
     const seen = new Set();
@@ -428,12 +449,12 @@ export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky
       seen.add(t.id);
       let gh = ghosts.get(t.id); if (!gh) { gh = makeGhost(t); ghosts.set(t.id, gh); }
       const k = THREE.MathUtils.clamp(Math.log10(Math.max(50, t.dist) / 50) / Math.log10(400), 0, 1);
-      const r = 95 + 90 * k, b = t.bearingRel;
-      gh.body.scale.setScalar(1.6);
+      const r = 38 + 16 * k, b = t.bearingRel;
+      gh.body.scale.setScalar(0.6 - 0.15 * k);
       gh.holder.position.set(Math.sin(b) * r, 0, -Math.cos(b) * r);
       gh.body.rotation.y = Number.isFinite(t.courseRel) ? -t.courseRel : 0;
       const col = t.alarm ? 0xff4d4d : t.old ? 0x8a96a3 : 0xcfe6ff;
-      gh.mat.color.set(col); gh.mat.opacity = t.old ? 0.18 : 0.32;
+      gh.mat.color.set(col); gh.mat.emissive.set(col); gh.mat.opacity = t.old ? 0.22 : 0.4;
       const nm = t.dist / 1852, d = nm < 0.1 ? `${Math.round(t.dist)} m` : `${nm.toFixed(nm < 10 ? 2 : 1)} NM`;
       relabel(gh, `${t.name} · ${d}`, t.alarm ? '#ff8a8a' : '#dfeeff');
     }
