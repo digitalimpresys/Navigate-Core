@@ -71,8 +71,9 @@ servito() { curl -fs --max-time 3 "http://127.0.0.1:$PORT/version.json" 2>/dev/n
   | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true; }
 
 riavvia_kiosk() {
-  # Il kiosk riapre Chromium da solo se si chiude in modo anomalo: così ricarica la pagina nuova.
-  pkill -f -- '--user-data-dir=.*navigate-kiosk' 2>/dev/null || true
+  # Le pagine si ricaricano da sole quando cambia version.json (ui/js/version-watch.js), sul Pi
+  # e sui tablet: qui non serve chiudere Chromium.
+  :
 }
 
 # Prova la versione $1 (già in versioni/): cambio, riavvio, attesa; se va male torna a $2.
