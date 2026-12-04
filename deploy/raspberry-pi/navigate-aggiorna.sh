@@ -138,10 +138,11 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --ramo) TAG="navigate-${2//\//-}"; shift ;;
     --versione) TAG="$2"; shift ;;
-    --file) SORGENTE=file; FILE="$2"; shift ;;
+    --file) SORGENTE="file"; FILE="$2"; shift ;;
     --controlla) AZIONE=controlla ;;
     --indietro) AZIONE=indietro ;;
     --avvio) AZIONE=avvio ;;
+    --prepara) AZIONE=prepara ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "Opzione sconosciuta: $1" >&2; exit 2 ;;
   esac
@@ -162,6 +163,7 @@ if [ "$AZIONE" = avvio ]; then
 fi
 
 prepara
+[ "$AZIONE" = prepara ] && { echo "Versioni pronte in $APP (in uso: $(in_uso))."; exit 0; }
 
 if [ "$AZIONE" = indietro ]; then
   [ -L "$APP/precedente" ] || die "Non c'è una versione precedente."

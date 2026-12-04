@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# Copia questo Raspberry su una SD (o SSD) nuova, pronta per la barca (fase 7).
+#
+#   sudo ./deploy/raspberry-pi/copia-su-sd.sh            mostra i dischi USB collegati
+#   sudo ./deploy/raspberry-pi/copia-su-sd.sh /dev/sda   copia su quel disco (lo CANCELLA)
+#
+# La scheda nuova va in un lettore USB collegato al Pi. Il risultato:
+#   1 bootfs   512 MB  FAT32   avvio (in sola lettura durante l'uso)
+#   2 rootfs   sistema ext4    in sola lettura, con uno strato in RAM sopra (overlayroot):
+#                              un blackout non lo può rovinare
+#   3 navdata  il resto, ext4  montata in /data: dati di Navigate, sempre scrivibile
+# Nella partizione dati vanno (e restano collegati al loro posto di sempre):
+#   dati del core (waypoint, rotte, giornale, Setup, mappe), versioni di Navigate,
+#   /etc/navigate, modelli Hailo, Tailscale, Bluetooth, profilo del kiosk, registro di sistema.
+# La SD di adesso non viene toccata: resta la scorta. Non tenere accesi due Pi con le due
+# schede insieme (stesso nome, stessa identità Tailscale).
+# Per cambiare il sistema sulla scheda nuova: sudo navigate-manutenzione on --riavvia.
+
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
+die() { echo "ERRORE: $*" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || die "Serve sudo: sudo $0 $*"
+
+ROOTDEV="$(findmnt -no SOURCE /)"
+ROOTDISK="/dev/$(lsblk -no PKNAME "$ROOTDEV")"
+KIOSK_USER="${SUDO_USER:-gianni}"
+KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6)"
+
+if [ $# -eq 0 ]; then
+  echo "Dischi USB collegati (la scheda nuova deve essere uno di questi):"
+  lsblk -dno NAME,SIZE,TRAN,MODEL | awk '$3=="usb"{print "  /dev/"$0}'
+  echo; echo "Sistema attuale su $ROOTDISK (non si tocca)."
+  echo "Poi:  sudo $0 /dev/sdX"
+  exit 0
+fi
+
+DEV="$1"
+[ -b "$DEV" ] || die "$DEV non è un disco."
+[ "$(lsblk -dno TYPE "$DEV")" = disk ] || die "Indica il disco intero (es. /dev/sda), non una partizione."
+[ "$DEV" != "$ROOTDISK" ] || die "$DEV è il disco da cui sta girando il Pi!"
+[ "$(lsblk -dno TRAN "$DEV")" = usb ] || die "$DEV non è un disco USB: per sicurezza copio solo su dischi USB."
+SIZE=$(( $(blockdev --getsize64 "$DEV") ))
+[ "$SIZE" -ge $((15 * 1024 ** 3)) ] || die "$DEV è troppo piccolo (servono almeno 16 GB)."
+
+# --- Cosa va nella partizione dati ----------------------------------------------------------
+# Percorsi veri (senza collegamenti), solo quelli che esistono.
+CANDIDATI=(/var/lib/private/navigate /var/lib/navigate /var/lib/navigate-app /var/lib/navigate-vision
+  /etc/navigate /var/lib/tailscale /var/lib/bluetooth "$KIOSK_HOME/.config/navigate-kiosk")
+PERSIST=()
+for p in "${CANDIDATI[@]}"; do
+  [ -e "$p" ] || continue
+  r="$(realpath "$p")"
+  case " ${PERSIST[*]:-} " in *" $r "*) continue ;; esac
+  # niente percorsi uno dentro l'altro
+  skip=0; for q in "${PERSIST[@]:-}"; do [ -n "$q" ] && case "$r/" in "$q"/*) skip=1 ;; esac; done
+  [ $skip -eq 0 ] && PERSIST+=("$r")
+done
+
+# --- Controlli prima di cancellare -----------------------------------------------------------
+command -v rsync >/dev/null || apt-get install -y rsync
+command -v sfdisk >/dev/null || die "Manca sfdisk (pacchetto fdisk)."
+command -v mkfs.vfat >/dev/null || apt-get install -y dosfstools
+USED_ROOT=$(( $(df -B1 --output=used / | tail -1) ))
+USED_DATA=0
+for p in "${PERSIST[@]}"; do USED_DATA=$(( USED_DATA + $(du -sxb "$p" | cut -f1) )); done
+GB=$((1024 ** 3))
+ROOT_GB=$(( (USED_ROOT - USED_DATA) * 3 / 2 / GB + 4 ))
+[ "$ROOT_GB" -lt 12 ] && ROOT_GB=12
+DATA_GB=$(( SIZE / GB - ROOT_GB - 1 ))
+[ "$DATA_GB" -gt $(( USED_DATA * 3 / 2 / GB + 2 )) ] || die "La scheda è troppo piccola: sistema $ROOT_GB GB + dati $((USED_DATA / GB)) GB."
+
+echo "Scheda nuova: $DEV  $(lsblk -dno SIZE,MODEL "$DEV")"
+echo "  sistema  $ROOT_GB GB  (in uso adesso: $(( (USED_ROOT - USED_DATA) / GB )) GB)"
+echo "  dati     ~$DATA_GB GB  (in uso adesso: $(( USED_DATA / 1024 ** 2 )) MB)"
+echo "  nella partizione dati:"; printf '    %s\n' "${PERSIST[@]}"
+echo
+echo "TUTTO quello che c'è su $DEV verrà cancellato. La SD di adesso non si tocca."
+read -r -p "Per continuare scrivi il nome del disco ($(basename "$DEV")): " ok
+[ "$ok" = "$(basename "$DEV")" ] || die "Annullato."
+
+# --- 1. Sistema di partenza pronto per la sola lettura ---------------------------------------
+say "Preparo questo sistema (overlayroot, aggiornamenti, manutenzione)"
+if ! dpkg -s overlayroot >/dev/null 2>&1; then
+  apt-get install -y overlayroot   # da solo non cambia niente: serve il parametro in cmdline.txt
+fi
+ls /boot/firmware/initramfs* >/dev/null 2>&1 || die "Manca l'initramfs in /boot/firmware: serve per la sola lettura."
+install -m 755 "$HERE/navigate-manutenzione.sh" /usr/local/sbin/navigate-manutenzione
+install -m 755 "$HERE/navigate-aggiorna.sh" /usr/local/sbin/navigate-aggiorna
+/usr/local/sbin/navigate-aggiorna --prepara >/dev/null 2>&1 || true
+
+# --- 2. Partizioni ---------------------------------------------------------------------------
+say "Partizioni su $DEV"
+for m in $(lsblk -lno MOUNTPOINT "$DEV" | grep -v '^$' || true); do umount "$m"; done
+wipefs -a "$DEV" >/dev/null
+sfdisk --quiet "$DEV" <<EOF
+label: dos
+start=8192, size=1048576, type=c
+size=${ROOT_GB}GiB, type=83
+type=83
+EOF
+partprobe "$DEV" 2>/dev/null || true; udevadm settle; sleep 1
+P() { if [[ "$DEV" =~ [0-9]$ ]]; then echo "${DEV}p$1"; else echo "$DEV$1"; fi; }
+mkfs.vfat -F 32 -n bootfs "$(P 1)" >/dev/null
+mkfs.ext4 -q -F -L rootfs "$(P 2)"
+mkfs.ext4 -q -F -L navdata "$(P 3)"
+PTUUID="$(sfdisk --disk-id "$DEV" | sed 's/^0x//')"
+[[ "$PTUUID" =~ ^[0-9a-f]{8}$ ]] || die "Identificativo del disco strano: $PTUUID"
+
+T="$(mktemp -d /tmp/nuova-sd.XXXX)"
+mount "$(P 2)" "$T"
+mkdir -p "$T/boot/firmware" "$T/data"
+mount "$(P 1)" "$T/boot/firmware"
+mount "$(P 3)" "$T/data"
+pulisci() { sync; umount -R "$T" 2>/dev/null || true; rmdir "$T" 2>/dev/null || true; }
+trap pulisci EXIT
+
+# --- 3. Sistema ------------------------------------------------------------------------------
+say "Copia del sistema (qualche minuto)"
+EXCL=(--exclude=/proc/* --exclude=/sys/* --exclude=/dev/* --exclude=/run/* --exclude=/tmp/*
+  --exclude=/mnt/* --exclude=/media/* --exclude=/lost+found --exclude=/boot/firmware/*
+  --exclude=/data/* --exclude=/var/swap --exclude=/var/tmp/* --exclude=/var/cache/apt/archives/*.deb)
+for p in "${PERSIST[@]}"; do EXCL+=("--exclude=$p/*"); done
+rsync -aHAXx --numeric-ids --info=progress2 "${EXCL[@]}" / "$T/"
+rsync -rt --modify-window=2 /boot/firmware/ "$T/boot/firmware/"
+
+# --- 4. Dati (con i servizi fermi, così sono coerenti) ---------------------------------------
+say "Copia dei dati di Navigate"
+FERMATI=()
+for s in navigate-core navigate-vision tailscaled; do
+  systemctl is-active -q "$s" && { systemctl stop "$s"; FERMATI+=("$s"); }
+done
+for p in "${PERSIST[@]}"; do
+  mkdir -p "$T/data/persist$p"
+  rsync -aHAX --numeric-ids "$p/" "$T/data/persist$p/"
+  mkdir -p "$T$p"
+done
+for s in "${FERMATI[@]:-}"; do [ -n "$s" ] && systemctl start "$s"; done
+mkdir -p "$T/data/persist/var/log/journal" "$T/var/log/journal"
+
+# --- 5. Avvio della scheda nuova -------------------------------------------------------------
+say "Configurazione della scheda nuova"
+# cmdline.txt: root sulla nuova partizione, sola lettura attiva, niente ridimensionamento.
+C="$T/boot/firmware/cmdline.txt"
+sed -i -E "s#root=[^ ]+#root=PARTUUID=$PTUUID-02#; s# init=/usr/lib/raspberrypi-sys-mods/firstboot##; s# *overlayroot=[^ ]*##" "$C"
+sed -i "1s/\$/ overlayroot=tmpfs:recurse=0/" "$C"
+
+F="$T/etc/fstab"
+cp "$F" "$F.prima-di-navigate"
+awk '$2!="/" && $2!="/boot/firmware" && $2!="/data" && $0!~/navigate: dati/' "$F.prima-di-navigate" > "$F"
+{
+  echo "PARTUUID=$PTUUID-01  /boot/firmware  vfat  defaults,ro,noatime  0  2"
+  echo "PARTUUID=$PTUUID-02  /               ext4  defaults,noatime  0  1"
+  echo "PARTUUID=$PTUUID-03  /data           ext4  defaults,noatime,commit=5  0  2"
+  echo "# navigate: dati sempre scrivibili, collegati al loro posto"
+  for p in "${PERSIST[@]}" /var/log/journal; do
+    echo "/data/persist$p  $p  none  bind,x-systemd.requires-mounts-for=/data  0  0  # navigate: dati"
+  done
+} >> "$F"
+
+# Registro di sistema nella partizione dati (per capire cosa è successo dopo un blackout).
+mkdir -p "$T/etc/systemd/journald.conf.d"
+printf '[Journal]\nStorage=persistent\nSystemMaxUse=150M\n' > "$T/etc/systemd/journald.conf.d/navigate.conf"
+# Niente file di swap sul sistema in sola lettura.
+ln -sf /dev/null "$T/etc/systemd/system/dphys-swapfile.service"
+# fsck sistemi da solo gli errori all'avvio, senza fermarsi a chiedere.
+grep -q 'fsck.repair' "$C" || sed -i '1s/$/ fsck.repair=yes/' "$C"
+
+[ "$(wc -l < "$C")" -le 1 ] || die "cmdline.txt della scheda nuova non è più una sola riga"
+echo "cmdline.txt: $(cat "$C")"
+sync
+
+say "Fatto"
+cat <<MSG
+La scheda nuova è pronta. Adesso:
+  1. sudo poweroff
+  2. togli la SD di adesso (tienila da parte: è la scorta) e metti quella nuova nello slot
+  3. riaccendi: Navigate parte come prima, ma il sistema è protetto
+Controllo dopo l'avvio:   navigate-manutenzione stato    e    df -h /data
+Per installare o cambiare il sistema:  sudo navigate-manutenzione on --riavvia
+MSG
