@@ -1,5 +1,8 @@
-// Pagina Telecamere: le telecamere scelte nel Setup → Telecamere, dal vivo. Il core legge l'RTSP
-// e manda un flusso MJPEG (/api/v1/cameras/<id>/live) che il browser mostra in un <img>.
+// Pagina Telecamere: le telecamere scelte nel Setup → Telecamere, dal vivo.
+// Prima scelta: video diretto (/api/v1/cameras/<id>/video.mp4), l'H.264 della telecamera così com'è
+// in MP4 a frammenti, mostrato con MediaSource in un <video>: poco ritardo, Raspberry quasi fermo.
+// Se il browser non lo regge (o la telecamera manda H.265) si passa alle immagini in sequenza
+// (MJPEG, /api/v1/cameras/<id>/live) in un <img>, come prima.
 // Il video si apre solo quando la pagina è visibile e si chiude quando si cambia pagina, così il
 // Raspberry non lavora per niente. Tocco su una telecamera: a tutto schermo; altro tocco: griglia.
 
@@ -37,7 +40,61 @@ export function createCamerasView(root) {
   // Il flusso si legge con fetch (e non con <img src>): così cambiando pagina si chiude davvero
   // la connessione e il core spegne ffmpeg. Ogni immagine del flusso multipart va nell'<img>.
   const playing = new Set();
+  const MS = window.ManagedMediaSource || window.MediaSource;
+  const noVideo = new Set(); // telecamere da mostrare a immagini in sequenza (fino al prossimo show)
   function play(el) {
+    if (MS && !noVideo.has(el.dataset.id)) playVideo(el); else playMjpeg(el);
+  }
+  function playVideo(el) {
+    const id = el.dataset.id, ctl = new AbortController();
+    playing.add(ctl);
+    const v = document.createElement('video');
+    Object.assign(v, { className: 'cam-live', muted: true, autoplay: true, playsInline: true, disableRemotePlayback: true, hidden: true });
+    v.setAttribute('playsinline', '');
+    el.prepend(v);
+    let src = null, shown = false;
+    (async () => {
+      try {
+        const r = await fetch(`/api/v1/cameras/${encodeURIComponent(id)}/video.mp4`, { signal: ctl.signal, cache: 'no-store' });
+        if (!r.ok || !r.body) throw new Error(r.status);
+        const codec = r.headers.get('x-codec') || '';
+        const type = `video/mp4; codecs="${codec}"`;
+        if (!codec.startsWith('avc1') || !MS.isTypeSupported(type)) { noVideo.add(id); throw new Error('codec'); }
+        const ms = new MS();
+        src = URL.createObjectURL(ms);
+        v.src = src;
+        await new Promise((res) => ms.addEventListener('sourceopen', res, { once: true }));
+        const sb = ms.addSourceBuffer(type);
+        const done = () => new Promise((res, rej) => {
+          sb.addEventListener('updateend', res, { once: true });
+          sb.addEventListener('error', rej, { once: true });
+        });
+        const rd = r.body.getReader();
+        for (;;) {
+          const { value, done: end } = await rd.read();
+          if (end || ctl.signal.aborted) break;
+          const w = done(); sb.appendBuffer(value); await w;
+          if (!sb.buffered.length) continue;
+          const last = sb.buffered.end(sb.buffered.length - 1), first = sb.buffered.start(0);
+          if (!shown) { shown = true; v.hidden = false; el.classList.add('live'); }
+          if (v.paused) v.play().catch(() => {});
+          // sempre al presente: se resta indietro più di 1,5 s si salta avanti
+          if (last - v.currentTime > 1.5) v.currentTime = Math.max(first, last - 0.3);
+          // il vecchio si butta, così la memoria del tablet non cresce
+          if (v.currentTime - first > 30) { const w2 = done(); sb.remove(first, v.currentTime - 10); await w2; }
+        }
+      } catch { /* chiuso, caduto o non supportato */ }
+      playing.delete(ctl);
+      v.removeAttribute('src'); v.load(); v.remove();
+      if (src) URL.revokeObjectURL(src);
+      if (!on || ctl.signal.aborted || !el.isConnected) return;
+      el.classList.remove('live');
+      // mai partito: questo browser o questa telecamera vanno a immagini in sequenza
+      if (!shown) { noVideo.add(id); playMjpeg(el); return; }
+      setTimeout(() => { if (on && el.isConnected) play(el); }, 3000);
+    })();
+  }
+  function playMjpeg(el) {
     const img = el.querySelector('img'), id = el.dataset.id, ctl = new AbortController();
     playing.add(ctl);
     let url = null;
@@ -95,7 +152,7 @@ export function createCamerasView(root) {
     big = big ? null : el.dataset.id; stopAll(); render();
   });
   return {
-    async show() { on = true; await load(); if (on) { render(); clearTimeout(timer); timer = setTimeout(poll, 5000); } },
+    async show() { on = true; noVideo.clear(); await load(); if (on) { render(); clearTimeout(timer); timer = setTimeout(poll, 5000); } },
     hide() { on = false; clearTimeout(timer); stopAll(); grid.innerHTML = ''; },
   };
 }

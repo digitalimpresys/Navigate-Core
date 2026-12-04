@@ -55,7 +55,7 @@ fn workers<R>(f: impl FnOnce(&mut HashMap<String, Worker>) -> R) -> R {
     f(g.get_or_insert_with(HashMap::new))
 }
 
-fn ffmpeg_ok() -> bool {
+pub(crate) fn ffmpeg_ok() -> bool {
     *FFMPEG.get_or_init(|| {
         std::process::Command::new("ffmpeg")
             .arg("-version")
@@ -155,6 +155,31 @@ pub fn rtsp_url(c: &Cam, login: Option<(String, String)>) -> String {
     format!("rtsp://{auth}{}:{}{path}", c.host, c.port)
 }
 
+/// L'indirizzo da dare a ffmpeg. Con utente e password passa dal ponte locale (`rtspauth`): la
+/// password non va negli argomenti del processo, leggibili con `ps` da ogni utente del Raspberry.
+pub(crate) async fn input_url(c: &Cam, last_error: &Arc<Mutex<String>>) -> Result<String, String> {
+    match crate::setup::camera_login(&c.id).filter(|(u, _)| !u.is_empty()) {
+        Some((user, pass)) => {
+            let le = last_error.clone();
+            let on_err = move |e: String| *le.lock().unwrap_or_else(|p| p.into_inner()) = e;
+            crate::rtspauth::start(c.host.clone(), c.port, user, pass, on_err)
+                .await
+                .map(|lport| {
+                    rtsp_url(
+                        &Cam {
+                            host: "127.0.0.1".into(),
+                            port: lport,
+                            ..c.clone()
+                        },
+                        None,
+                    )
+                })
+                .map_err(|e| format!("ponte verso la telecamera non aperto: {e}"))
+        }
+        None => Ok(rtsp_url(c, None)),
+    }
+}
+
 /// Spezza il flusso di ffmpeg (JPEG uno dopo l'altro) in immagini intere.
 pub fn split_jpegs(buf: &mut Vec<u8>) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
@@ -224,27 +249,13 @@ async fn run(
         }
         // Con utente e password, ffmpeg passa dal ponte locale: la password non va negli argomenti
         // del processo (leggibili con `ps` da ogni utente del Raspberry).
-        let url = match crate::setup::camera_login(&c.id).filter(|(u, _)| !u.is_empty()) {
-            Some((user, pass)) => {
-                let le = last_error.clone();
-                let on_err = move |e: String| *le.lock().unwrap_or_else(|p| p.into_inner()) = e;
-                match crate::rtspauth::start(c.host.clone(), c.port, user, pass, on_err).await {
-                    Ok(lport) => rtsp_url(
-                        &Cam {
-                            host: "127.0.0.1".into(),
-                            port: lport,
-                            ..c.clone()
-                        },
-                        None,
-                    ),
-                    Err(e) => {
-                        set_err(&format!("ponte verso la telecamera non aperto: {e}"));
-                        tokio::time::sleep(Duration::from_secs(10)).await;
-                        continue;
-                    }
-                }
+        let url = match input_url(&c, &last_error).await {
+            Ok(u) => u,
+            Err(e) => {
+                set_err(&e);
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                continue;
             }
-            None => rtsp_url(&c, None),
         };
         let fps = if c.quality == "high" { "10" } else { "8" };
         let child = tokio::process::Command::new("ffmpeg")
@@ -346,6 +357,10 @@ pub fn router() -> Router {
         .route("/api/v1/cameras", get(list))
         .route("/api/v1/cameras/{id}/live", get(live))
         .route("/api/v1/cameras/{id}/snapshot.jpg", get(snapshot))
+        .route(
+            "/api/v1/cameras/{id}/video.mp4",
+            get(crate::camvideo::video),
+        )
 }
 
 /// Elenco per la pagina Telecamere e per il Setup: mai utente né password, solo se ci sono.
@@ -378,7 +393,7 @@ async fn list() -> Json<Value> {
     Json(json!({ "ffmpeg": ffmpeg_ok(), "cameras": list }))
 }
 
-fn find(id: &str) -> Option<Cam> {
+pub(crate) fn find(id: &str) -> Option<Cam> {
     cams().into_iter().find(|c| c.id == id)
 }
 
@@ -454,6 +469,7 @@ async fn snapshot(UrlPath(id): UrlPath<String>) -> Response {
 
 /// Il Setup ha cambiato le telecamere o una password: si riparte da capo.
 pub fn reset(id: Option<&str>) {
+    crate::camvideo::reset(id);
     workers(|w| {
         w.retain(|k, x| {
             let hit = id.is_none_or(|id| id == k);

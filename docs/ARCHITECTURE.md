@@ -38,10 +38,10 @@ Scelte di fondo:
  │                                                   │   (vento reale,    │
  │                                                   │    VMG, ETA, ...)  │
  │                                                   ├─► Allarmi          │
- │                                                   ├─► Logbook (SQLite) │
+ │                                                   ├─► Logbook (JSONL)  │
  │                                                   └─► API              │
  │                                                        │               │
- │   Servizi: carte (tile server)  rotte/waypoint  telecamere (WebRTC)    │
+ │   Servizi: carte (tile server)  rotte/waypoint  telecamere (H.264)     │
  └────────────────────────────────────────────────────────┬───────────────┘
                                                           │ HTTP + WebSocket
                      ┌────────────────────────────────────┼──────────────┐
@@ -293,7 +293,7 @@ distanza; quelle in allarme in rosso. La distanza in scena è compressa: è un'i
 |---|---|---|
 | Navigazione | Barca + carta + prossimo waypoint | 0 (mock) → 1 |
 | Strumenti | Griglia di strumenti configurabile | 0 (mock) → 1 |
-| Telecamere | Griglia e vista singola, WebRTC a bassa latenza | 4 |
+| Telecamere | Griglia e vista singola, video diretto a bassa latenza | 4 |
 | Energia | Batterie, solare, consumi, serbatoi | 0 (mock) → 2 |
 | Ancora | Allarme ancora con raggio di brandeggio | 5 |
 | Impostazioni | Temi, unità, sorgenti dati, rete | 1 |
@@ -346,8 +346,16 @@ Il giornale aiuta, ma non sostituisce quello di carta richiesto a bordo.
   (`core/src/rtspauth.rs`, su 127.0.0.1) che risponde da solo alla richiesta di accesso (Digest o
   Basic). Così la password non compare negli argomenti del processo, che ogni utente del Raspberry
   può leggere con `ps`.
-- Il core integra un **ri-streamer** (es. `go2rtc` come processo gestito, oppure GStreamer)
-  che converte RTSP → **WebRTC** per la UI: latenza < 500 ms e nessun plugin nel browser.
+- **Video diretto (fatto, `core/src/camvideo.rs`):** al posto del ri-streamer WebRTC previsto
+  all'inizio. `GET /api/v1/cameras/{id}/video.mp4` manda l'H.264 della telecamera **così com'è**:
+  ffmpeg cambia solo il contenitore (`-c:v copy`, MP4 a frammenti da 250 ms), quindi il Raspberry
+  quasi non lavora e il ritardo resta sotto il secondo. Prima arriva l'inizio del file (ftyp+moov),
+  poi i frammenti dal primo fotogramma chiave; l'intestazione `X-Codec` dà il codec
+  (`avc1.…`). Anche qui un solo ffmpeg per telecamera, condiviso, fermato 15 s dopo l'ultimo
+  schermo. La pagina lo mostra con `MediaSource` (`ManagedMediaSource` su iPad) in un `<video>`,
+  tenendosi sempre al presente (salta avanti se resta indietro più di 1,5 s). Se il browser non
+  lo regge o la telecamera manda H.265, la pagina passa da sola alle immagini MJPEG di `/live`.
+  Niente servizi esterni (go2rtc e simili non servono).
 - Snapshot periodici salvati nel logbook (opzionale), registrazione su evento allarme.
 - Qui prenderemo spunto da NavPlotter Linux per layout e interazioni.
 
@@ -487,7 +495,7 @@ navigate-core/
 | **1** | Core minimo: GPS + NMEA 0183 (seriale, UDP, TCP), bus dati, WebSocket, UI collegata, simulatore NMEA; Heltec modem con rete LoRa e API NavPlotter (waypoint, rotte, traccia, meteo) | Posizione, COG/SOG, prua e profondità reali sullo schermo (core e simulatore pronti; manca la prova con i sensori di bordo) |
 | **2** | NMEA 2000 via SocketCAN, priorità sorgenti, vento reale calcolato, energia | Strumenti N2K di bordo visibili; vento reale corretto (**chiusa a banco il 4 dic 2026**: simulatore N2K 0.2.0 senza errori; prova in barca nella fase 6) |
 | **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, giornale di bordo | Navigazione su rotta con DTW/BTW/ETA/XTE (**chiusa a banco il 4 dic 2026**; prova in mare nella fase 6) |
-| **4** | Telecamere RTSP → WebRTC, vista griglia e singola | Video a bassa latenza sullo schermo touch |
+| **4** | Telecamere: video diretto H.264 (MP4 a frammenti, ripiego MJPEG), vista griglia e singola | Video a bassa latenza sullo schermo touch (**chiusa a banco il 4 dic 2026**; telecamere montate in barca nella fase 6) |
 | **5** | Allarmi (fondale, ancora, AIS CPA/TCPA, batteria), AIS su carta | Allarme ancora funzionante in rada |
 | **6** | **Prove a bordo e in mare** di tutto quanto fatto nelle fasi 1–5 (decisione di Gianni, 4 dic 2026) | Elenco qui sotto, spuntato in barca |
 | **7** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout |
