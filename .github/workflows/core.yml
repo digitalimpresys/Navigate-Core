@@ -16,27 +16,38 @@ on:
 jobs:
   arm64:
     runs-on: ubuntu-24.04-arm
-    permissions:
-      contents: write
+    # Debian Bookworm: il core deve partire anche su Raspberry Pi OS Bookworm (glibc 2.36);
+    # compilato su Ubuntu 24.04 chiederebbe una glibc più nuova.
+    container: rust:1-bookworm
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
       - name: Prove
         run: cargo test --release --locked --manifest-path core/Cargo.toml
       - name: Compila
         run: cargo build --release --locked --manifest-path core/Cargo.toml
       - name: Pacchetto
-        run: ./deploy/raspberry-pi/pacchetto.sh core/target/release/navigate-core dist
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ./deploy/raspberry-pi/pacchetto.sh core/target/release/navigate-core dist
       - uses: actions/upload-artifact@v4
         with:
           name: navigate-core-arm64
           path: dist/*
+
+  pubblica:
+    needs: arm64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: navigate-core-arm64
+          path: dist
       - name: Pubblica
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           REF: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
@@ -47,8 +58,8 @@ jobs:
           else
             TAG="navigate-${REF//\//-}"
             # Il tag segue sempre l'ultimo commit del ramo.
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null 2>&1 \
-              || gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null 2>&1 \
+              || gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
             PRE=--prerelease; [ "$REF" = main ] && PRE=--latest=false
             gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" $PRE \
               --title "Navigate Core ($REF)" --notes "Ultima versione del ramo $REF per Raspberry Pi (arm64), aggiornata a ogni modifica."

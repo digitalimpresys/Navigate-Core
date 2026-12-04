@@ -74,6 +74,8 @@ printf '{"commit":"%s","commitDate":"%s","installed":"%s","localChanges":%s}\n' 
   "$GIT_COMMIT" "$GIT_DATE" "$(date -Iseconds)" "$GIT_DIRTY" | sudo tee "$PREFIX/ui.new/version.json" >/dev/null
 sudo rm -rf "$PREFIX/ui"
 sudo mv "$PREFIX/ui.new" "$PREFIX/ui"
+# Nome della versione per navigate-aggiorna: "locale-…" = installata da sorgente con questo script.
+echo "locale-$GIT_COMMIT" | sudo tee "$PREFIX/VERSION" >/dev/null
 sudo install -m 755 "$HERE/navigate-kiosk.sh" "$PREFIX/navigate-kiosk.sh"
 # Se lo script gira già come l'utente del kiosk non serve sudo (con sudo e use_pty
 # l'input in pipe può andare perso e i file risultano vuoti).
