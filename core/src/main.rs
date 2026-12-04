@@ -30,6 +30,7 @@ mod onboard;
 mod pmtiles;
 mod routesim;
 mod rtspauth;
+mod sdnotify;
 mod setup;
 mod sim;
 mod sources;
@@ -272,6 +273,8 @@ async fn main() {
         env!("CARGO_PKG_VERSION"),
         cfg.server.listen
     );
+    // systemd: "pronto" (il kiosk può partire) e cane da guardia.
+    sdnotify::ready(&cfg.server.listen);
     let shutdown = async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("SIGTERM");

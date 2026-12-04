@@ -104,6 +104,15 @@ sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE.service"
 sudo systemctl restart "$SERVICE.service"
 
+# Cane da guardia del Pi: se il sistema intero si blocca (niente risposta per 15 s), il chip del
+# Raspberry lo riavvia da solo. Vale dal prossimo riavvio (o subito con daemon-reexec).
+if [ -e /dev/watchdog ]; then
+  sudo mkdir -p /etc/systemd/system.conf.d
+  printf '[Manager]\nRuntimeWatchdogSec=15s\nRebootWatchdogSec=2min\n' | sudo tee /etc/systemd/system.conf.d/navigate-watchdog.conf >/dev/null
+  sudo systemctl daemon-reexec
+  echo "Cane da guardia del Pi: attivo (15 s)"
+fi
+
 # --- 2c. Riconoscimento oggetti delle telecamere (acceleratore Hailo) -------
 # Solo dove c'è un Hailo (/dev/hailo0) o se chiesto con NAVIGATE_VISION=1. Il software dell'Hailo
 # (sudo apt install hailo-all) si installa a parte: senza, il servizio resta acceso e lo dice.

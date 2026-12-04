@@ -9,6 +9,7 @@ for svc in navigate-vision navigate-core navigate-ui; do
   sudo systemctl disable --now "$svc.service" 2>/dev/null || true
   sudo rm -f "/etc/systemd/system/$svc.service"
 done
+sudo rm -f /etc/systemd/system.conf.d/navigate-watchdog.conf
 sudo systemctl daemon-reload
 
 for f in "$KIOSK_HOME/.config/labwc/autostart" "$KIOSK_HOME/.config/wayfire.ini" "$KIOSK_HOME/.config/lxsession/LXDE-pi/autostart"; do
