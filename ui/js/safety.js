@@ -13,6 +13,7 @@ import { choose, confirmBox, notice } from './dialogs.js';
 
 const D2R = Math.PI / 180;
 const SILENCE_MS = 120000;
+const STANDBY_MS = 10 * 60000;
 const STALE_MS = 5000;       // senza notizie dal core per più di così: scollegato
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const PATHS = ['alarm.*', 'lora.alarm', 'nav.position', 'nav.fix', 'anchor.state', 'sim.route'];
@@ -107,10 +108,10 @@ export function initSafety(opts = {}) {
   panel.setAttribute('role', 'dialog');
   panel.innerHTML = `<div class="ap-sheet">
       <div class="ap-head"><b>Allarmi</b><span class="muted-s">ogni allarme è già scritto nel giornale di bordo quando parte e quando finisce</span>
-        <button class="set-btn" data-alarm="mute-all">Silenzia tutti</button><button class="set-btn primary" data-alarm="close">Chiudi</button></div>
+        <button class="set-btn" data-alarm="mute-all">Tacita tutti</button><button class="set-btn primary" data-alarm="close">Chiudi</button></div>
       <div class="ap-list"></div>
       <p class="ap-empty muted">Nessun allarme in corso.</p>
-      <p class="muted-s ap-note">Silenzia: niente suono per 2 minuti. Elimina: toglie l'allarme dalla barra e dal suono finché la causa non finisce (se ritorna, suona di nuovo). Valgono solo su questo schermo.</p>
+      <p class="muted-s ap-note">Tacita: niente suono finché l'allarme dura. Standby: niente suono per 10 minuti, poi torna nella barra e suona. Elimina: lo toglie anche da qui finché la causa non finisce (se ritorna, suona di nuovo). L'uomo a mare ha i suoi pulsanti. Valgono solo su questo schermo.</p>
     </div>`;
   document.body.appendChild(panel);
   const openPanel = (on) => { panel.hidden = !on; render(); };
@@ -171,6 +172,8 @@ export function initSafety(opts = {}) {
   const silenced = {}, lastSound = {}, seen = {};
   const arrivalSeen = new Set();   // avvisi di arrivo chiusi su questo schermo
   const acked = new Set();         // allarmi "eliminati" su questo schermo (finché durano)
+  const visto = new Set();         // "Visto": fuori dalla barra, restano nella pagina Allarmi
+  const standby = {};              // id → fino a quando (poi tornano nella barra)
   const NO_ACK = /^(mob|offline$|sound$)/;
   let lastList = [];
 
@@ -439,33 +442,43 @@ export function initSafety(opts = {}) {
     if (list.length && audioBlocked()) {
       list.push({ id: 'sound', level: 'info', title: 'SUONO BLOCCATO', text: 'tocca lo schermo per attivare il suono degli allarmi', btns: [['sound', 'Attiva suono']] });
     }
-    // "Elimina" (riconosciuto): niente suono e fuori dalla barra finché l'allarme non finisce.
-    // MOB, core scollegato e avvisi del registro MOB non si eliminano: hanno i loro pulsanti.
+    // Allarmi normali (non MOB): nella barra solo "Visto"; nella pagina Allarmi Tacita (niente
+    // suono finché dura), Standby (10 minuti, poi torna nella barra e suona) ed Elimina (fuori
+    // anche dalla pagina finché la causa non finisce). Valgono su questo schermo.
+    for (const id of Object.keys(standby)) if (standby[id] <= now) { delete standby[id]; delete silenced[id]; visto.delete(id); }
     for (const a of list) {
       a.ackable = !NO_ACK.test(a.id);
-      if (a.ackable && !acked.has(a.id)) a.btns = [...a.btns, ['ack', 'Elimina']];
+      if (!a.ackable) continue;
+      const extra = a.btns.filter(([k]) => k !== 'mute');
+      a.pageBtns = [...extra,
+        silenced[a.id] === Infinity ? ['unmute', 'Riattiva suono'] : ['tacita', 'Tacita'],
+        standby[a.id] ? ['unstandby', 'Togli standby'] : ['standby', 'Standby 10 min'],
+        ['ack', 'Elimina']];
+      a.barBtns = [...extra.slice(0, 1), ['seen', 'Visto']];
     }
-    lastList = list;
-    // Nella pagina: una riga sola, la più urgente da guardare (le altre stanno nella pagina
-    // Allarmi). MOB resta anche silenziato; le altre spariscono quando sono silenziate o eliminate.
-    const loud = (a) => a.id !== 'sound' && !acked.has(a.id) && (a.level === 'mob' || !(silenced[a.id] > now));
-    const top = list.find(loud);
-    const n = list.filter((a) => a.id !== 'sound').length;
-    const barList = top ? [{ ...top, bar: true, text: `${top.text}${n > 1 ? ` <span class="alarm-muted">· altri ${n - 1} nella pagina Allarmi</span>` : ''}`,
-      btns: [...top.btns.filter(([k]) => k !== 'ack').slice(0, top.level === 'mob' ? 3 : 1), ['open', n > 1 ? `Allarmi (${n})` : 'Apri']] }] : [];
+    const vis = list.filter((a) => a.id !== 'sound' && !acked.has(a.id));
+    lastList = vis;
+    // Nella pagina una riga sola, la più urgente. MOB resta sempre; le altre finché non si tocca
+    // "Visto" (o sono tacitate o in standby).
+    const inBar = (a) => a.id !== 'sound' && !acked.has(a.id) && (a.level === 'mob' || (!visto.has(a.id) && !(silenced[a.id] > now)));
+    const top = list.find(inBar);
+    const n = vis.length;
+    const more = n > 1 ? ` <span class="alarm-muted">· altri ${n - 1} nella pagina Allarmi</span>` : '';
+    const barList = top ? [{ ...top, bar: true, text: `${top.text}${more}`,
+      btns: top.barBtns || [...top.btns.slice(0, 3), ['open', n > 1 ? `Allarmi (${n})` : 'Apri']] }] : [];
     bar.hidden = !barList.length;
     paint(bar, barList, now, off);
-    // Campanella accanto a MOB: rossa se c'è un allarme che suona, gialla se tutti silenziati o
-    // eliminati, spenta se non c'è niente.
-    const ringing = list.some((a) => a.id !== 'sound' && a.level !== 'info' && !acked.has(a.id) && !(silenced[a.id] > now));
+    // Campanella accanto a MOB: rossa se un allarme suona, gialla se tutti tacitati o in
+    // standby, grigia se non c'è niente.
+    const ringing = vis.some((a) => a.level !== 'info' && !(silenced[a.id] > now));
     bell.className = `alarm-bell${n ? (ringing ? ' ring' : ' quiet') : ''}`;
     bell.querySelector('.ab-n').textContent = n ? String(n) : '';
     bell.setAttribute('aria-label', n ? `Allarmi: ${n}` : 'Allarmi: nessuno');
     if (!panel.hidden) {
-      const order = [...list.filter((a) => !acked.has(a.id)), ...list.filter((a) => acked.has(a.id))];
-      panel.querySelector('.ap-empty').hidden = order.length > 0;
-      panel.querySelector('[data-alarm="mute-all"]').hidden = !list.some((a) => SOUNDS[a.sound || a.id] && !(silenced[a.id] > now));
-      paint(panel.querySelector('.ap-list'), order, now, off);
+      panel.querySelector('.ap-empty').hidden = n > 0;
+      panel.querySelector('[data-alarm="mute-all"]').hidden = !vis.some((a) => SOUNDS[a.sound || a.id] && !(silenced[a.id] > now));
+      const sound = list.find((a) => a.id === 'sound');
+      paint(panel.querySelector('.ap-list'), [...vis.map((a) => ({ ...a, btns: a.pageBtns || a.btns })), ...(sound ? [sound] : [])], now, off);
     }
     document.body.classList.toggle('mob-active', list.some((a) => a.id.startsWith('mobx-')));
     for (const a of list) {
@@ -477,7 +490,8 @@ export function initSafety(opts = {}) {
       try { tones(s.seq); } catch { /* il suono non deve fermare il resto */ }
     }
     for (const id of Object.keys(seen)) if (!list.some((a) => a.id === id)) { delete seen[id]; delete silenced[id]; }
-    for (const id of acked) if (!list.some((a) => a.id === id)) acked.delete(id);
+    for (const set of [acked, visto]) for (const id of set) if (!list.some((a) => a.id === id)) set.delete(id);
+    for (const id of Object.keys(standby)) if (!list.some((a) => a.id === id)) delete standby[id];
   }
 
   // Righe aggiornate al loro posto, senza ricrearle: un pulsante che si sta toccando resta lo
@@ -489,11 +503,10 @@ export function initSafety(opts = {}) {
     let prev = null;
     for (const a of list) {
       const muted = silenced[a.id] > now;
-      const ack = acked.has(a.id);
       const stale = off && a.id !== 'offline' && a.id !== 'sound' && !a.id.startsWith('mobp-') && a.id !== 'mob-bad';
-      const cls = `alarm alarm-${a.level}${stale ? ' alarm-stale' : ''}${a.bar ? ' alarm-one' : ''}${ack ? ' alarm-acked' : ''}${muted && a.level !== 'mob' ? ' alarm-silenced' : ''}`;
-      const text = `<span class="alarm-title">${a.title}</span> ${a.text}${stale ? ' <span class="alarm-muted">· non aggiornato</span>' : ''}${ack ? ' <span class="alarm-muted">· eliminato: resta finché la causa non finisce</span>' : muted ? ' <span class="alarm-muted">· suono silenziato</span>' : ''}`;
-      const btns = a.btns.filter(([k]) => !(k === 'mute' && (muted || ack))).map(([k, l]) => `<button class="set-btn" data-alarm="${k}">${l}</button>`).join('');
+      const cls = `alarm alarm-${a.level}${stale ? ' alarm-stale' : ''}${a.bar ? ' alarm-one' : ''}${muted && a.level !== 'mob' ? ' alarm-silenced' : ''}`;
+      const text = `<span class="alarm-title">${a.title}</span> ${a.text}${stale ? ' <span class="alarm-muted">· non aggiornato</span>' : ''}${standby[a.id] ? ` <span class="alarm-muted">· in standby fino alle ${hms(standby[a.id]).slice(0, 5)}</span>` : silenced[a.id] === Infinity ? ' <span class="alarm-muted">· tacitato</span>' : muted ? ' <span class="alarm-muted">· suono silenziato</span>' : ''}`;
+      const btns = a.btns.filter(([k]) => !(k === 'mute' && muted)).map(([k, l]) => `<button class="set-btn" data-alarm="${k}">${l}</button>`).join('');
       let el = rows.get(a.id);
       rows.delete(a.id);
       if (!el) {
@@ -557,10 +570,15 @@ export function initSafety(opts = {}) {
     if (!b) return;
     const k = b.dataset.alarm;
     if (k === 'close') { openPanel(false); return; }
-    if (k === 'mute-all') { for (const a of lastList) silenced[a.id] = Date.now() + SILENCE_MS; render(); return; }
+    if (k === 'mute-all') { for (const a of lastList) { if (a.ackable) { silenced[a.id] = Infinity; delete standby[a.id]; visto.add(a.id); } else silenced[a.id] = Date.now() + SILENCE_MS; } render(); return; }
     if (k === 'open') { openPanel(true); return; }
     const id = b.closest('[data-id]').dataset.id;
-    if (k === 'ack') { acked.add(id); render(); return; }
+    if (k === 'ack') { acked.add(id); delete standby[id]; render(); return; }
+    if (k === 'seen') { visto.add(id); openPanel(true); return; }
+    if (k === 'tacita') { silenced[id] = Infinity; delete standby[id]; visto.add(id); render(); return; }
+    if (k === 'unmute') { delete silenced[id]; render(); return; }
+    if (k === 'standby') { standby[id] = Date.now() + STANDBY_MS; silenced[id] = standby[id]; visto.add(id); render(); return; }
+    if (k === 'unstandby') { delete standby[id]; delete silenced[id]; render(); return; }
     if (k === 'mute') silenced[id] = Date.now() + SILENCE_MS;
     if (k === 'sound') audio();
     if (k === 'arrival-ok') { const ar = vals['alarm.arrival']; if (ar) arrivalSeen.add(`${ar.name}|${ar.since}`); render(); return; }
