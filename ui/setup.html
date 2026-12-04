@@ -57,6 +57,7 @@
           <button data-page="alarms"><svg viewBox="0 0 24 24" class="ic"><path d="M6 17V11a6 6 0 0 1 12 0v6"/><path d="M4 17h16M10 20h4"/></svg>Allarmi</button>
           <button data-page="cameras"><svg viewBox="0 0 24 24" class="ic"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg>Telecamere</button>
           <button data-page="maps"><svg viewBox="0 0 24 24" class="ic"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Mappe</button>
+          <button data-page="system"><svg viewBox="0 0 24 24" class="ic"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>Sistema</button>
           <button data-page="account"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Account</button>
         </nav>
 
@@ -336,6 +337,17 @@
               <div id="mp-layers"></div>
             </div>
             <p class="muted su-note">La mappa vettoriale si scarica sul Raspberry con <code>~/navigate-core/deploy/raspberry-pi/scarica-mappa.py</code> (Adriatico, o <code>--zona lat1,lon1,lat2,lon2</code>), i livelli con <code>scarica-livelli.py --zona lat1,lon1,lat2,lon2</code>: entrambi li mettono nei posti predefiniti. Per un disco esterno usa una cartella come <code>/mnt/ssd/…</code>: le cartelle in /home il core non le può leggere. Profondità e segnali non sono cartografia ufficiale: a bordo resta necessaria la carta nautica.</p>
+          </div>
+
+          <!-- Sistema: aggiornamenti -->
+          <div class="su-page" data-page="system" id="su-system">
+            <div class="su-head"><h2>Sistema</h2><span class="su-msg" data-msg="system"></span></div>
+            <div class="su-card mp-card">
+              <div class="pw-step"><span class="pw-n">1</span><span>Aggiornamenti</span></div>
+              <p class="muted-s mp-sub">La versione nuova arriva già pronta da GitHub (serve Internet, anche dal router 4G). Se dopo l'installazione non parte entro un minuto, il Raspberry torna da solo a quella di prima; lo stesso se manca la corrente a metà.</p>
+              <div id="sy-update"></div>
+            </div>
+            <p class="muted su-note">Senza Internet: copia su una chiavetta <code>navigate-core-arm64.tar.gz</code> e <code>navigate-core-arm64.tar.gz.sha256</code> (dalla pagina Releases di GitHub), poi sul Raspberry <code>sudo navigate-aggiorna --file /media/…/navigate-core-arm64.tar.gz</code>. Per una versione di prova di un ramo: <code>sudo navigate-aggiorna --ramo NOME</code>.</p>
           </div>
 
           <!-- Account -->

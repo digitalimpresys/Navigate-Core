@@ -117,9 +117,12 @@ fi
 
 # Aggiornamenti senza compilare (fase 7): navigate-aggiorna e il controllo all'accensione.
 sudo install -m 755 "$HERE/navigate-aggiorna.sh" /usr/local/sbin/navigate-aggiorna
-sudo install -m 644 "$HERE/navigate-aggiorna-avvio.service" /etc/systemd/system/navigate-aggiorna-avvio.service
+for u in navigate-aggiorna-avvio.service navigate-aggiorna.service navigate-aggiorna.path; do
+  sudo install -m 644 "$HERE/$u" "/etc/systemd/system/$u"
+done
 sudo systemctl daemon-reload
 sudo systemctl enable navigate-aggiorna-avvio.service
+sudo systemctl enable --now navigate-aggiorna.path
 
 SUPP_GROUPS="dialout"
 getent group bluetooth >/dev/null && SUPP_GROUPS="dialout bluetooth"

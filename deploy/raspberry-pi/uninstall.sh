@@ -5,7 +5,9 @@ KIOSK_USER="${SUDO_USER:-$USER}"
 KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6)"
 
 /opt/navigate-core/navigate-kiosk.sh stop 2>/dev/null || true
-for svc in navigate-vision navigate-core navigate-ui navigate-aggiorna-avvio; do
+for svc in navigate-vision navigate-core navigate-ui navigate-aggiorna-avvio navigate-aggiorna; do
+  sudo systemctl disable --now navigate-aggiorna.path 2>/dev/null || true
+  sudo rm -f /etc/systemd/system/navigate-aggiorna.path
   sudo systemctl disable --now "$svc.service" 2>/dev/null || true
   sudo rm -f "/etc/systemd/system/$svc.service"
 done

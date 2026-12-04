@@ -3,6 +3,7 @@
 //! Legge i sensori (NMEA 0183 da seriale/USB, UDP, TCP), mantiene il bus dati e
 //! lo trasmette all'interfaccia touch via WebSocket. Serve anche i file della UI.
 
+mod aggiorna;
 mod ais;
 mod alarms;
 mod api;
@@ -258,6 +259,7 @@ async fn main() {
         .merge(imu::router())
         .merge(io::router())
         .merge(setup::router())
+        .merge(aggiorna::router())
         .merge(imupair::router())
         .merge(onboard::router(onboard_app));
 

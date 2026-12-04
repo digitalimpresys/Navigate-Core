@@ -17,6 +17,7 @@ import { initPower, defaultPower } from './setup-power.js';
 import { initMaps, defaultMaps } from './setup-maps.js';
 import { initCameras, defaultCameras } from './setup-cameras.js';
 import { initAlarms } from './setup-alarms.js';
+import { initSystem } from './setup-system.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -204,7 +205,7 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---------- Pagine ----------
-const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'account'];
+const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'system', 'account'];
 function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
@@ -225,6 +226,7 @@ function showPage(p) {
   if (p === 'traffic') loadTraffic();
   if (p === 'alarms') { alarmsPage.render(); alarmsPage.refresh(); }
   if (p === 'cameras') camerasPage.refresh();
+  if (p === 'system') systemPage.refresh();
 }
 $$('#su-tabs button').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
 window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'boat'); });
@@ -306,6 +308,12 @@ async function loadTraffic() {
 }
 
 // ---------- Mappe ----------
+const systemPage = initSystem({
+  api: (method, path, body) => api(method, path, body),
+  msg: (text, cls) => msg('system', text, cls),
+  confirm: (text) => confirmBox(text, 'Conferma'),
+  branch: () => 'main',
+});
 const mapsPage = initMaps({
   get: () => maps,
   dirty: () => markDirty('maps'),

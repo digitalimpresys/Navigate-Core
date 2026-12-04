@@ -9,6 +9,8 @@
 #   sudo navigate-aggiorna.sh --controlla     dice solo se c'è una versione nuova
 #   sudo navigate-aggiorna.sh --indietro      torna alla versione di prima
 #   sudo navigate-aggiorna.sh --avvio         (lo usa systemd all'accensione: vedi sotto)
+#   navigate-aggiorna.sh --richiesta FILE     (lo usa systemd quando si tocca un pulsante in
+#                                             Setup → Sistema: riga "<azione> <ramo>")
 #
 # Le versioni stanno in $APP/versioni/<commit>; /opt/navigate-core punta a quella in uso
 # ($APP/attuale). Il cambio è una rinomina: o vale la vecchia o la nuova, mai metà.
@@ -118,6 +120,20 @@ pulisci() {
 
 # --- Opzioni -------------------------------------------------------------------------------
 SORGENTE=rete; TAG=navigate-main; FILE=''; AZIONE=installa
+# Richiesta dal Setup: si legge e si cancella subito; azione e ramo si controllano qui.
+if [ "${1:-}" = --richiesta ]; then
+  RICH="${2:-}"; riga="$(head -c 200 "$RICH" 2>/dev/null | head -n1 || true)"; rm -f "$RICH"
+  read -r az ramo _ <<< "$riga" || true
+  [[ "${ramo:-}" =~ ^[A-Za-z0-9._/-]{1,80}$ ]] && [[ "$ramo" != -* ]] && [[ "$ramo" != *..* ]] || ramo=main
+  case "${az:-}" in
+    controlla) set -- --ramo "$ramo" --controlla ;;
+    installa) set -- --ramo "$ramo" ;;
+    indietro) set -- --indietro ;;
+    *) die "Richiesta sconosciuta dal Setup: $riga" ;;
+  esac
+  # i tag di versione (v0.2.0) non hanno il prefisso navigate-
+  [[ "$ramo" =~ ^v[0-9] ]] && [ "$1" = --ramo ] && set -- --versione "${@:2}"
+fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --ramo) TAG="navigate-${2//\//-}"; shift ;;
