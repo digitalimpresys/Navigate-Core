@@ -226,7 +226,7 @@ function render(msg) {
     $('#depth-spark').setAttribute('d', 'M' + depthHist.map((d, i) => `${(i / 119) * 100},${(d / max) * 22 + 1}`).join('L'));
   }
   const depthAlarm = g('alarm.depth');
-  $('#tile-depth').classList.toggle('alarm', depthAlarm === undefined ? Number.isFinite(depth) && depth < SHALLOW_MOCK_M : !!depthAlarm);
+  $('#tile-depth').classList.toggle('t-alarm', depthAlarm === undefined ? Number.isFinite(depth) && depth < SHALLOW_MOCK_M : !!depthAlarm);
 
   const hdgAny = g('nav.heading') ?? g('nav.headingMagnetic');
   boat.update({ heading: hdgAny, cog: g('nav.cog'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll'), wp: { btw: g('route.btw'), name: g('route.nextWp')?.name } });

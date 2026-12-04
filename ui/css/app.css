@@ -251,8 +251,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .t-spark path { fill: none; stroke: var(--accent); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
 .t-bar { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; margin-top: 8px; }
 .t-bar i { display: block; height: 100%; width: 0; background: var(--good); border-radius: 3px; transition: width 0.6s; }
-.tile.alarm { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad), var(--shadow); }
-.tile.alarm .t-value { color: var(--bad); }
+.tile.t-alarm { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad), var(--shadow); }
+.tile.t-alarm .t-value { color: var(--bad); }
 
 /* ---------- Carta ---------- */
 .map-panel {
@@ -849,3 +849,29 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .tc-table td { padding: 5px 8px; border-bottom: 1px solid var(--line); }
 .tc-table td:first-child { color: var(--muted, #8a8f98); }
 .tc-alarm { color: #ff4d4d; margin: 0 0 8px; }
+
+/* Campanella degli allarmi (accanto a MOB) e pagina Allarmi */
+.alarm-bell { position: relative; min-height: 40px; min-width: 52px; padding: 0 12px; border-radius: 20px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted, #8a8f98); display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.alarm-bell .ic { width: 22px; height: 22px; }
+.alarm-bell .ab-n { font: 800 15px/1 system-ui, sans-serif; }
+.alarm-bell.ring { background: var(--bad); border-color: #fff; color: #fff; animation: bell-ring 1s ease-in-out infinite; }
+.alarm-bell.quiet { background: #b07a00; border-color: #b07a00; color: #fff; }
+[data-theme="red"] .alarm-bell.ring, [data-theme="red"] .alarm-bell.quiet { color: #000; }
+@keyframes bell-ring { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 45%, transparent); } }
+/* Nella pagina una riga sola, alta come un pulsante */
+.alarm-bar { max-height: none; overflow: visible; }
+.alarm-one { flex-wrap: nowrap; }
+.alarm-one .alarm-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.alarm-one .alarm-btns { flex: none; }
+.alarm-panel { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.55); display: flex; justify-content: center; align-items: flex-start; padding: 70px 16px 16px; }
+.alarm-panel[hidden] { display: none; }
+.ap-sheet { width: min(980px, 100%); max-height: calc(100vh - 90px); overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 16px; display: grid; gap: 8px; box-shadow: var(--shadow); }
+.ap-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ap-head b { font-size: 20px; }
+.ap-head .muted-s { flex: 1; min-width: 200px; }
+.ap-list { display: grid; gap: 8px; }
+.ap-empty { text-align: center; padding: 24px 0; margin: 0; }
+.ap-note { margin: 4px 0 0; }
+.alarm-silenced { animation: none; box-shadow: none; opacity: 0.85; }
+.alarm-acked { background: var(--panel-2); color: var(--text); box-shadow: none; animation: none; opacity: 0.75; }
+.alarm-acked .set-btn { color: var(--text); border-color: var(--line); }

@@ -7,7 +7,8 @@
 //! - parte solo se la condizione dura un po' (un'onda o l'avviamento del motore non lo fanno
 //!   suonare) e finisce solo con un margine sopra la soglia (niente allarme che va e viene);
 //! - se il dato smette di arrivare mentre l'allarme è acceso, l'allarme resta con "stale";
-//! - quando parte si scrive una voce nel giornale di bordo.
+//! - quando parte e quando finisce si scrive una voce nel giornale di bordo (anche per l'ancora
+//!   che ara e il rischio di collisione, che nascono altrove).
 //!
 //! Pubblica `alarm.depth` = `{depth, min, since, stale?}`, `alarm.battery` =
 //! `{list: [{id, name, role, v, min}], since, stale?}`, `alarm.gps` = `{since, ageS}`, `alarm.arrival` = `{name, next, since}` (per un minuto), o null.
@@ -32,6 +33,15 @@ const BAT_OFF_MS: u64 = 30_000;
 const BAT_MARGIN_V: f64 = 0.2;
 /// L'avviso di arrivo resta per così.
 const ARRIVAL_SHOW_MS: u64 = 60_000;
+
+/// Allarmi di cui si scrive nel giornale anche la fine (e il testo della voce).
+const ENDS: [(&str, &str); 5] = [
+    ("alarm.depth", "Fine allarme fondale basso"),
+    ("alarm.battery", "Fine allarme batteria scarica"),
+    ("alarm.gps", "Posizione GPS di nuovo presente"),
+    ("alarm.anchor", "Fine allarme ancora"),
+    ("lora.alarm", "Fine rischio collisione"),
+];
 
 /// Le soglie, da Setup → Allarmi.
 #[derive(Clone, Debug, PartialEq)]
@@ -405,6 +415,7 @@ pub fn spawn(bus: Arc<Bus>, logbook: Logbook) {
         let src = Source::new("allarmi", 20);
         let mut st = State::default();
         let mut last: Vec<(&'static str, Value)> = vec![];
+        let mut active: Vec<&'static str> = vec![];
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
             tick.tick().await;
@@ -429,7 +440,46 @@ pub fn spawn(bus: Arc<Bus>, logbook: Logbook) {
                     .map(|e| e.value),
                 dtw: fresh_num(&bus, "route.dtw", now),
             };
-            let (vals, log) = step(&mut st, &s, &bats, &input);
+            let (vals, mut log) = step(&mut st, &s, &bats, &input);
+            // Fine degli allarmi, e inizio e fine di ancora e collisione.
+            let anchor = bus
+                .get("alarm.anchor")
+                .map(|e| e.value)
+                .filter(|v| !v.is_null());
+            let collision = bus
+                .get("lora.alarm")
+                .and_then(|e| e.value.as_str().map(str::to_owned))
+                .filter(|n| !n.is_empty());
+            let now_on = |k: &str| match k {
+                "alarm.anchor" => anchor.is_some(),
+                "lora.alarm" => collision.is_some(),
+                _ => vals.iter().any(|(p, v)| *p == k && !v.is_null()),
+            };
+            for (k, end) in ENDS {
+                let on = now_on(k);
+                let was = active.contains(&k);
+                if on && !was {
+                    active.push(k);
+                    match k {
+                        "alarm.anchor" => {
+                            log.push(match anchor.as_ref().and_then(|a| a["distance"].as_f64()) {
+                                Some(d) => {
+                                    format!("Allarme ancora: la barca è a {d:.0} m dall'ancora")
+                                }
+                                None => "Allarme ancora".to_string(),
+                            })
+                        }
+                        "lora.alarm" => log.push(format!(
+                            "Rischio collisione: {}",
+                            collision.as_deref().unwrap_or("?")
+                        )),
+                        _ => {}
+                    }
+                } else if !on && was {
+                    active.retain(|x| *x != k);
+                    log.push(end.to_string());
+                }
+            }
             for text in log {
                 let _ = logbook.add("allarme", Some(&text), true);
             }
