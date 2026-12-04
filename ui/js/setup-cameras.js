@@ -1,0 +1,113 @@
+// Setup → Telecamere: le telecamere IP di bordo (per esempio Tapo) che il core legge in RTSP e
+// mostra nella pagina Telecamere. Nome, indirizzo e qualità si salvano con "Salva"; utente e
+// password dell'"account telecamera" si mandano a parte (PUT /api/v1/setup/camera-login), restano
+// solo sul Raspberry e non tornano mai indietro: qui si vede solo se ci sono.
+
+const $ = (s) => document.querySelector(s);
+const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const slug = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'cam';
+
+export function defaultCameras() { return { list: [] }; }
+
+export function initCameras(io) {
+  const root = $('#su-cameras');
+  let st = null;          // ultima lettura di /api/v1/cameras
+  let saved = new Set();  // id già salvati nel core (solo per questi si può dare la password)
+
+  function stateText(id) {
+    if (!saved.has(id)) return ['salva per provarla', 'warn'];
+    const c = st?.cameras?.find((x) => x.id === id);
+    if (st && st.ffmpeg === false) return ['manca ffmpeg sul Raspberry', 'warn'];
+    if (!c) return ['—', ''];
+    if (!c.login) return ['manca utente e password', 'warn'];
+    if (c.state === 'live') return ['✓ video in arrivo', 'good'];
+    if (c.state === 'error') return [c.error || 'non risponde', 'warn'];
+    if (c.state === 'starting') return ['collegamento…', ''];
+    return ['pronta (si accende quando qualcuno la guarda)', 'good'];
+  }
+
+  function render() {
+    const l = io.get().list;
+    $('#cam-list').innerHTML = l.length ? l.map((c, i) => `
+      <div class="su-card cam-card" data-i="${i}">
+        <div class="cam-row">
+          <label class="su-field"><span>Nome</span><input data-k="name" type="text" maxlength="30" value="${esc(c.name)}" placeholder="Prua"></label>
+          <label class="su-field"><span>Indirizzo (IP)</span><input data-k="host" type="text" spellcheck="false" autocapitalize="off" maxlength="64" value="${esc(c.host)}" placeholder="192.168.10.35"></label>
+          <label class="su-field cam-q"><span>Qualità</span><select data-k="quality">
+            <option value="low" ${c.quality !== 'high' ? 'selected' : ''}>Leggera (consigliata)</option>
+            <option value="high" ${c.quality === 'high' ? 'selected' : ''}>Alta (piena risoluzione)</option></select></label>
+        </div>
+        <div class="cam-row">
+          <label class="su-field"><span>Utente della telecamera</span><input data-login="user" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="64" placeholder="${saved.has(c.id) ? 'non cambiato' : 'prima salva la telecamera'}" ${saved.has(c.id) ? '' : 'disabled'}></label>
+          <label class="su-field"><span>Password della telecamera</span><input data-login="pass" type="password" autocomplete="new-password" maxlength="64" ${saved.has(c.id) ? '' : 'disabled'}></label>
+          <button class="set-btn" data-act="login" ${saved.has(c.id) ? '' : 'disabled'}>Salva accesso</button>
+        </div>
+        <div class="cam-row cam-foot">
+          <span class="su-state" data-state="${esc(c.id)}">…</span>
+          <span class="cam-actions">
+            <button class="set-btn" data-act="test" ${saved.has(c.id) ? '' : 'disabled'}>Prova</button>
+            <button class="set-btn danger" data-act="del">Togli</button>
+          </span>
+        </div>
+        <img class="cam-test" alt="" hidden>
+      </div>`).join('') : '<p class="muted su-note">Nessuna telecamera. Aggiungine una qui sotto.</p>';
+    paint();
+  }
+  function paint() {
+    for (const c of io.get().list) {
+      const el = root.querySelector(`[data-state="${CSS.escape(c.id)}"]`); if (!el) continue;
+      const [t, k] = stateText(c.id); el.textContent = t; el.className = `su-state ${k}`;
+    }
+  }
+  async function refresh() {
+    try { const r = await io.api('GET', '/api/v1/cameras'); st = r.ok ? r.json : null; } catch { st = null; }
+    paint();
+  }
+
+  root.addEventListener('input', (e) => {
+    const card = e.target.closest('[data-i]'), k = e.target.dataset.k;
+    if (!card || !k) return;
+    io.get().list[+card.dataset.i][k] = e.target.value;
+    io.dirty();
+  });
+  root.addEventListener('click', async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'cam-add') {
+      const l = io.get().list, name = l.length ? `Telecamera ${l.length + 1}` : 'Prua';
+      l.push({ id: '', name, host: '', port: 554, quality: 'low' });
+      io.dirty(); render(); return;
+    }
+    const card = b.closest('[data-i]'); if (!card) return;
+    const i = +card.dataset.i, c = io.get().list[i];
+    if (b.dataset.act === 'del') { io.get().list.splice(i, 1); io.dirty(); render(); return; }
+    if (b.dataset.act === 'login') {
+      const user = card.querySelector('[data-login="user"]').value.trim(), pass = card.querySelector('[data-login="pass"]').value;
+      const r = await io.api('PUT', '/api/v1/setup/camera-login', { id: c.id, user, pass }).catch(() => null);
+      card.querySelector('[data-login="pass"]').value = '';
+      io.msg(r?.ok ? (user ? 'Accesso salvato sul Raspberry' : 'Accesso tolto') : (r?.json?.error || 'Non salvato'), r?.ok ? 'good' : 'bad');
+      refresh(); return;
+    }
+    if (b.dataset.act === 'test') {
+      const img = card.querySelector('.cam-test');
+      img.hidden = false; img.alt = 'collegamento…';
+      img.onerror = () => { img.hidden = true; refresh(); };
+      img.onload = () => refresh();
+      img.src = `/api/v1/cameras/${encodeURIComponent(c.id)}/snapshot.jpg?t=${Date.now()}`;
+    }
+  });
+
+  // Controllo prima di salvare: nome e indirizzo, id stabili e unici.
+  function check() {
+    const l = io.get().list, used = new Set();
+    for (const c of l) {
+      c.name = String(c.name || '').trim(); c.host = String(c.host || '').trim();
+      if (!c.name) return 'Ogni telecamera ha bisogno di un nome';
+      if (!/^[A-Za-z0-9.-]{1,64}$/.test(c.host)) return `Indirizzo non valido per "${c.name}" (per esempio 192.168.10.35)`;
+      if (!c.id) { let id = slug(c.name), n = 2; while (used.has(id) || l.some((x) => x !== c && x.id === id)) id = `${slug(c.name).slice(0, 20)}-${n++}`; c.id = id; }
+      used.add(c.id);
+    }
+    return '';
+  }
+  function setSaved(list) { saved = new Set((list || []).map((c) => c.id)); }
+  return { render: () => { render(); refresh(); }, refresh, check, setSaved };
+}

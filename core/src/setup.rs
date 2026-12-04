@@ -22,8 +22,8 @@ const ITER: u32 = 100_000;
 /// La sessione scade dopo 10 minuti senza richieste: ogni uso la rinnova.
 const SESSION: Duration = Duration::from_secs(10 * 60);
 /// Parti della configurazione che le pagine possono salvare (l'account no: ha le sue chiamate).
-const SECTIONS: [&str; 8] = [
-    "boat", "arch", "panel", "inputs", "sensors", "power", "maps", "traffic",
+const SECTIONS: [&str; 9] = [
+    "boat", "arch", "panel", "inputs", "sensors", "power", "maps", "traffic", "cameras",
 ];
 const MAX_BODY: usize = 128 * 1024;
 
@@ -165,6 +165,53 @@ pub fn victron_keys() -> HashMap<String, [u8; 16]> {
     })
 }
 
+/// Utente e password di una telecamera (sotto "cameraLogins", fuori dalle sezioni: GET
+/// /api/v1/setup non li dà, nessuna chiamata li restituisce).
+pub fn camera_login(id: &str) -> Option<(String, String)> {
+    with(|s| {
+        let l = s.data.get("cameraLogins")?.get(id)?;
+        Some((
+            l["user"].as_str()?.to_string(),
+            l["pass"].as_str().unwrap_or("").to_string(),
+        ))
+    })
+}
+
+/// Salva (o con utente vuoto cancella) utente e password di una telecamera. Solo amministratore.
+async fn camera_login_put(headers: HeaderMap, Json(b): Json<Value>) -> Response {
+    if !admin(&headers) {
+        return denied();
+    }
+    let id = b["id"].as_str().unwrap_or("");
+    if !crate::cameras::valid_id(id) {
+        return bad("Telecamera non valida");
+    }
+    let user = b["user"].as_str().unwrap_or("").trim().to_string();
+    let pass = b["pass"].as_str().unwrap_or("").to_string();
+    if user.len() > 64 || pass.len() > 64 || user.chars().chain(pass.chars()).any(char::is_control)
+    {
+        return bad("Utente o password troppo lunghi o con caratteri non validi");
+    }
+    with(|s| {
+        let m = s
+            .data
+            .entry("cameraLogins")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !m.is_object() {
+            *m = Value::Object(Map::new());
+        }
+        let m = m.as_object_mut().expect("oggetto");
+        if user.is_empty() {
+            m.remove(id);
+        } else {
+            m.insert(id.to_string(), json!({ "user": user, "pass": pass }));
+        }
+        save(&s.data);
+    });
+    crate::cameras::reset(Some(id));
+    Json(json!({ "ok": true })).into_response()
+}
+
 /// Tester e BMS Bluetooth abbinati alle batterie nel Setup: (indirizzo, "bt-tester" | "bms").
 pub fn ble_targets() -> Vec<(String, String)> {
     with(|s| {
@@ -290,6 +337,9 @@ async fn put_setup(headers: HeaderMap, Json(b): Json<Value>) -> Response {
             }
         }
         save(&s.data);
+        if b.get("cameras").is_some() {
+            crate::cameras::reset(None);
+        }
         Json(json!({ "ok": true })).into_response()
     })
 }
@@ -401,6 +451,7 @@ pub fn router() -> Router {
         .route("/api/v1/setup/logout", routing::post(logout))
         .route("/api/v1/setup/account", routing::post(account))
         .route("/api/v1/setup/victron-key", routing::put(victron_key))
+        .route("/api/v1/setup/camera-login", routing::put(camera_login_put))
         .route("/api/v1/ble", routing::get(ble_status))
         .route("/api/v1/ble/search", routing::post(ble_search))
 }

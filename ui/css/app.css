@@ -353,6 +353,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @keyframes noise { 0% { transform: translate(0,0); } 25% { transform: translate(-3%,2%); } 50% { transform: translate(2%,-3%); } 75% { transform: translate(-2%,-1%); } }
 .cam-name { position: absolute; left: 16px; top: 14px; font-weight: 600; color: #e8eef5; }
 .cam-tag { position: absolute; right: 16px; bottom: 14px; font-size: 12px; color: #8fa3b8; letter-spacing: 0.06em; }
+.cam[data-id] { cursor: pointer; }
+.cam-live { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.cam-name { z-index: 1; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+.cam-tag { z-index: 1; }
+.cam-msg { position: absolute; left: 16px; right: 16px; top: 50%; transform: translateY(-50%); text-align: center; color: #b9c7d6; font-size: 14px; }
+.cam.live .cam-msg, .cam.live .cam-noise { display: none; }
+.cam-grid.n1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.cam-grid.n2 { grid-template-rows: 1fr; }
+.cam-grid.cam-empty { grid-template-columns: 1fr; grid-template-rows: 1fr; }
 
 /* ---------- Energia ---------- */
 .view-energy { padding: 8px 0 12px; }

@@ -15,6 +15,7 @@ import {
 import { initSensitive, refreshSensitive } from './setup-sensors.js';
 import { initPower, defaultPower } from './setup-power.js';
 import { initMaps, defaultMaps } from './setup-maps.js';
+import { initCameras, defaultCameras } from './setup-cameras.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -109,9 +110,10 @@ let cfg = null;              // ultima lettura di /api/v1/setup
 let arch = clone(DEFAULT_ARCH);
 let panel = defaultPanel();
 let inputNames = {};
-let dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false };
+let dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false };
 let power = null;
 let maps = null;
+let cameras = null;
 
 async function load() {
   let r;
@@ -133,7 +135,9 @@ async function load() {
   power = cfg.power?.batteries ? clone(cfg.power) : defaultPower();
   maps = { ...defaultMaps(), ...(clone(cfg.maps) || {}) };
   maps.layers = { ...defaultMaps().layers, ...(maps.layers || {}) };
-  dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false };
+  cameras = cfg.cameras?.list ? clone(cfg.cameras) : defaultCameras();
+  camerasPage.setSaved(cfg.cameras?.list);
+  dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false };
   showMain();
 }
 
@@ -199,12 +203,12 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---------- Pagine ----------
-const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'maps', 'account'];
+const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'cameras', 'maps', 'account'];
 function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
   $('#su-logout').hidden = false;
-  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); fillTraffic();
+  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
   showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
@@ -218,6 +222,7 @@ function showPage(p) {
   if (p === 'lora') loadLoraState();
   if (p === 'maps') mapsPage.refresh();
   if (p === 'traffic') loadTraffic();
+  if (p === 'cameras') camerasPage.refresh();
 }
 $$('#su-tabs button').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
 window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'boat'); });
@@ -294,6 +299,20 @@ $('[data-save="maps"]').addEventListener('click', async () => {
   if (err) return msg('maps', err, 'bad');
   await save('maps', { maps: clone(maps) });
   mapsPage.refresh();
+});
+
+// ---------- Telecamere ----------
+const camerasPage = initCameras({
+  get: () => cameras,
+  dirty: () => markDirty('cameras'),
+  api: (method, path, body) => api(method, path, body),
+  msg: (text, cls) => msg('cameras', text, cls),
+});
+$('[data-save="cameras"]').addEventListener('click', async () => {
+  const err = camerasPage.check();
+  if (err) return msg('cameras', err, 'bad');
+  await save('cameras', { cameras: clone(cameras) });
+  if (!dirty.cameras) { camerasPage.setSaved(cameras.list); camerasPage.render(); }
 });
 
 // ---------- A) Barca ----------

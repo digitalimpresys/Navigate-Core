@@ -8,6 +8,7 @@ mod api;
 mod bgwrite;
 mod ble;
 mod bus;
+mod cameras;
 mod config;
 mod derived;
 mod imu;
@@ -235,6 +236,7 @@ async fn main() {
     let router = api::router(app, cfg.server.ui_dir.clone())
         .merge(navplotter_api::router(nav))
         .merge(maps::router())
+        .merge(cameras::router())
         .merge(ais::router())
         .merge(routesim::router(onboard_app.clone()))
         .merge(imu::router())

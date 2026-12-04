@@ -334,3 +334,15 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 .pw-ble .bad, .pw-live .bad { color: var(--bad, #e5484d); }
 .pw-btg text { fill: #ffb0a0; }
 @media (max-width: 1100px) { .pw-cols { grid-template-columns: 1fr; } }
+
+/* Setup → Telecamere */
+.cam-card + .cam-card { margin-top: 12px; }
+.cam-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; align-items: end; }
+.cam-row + .cam-row { margin-top: 10px; }
+.cam-row .set-btn { align-self: end; }
+.cam-foot { grid-template-columns: 1fr auto; align-items: center; }
+.cam-actions { display: flex; gap: 8px; }
+.cam-test { display: block; width: 100%; max-width: 480px; margin-top: 10px; border-radius: 12px; background: #000; aspect-ratio: 16 / 9; object-fit: contain; }
+#cam-add { margin-top: 12px; }
+@media (max-width: 760px) { .cam-row { grid-template-columns: 1fr; } }
+.cam-card { padding: 16px; }
