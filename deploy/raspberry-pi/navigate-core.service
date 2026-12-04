@@ -1,6 +1,7 @@
 [Unit]
 Description=Navigate Core - server di bordo (sensori, bus dati, interfaccia)
-After=network.target
+# Niente attesa della rete (fase 7): ascolta su 0.0.0.0 e le sorgenti di rete riprovano da sole,
+# così sensori USB e allarmi partono ~8 s prima all'accensione.
 
 [Service]
 # Il core dice a systemd quando è pronto e manda il segnale del cane da guardia (solo se il
