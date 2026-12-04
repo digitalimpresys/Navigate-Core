@@ -670,12 +670,25 @@ pub async fn goto_xy(c: &Cam, x: f64, y: f64) -> Result<(), String> {
     if abs.is_ok() {
         return Ok(());
     }
+    // Passo a passo con le velocità. Alcune telecamere (una Tapo montata capovolta con
+    // "capovolgi immagine") girano le velocità ma non le posizioni: se un asse si allontana
+    // dal bersaglio, per quell'asse si inverte il verso.
     let t0 = std::time::Instant::now();
+    let (mut dx, mut dy) = (1.0f64, 1.0f64);
+    let mut last: Option<(f64, f64, f64, f64)> = None; // errori e velocità del passo prima
     while t0.elapsed() < Duration::from_secs(20) {
         let (cx, cy) = position(c).await?;
         let (ex, ey) = (x - cx, y - cy);
         if ex.abs() < 0.02 && ey.abs() < 0.04 {
             break;
+        }
+        if let Some((px, py, pvx, pvy)) = last {
+            if pvx != 0.0 && ex.abs() > px.abs() + 0.005 {
+                dx = -dx;
+            }
+            if pvy != 0.0 && ey.abs() > py.abs() + 0.005 {
+                dy = -dy;
+            }
         }
         let v = |e: f64, tol: f64| {
             if e.abs() < tol {
@@ -684,7 +697,8 @@ pub async fn goto_xy(c: &Cam, x: f64, y: f64) -> Result<(), String> {
                 e.signum() * (e.abs() * 2.0 + 0.15).min(1.0)
             }
         };
-        let (vx, vy) = (v(ex, 0.02), v(ey, 0.04));
+        let (vx, vy) = (dx * v(ex, 0.02), dy * v(ey, 0.04));
+        last = Some((ex, ey, vx, vy));
         ptz_call(c, |p| {
             format!(r#"<tptz:ContinuousMove>{}<tptz:Velocity><tt:PanTilt x="{vx:.2}" y="{vy:.2}"/></tptz:Velocity><tptz:Timeout>PT1S</tptz:Timeout></tptz:ContinuousMove>"#, tok(p))
         })
