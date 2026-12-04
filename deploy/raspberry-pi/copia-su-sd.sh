@@ -5,7 +5,7 @@
 #   sudo ./deploy/raspberry-pi/copia-su-sd.sh /dev/sda   copia su quel disco (lo CANCELLA)
 #   ... /dev/sda --escludi /home/gianni/vecchio --escludi /var/lib/navplotter
 #                                     lascia fuori dalla copia cartelle che in barca non servono
-# Restano sempre fuori: file di compilazione (*/target del core), cache, swap.
+# Restano sempre fuori: file di compilazione (*/target del core), cache (anche di apt), swap.
 #
 # La scheda nuova va in un lettore USB collegato al Pi. Il risultato:
 #   1 bootfs   512 MB  FAT32   avvio (in sola lettura durante l'uso)
@@ -136,7 +136,7 @@ trap pulisci EXIT
 say "Copia del sistema (qualche minuto)"
 EXCL=(--exclude=/proc/* --exclude=/sys/* --exclude=/dev/* --exclude=/run/* --exclude=/tmp/*
   --exclude=/mnt/* --exclude=/media/* --exclude=/lost+found --exclude=/boot/firmware/*
-  --exclude=/data/* --exclude=/var/swap --exclude=/var/tmp/* --exclude=/var/cache/apt/archives/*.deb)
+  --exclude=/data/* --exclude=/var/swap --exclude=/var/tmp/* --exclude=/var/cache/apt/*)
 for p in "${PERSIST[@]}"; do EXCL+=("--exclude=$p/*"); done
 for p in "${ESCLUDI[@]:-}"; do [ -n "$p" ] && EXCL+=("--exclude=$p"); done
 rsync -aHAXx --numeric-ids --info=progress2 "${EXCL[@]}" / "$T/"

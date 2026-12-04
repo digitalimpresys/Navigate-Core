@@ -1,0 +1,9 @@
+[Unit]
+Description=Navigate Core - "Esci al desktop" in modalità produzione
+
+[Path]
+PathModified=/run/navigate/kiosk-exit
+Unit=navigate-desktop.service
+
+[Install]
+WantedBy=multi-user.target

@@ -16,6 +16,12 @@ if [ "${1:-}" = "stop" ]; then
   pkill -f -- "--user-data-dir=$PROFILE" || true
   exit 0
 fi
+# Avvio automatico del desktop: in modalità produzione lo schermo intero lo apre già
+# navigate-kiosk.service (cage); se si è nel desktop è perché si è toccato "Esci al desktop".
+if [ "${1:-}" = --avvio ] && [ -z "${NAVIGATE_KIOSK_CAGE:-}" ] \
+   && systemctl is-enabled -q navigate-kiosk.service 2>/dev/null; then
+  exit 0
+fi
 rm -f "$STOP_FLAG"
 
 # Una sola istanza.

@@ -126,6 +126,18 @@ sudo systemctl daemon-reload
 sudo systemctl enable navigate-aggiorna-avvio.service
 sudo systemctl enable --now navigate-aggiorna.path
 
+# Modalità dello schermo (fase 7): navigate-kiosk-modo produzione|desktop.
+sudo install -m 755 "$HERE/navigate-kiosk-modo.sh" /usr/local/sbin/navigate-kiosk-modo
+sudo install -m 755 "$HERE/navigate-manutenzione.sh" /usr/local/sbin/navigate-manutenzione
+sudo install -D -m 644 -t /usr/local/share/navigate-core \
+  "$HERE/navigate-kiosk.service" "$HERE/navigate-desktop.path" "$HERE/navigate-desktop.service"
+if systemctl is-enabled -q navigate-kiosk.service 2>/dev/null; then
+  # già in produzione: si aggiorna il servizio dello schermo
+  sed "s/@USER@/$KIOSK_USER/" "$HERE/navigate-kiosk.service" | sudo tee /etc/systemd/system/navigate-kiosk.service >/dev/null
+  sudo install -m 644 "$HERE/navigate-desktop.path" "$HERE/navigate-desktop.service" /etc/systemd/system/
+  sudo systemctl daemon-reload
+fi
+
 SUPP_GROUPS="dialout"
 getent group bluetooth >/dev/null && SUPP_GROUPS="dialout bluetooth"
 sed -e "s/@PORT@/$PORT/g" -e "s/@GROUPS@/$SUPP_GROUPS/g" "$HERE/$SERVICE.service" | sudo tee "/etc/systemd/system/$SERVICE.service" >/dev/null
@@ -188,20 +200,20 @@ rm -f "$KIOSK_HOME"/.config/autostart/*navigate* 2>/dev/null || true
 if command -v labwc >/dev/null; then
   # Desktop labwc (Raspberry Pi OS da fine 2024)
   as_user mkdir -p "$(dirname "$LABWC")"
-  echo "$LAUNCH &  # navigate-kiosk" >> "$LABWC"
+  echo "$LAUNCH --avvio &  # navigate-kiosk" >> "$LABWC"
   echo "Avvio automatico: labwc ($LABWC)"
 elif [ -f "$WAYFIRE" ]; then
   # Desktop wayfire (Raspberry Pi OS Bookworm prima di fine 2024)
   if grep -q '^\[autostart\]' "$WAYFIRE"; then
-    as_user sed -i "/^\[autostart\]/a navigate_kiosk = $LAUNCH" "$WAYFIRE"
+    as_user sed -i "/^\[autostart\]/a navigate_kiosk = $LAUNCH --avvio" "$WAYFIRE"
   else
-    printf '\n[autostart]\nnavigate_kiosk = %s\n' "$LAUNCH" >> "$WAYFIRE"
+    printf '\n[autostart]\nnavigate_kiosk = %s --avvio\n' "$LAUNCH" >> "$WAYFIRE"
   fi
   echo "Avvio automatico: wayfire ($WAYFIRE)"
 else
   # Desktop X11/LXDE (immagini più vecchie)
   as_user mkdir -p "$(dirname "$LXDE")"
-  echo "@$LAUNCH" >> "$LXDE"
+  echo "@$LAUNCH --avvio" >> "$LXDE"
   echo "Avvio automatico: LXDE ($LXDE)"
 fi
 

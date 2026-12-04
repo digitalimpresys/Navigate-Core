@@ -1,0 +1,6 @@
+[Unit]
+Description=Navigate Core - apre il desktop (chiude lo schermo a schermo intero)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl start lightdm.service
