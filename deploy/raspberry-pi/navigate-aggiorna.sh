@@ -92,6 +92,9 @@ prova() {
       rm -f "$PROVA"; sync -f "$APP"
       [ -n "$vecchia" ] && punta "$APP/precedente" "versioni/$vecchia"
       stato fatto "Versione $nuova installata" "$nuova"
+      # lo script di aggiornamento della versione nuova prende il posto di questo
+      [ -f "$APP/versioni/$nuova/navigate-aggiorna.sh" ] \
+        && install -m 755 "$APP/versioni/$nuova/navigate-aggiorna.sh" /usr/local/sbin/navigate-aggiorna 2>/dev/null || true
       say "Fatto: Navigate Core $nuova è in uso."
       riavvia_kiosk
       return 0

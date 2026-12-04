@@ -17,6 +17,8 @@ cp -r "$REPO/ui" "$STAGE/ui"
 printf '{"commit":"%s","commitDate":"%s","installed":"","localChanges":false}\n' "$COMMIT" "$DATE" > "$STAGE/ui/version.json"
 install -m 644 "$REPO/core/core.example.toml" "$STAGE/core.example.toml"
 install -m 755 "$HERE/navigate-kiosk.sh" "$STAGE/navigate-kiosk.sh"
+# lo script di aggiornamento viaggia con la versione e si aggiorna da solo
+install -m 755 "$HERE/navigate-aggiorna.sh" "$STAGE/navigate-aggiorna.sh"
 echo "$COMMIT" > "$STAGE/VERSION"
 tar -C "$(dirname "$STAGE")" --owner=0 --group=0 -czf "$OUT/navigate-core-arm64.tar.gz" navigate-core
 ( cd "$OUT" && sha256sum navigate-core-arm64.tar.gz > navigate-core-arm64.tar.gz.sha256 )
