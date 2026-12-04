@@ -1,6 +1,7 @@
 // Sicurezza su ogni pagina (plancia, pagina iniziale, pannello): pulsante MOB sempre visibile e
 // barra degli allarmi con suono. Ha un suo collegamento al core, separato dal resto della pagina,
-// così funziona ovunque. Gli allarmi li decide il core (alarm.mob, alarm.anchor, lora.alarm).
+// così funziona ovunque. Gli allarmi li decide il core (alarm.mob, alarm.anchor, lora.alarm,
+// alarm.depth, alarm.battery, alarm.gps, alarm.arrival).
 //
 // - Se il core non risponde più, l'ultimo stato resta sullo schermo con "CORE SCOLLEGATO" e un
 //   suono: un allarme non sparisce solo perché manca il collegamento.
@@ -48,6 +49,10 @@ const SOUNDS = {
   mob: { every: 2500, seq: [[1300, 0.18], [850, 0.18], [1300, 0.18], [850, 0.18], [1300, 0.18], [850, 0.18]] },
   anchor: { every: 3000, seq: [[1000, 0.3], [0, 0.15], [1000, 0.3], [0, 0.15], [1000, 0.3]] },
   collision: { every: 4000, seq: [[1600, 0.12], [0, 0.08], [1600, 0.12], [0, 0.08], [1600, 0.12]] },
+  depth: { every: 3000, seq: [[1200, 0.15], [0, 0.1], [1200, 0.15], [0, 0.1], [1200, 0.15], [0, 0.1], [1200, 0.15]] },
+  battery: { every: 20000, seq: [[700, 0.4], [0, 0.2], [700, 0.4]] },
+  gps: { every: 10000, seq: [[900, 0.25], [0, 0.15], [600, 0.4]] },
+  arrival: { every: 1e9, seq: [[660, 0.15], [880, 0.15], [1100, 0.3]] },
   offline: { every: 6000, seq: [[600, 0.4], [0, 0.2], [450, 0.6]] },
 };
 
@@ -142,6 +147,7 @@ export function initSafety(opts = {}) {
 
   // ---------- Allarmi ----------
   const silenced = {}, lastSound = {}, seen = {};
+  const arrivalSeen = new Set();   // avvisi di arrivo chiusi su questo schermo
 
   function active() {
     const out = [];
@@ -247,6 +253,32 @@ export function initSafety(opts = {}) {
     }
     const col = vals['lora.alarm'];
     if (col) out.push({ id: 'collision', level: 'bad', title: 'RISCHIO COLLISIONE', text: keepText(col), btns: [['mute', 'Silenzia']] });
+    // Fondale, batterie, GPS, arrivo: li decide il core (core/src/alarms.rs, soglie in Setup → Allarmi).
+    const num = (v, d = 1) => Number(v).toLocaleString(LOCALE, { minimumFractionDigits: d, maximumFractionDigits: d });
+    const old = (a) => (a?.stale ? ' · <b>dato non più aggiornato</b>' : '');
+    const dp = vals['alarm.depth'];
+    if (dp) {
+      out.push({ id: 'depth', level: 'bad', title: 'FONDALE BASSO',
+        text: `${Number.isFinite(dp.depth) ? `<b>${num(dp.depth)} m</b>` : 'profondità non nota'} (soglia ${num(dp.min)} m)${old(dp)}`, btns: [['mute', 'Silenzia']] });
+    }
+    const bt = vals['alarm.battery'];
+    if (bt && Array.isArray(bt.list) && bt.list.length) {
+      out.push({ id: 'battery', level: 'bad', title: bt.list.length > 1 ? 'BATTERIE SCARICHE' : 'BATTERIA SCARICA',
+        text: bt.list.map((b) => `${esc(b.name)} <b>${Number.isFinite(b.v) ? `${num(b.v, 2)} V` : '?'}</b> (soglia ${num(b.min)} V)`).join(' · ') + old(bt),
+        btns: [['mute', 'Silenzia']] });
+    }
+    const gp = vals['alarm.gps'];
+    if (gp) {
+      out.push({ id: 'gps', level: 'bad', title: 'GPS PERSO',
+        text: `nessuna posizione ${Number.isFinite(gp.ageS) ? `da <b>${fmtAge(gp.ageS * 1000)}</b>` : 'dal GPS'}: controlla il ricevitore; carta, rotta, ancora e collisioni non sono aggiornate`,
+        btns: [['mute', 'Silenzia']] });
+    }
+    const ar = vals['alarm.arrival'];
+    if (ar && !arrivalSeen.has(`${ar.name}|${ar.since}`)) {
+      out.push({ id: 'arrival', level: 'info', title: 'ARRIVO AL WAYPOINT',
+        text: `<b>${esc(ar.name)}</b>${ar.next ? ` · ora verso <b>${esc(ar.next)}</b>` : ' · ultimo waypoint'}`, key: `${ar.name}|${ar.since}`,
+        btns: [['arrival-ok', 'OK']] });
+    }
     // Simulazione di rotta accesa: su ogni schermo, finché il core la pubblica.
     const sr = vals['sim.route'];
     // Anche dalla sola posizione segnata dalla prova (lo stato può arrivare un attimo dopo).
@@ -377,7 +409,7 @@ export function initSafety(opts = {}) {
     }
     if (off) {
       list.unshift({ id: 'offline', level: 'offline', title: 'CORE SCOLLEGATO',
-        text: shown.length ? 'gli allarmi qui sotto sono l\'ultimo stato noto, non aggiornato' : 'stato di MOB, ancora e collisione non aggiornato', btns: [['mute', 'Silenzia']] });
+        text: shown.length ? 'gli allarmi qui sotto sono l\'ultimo stato noto, non aggiornato' : 'stato di MOB, ancora, collisione, fondale, batterie e GPS non aggiornato', btns: [['mute', 'Silenzia']] });
     }
     if (list.length && audioBlocked()) {
       list.push({ id: 'sound', level: 'info', title: 'SUONO BLOCCATO', text: 'tocca lo schermo per attivare il suono degli allarmi', btns: [['sound', 'Attiva suono']] });
@@ -472,6 +504,7 @@ export function initSafety(opts = {}) {
     const k = b.dataset.alarm;
     if (k === 'mute') silenced[id] = Date.now() + SILENCE_MS;
     if (k === 'sound') audio();
+    if (k === 'arrival-ok') { const ar = vals['alarm.arrival']; if (ar) arrivalSeen.add(`${ar.name}|${ar.since}`); render(); return; }
     if (k === 'routesim-stop' && core) {
       await fetch(`${core.http}/api/v1/sim/route`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"stop"}', signal: AbortSignal.timeout(5000) }).catch(() => {});
     }

@@ -54,6 +54,7 @@
           <button data-page="lora"><svg viewBox="0 0 24 24" class="ic"><path d="M12 20v-8"/><circle cx="12" cy="10" r="2"/><path d="M8 6a6 6 0 0 0 0 8M16 6a6 6 0 0 1 0 8M5 3a10 10 0 0 0 0 14M19 3a10 10 0 0 1 0 14"/></svg>LoRa</button>
           <button data-page="gyro"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3"/><path d="M12 4v16"/></svg>Giroscopio</button>
           <button data-page="traffic"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6-6"/><circle cx="16" cy="9" r="1.2"/></svg>Traffico</button>
+          <button data-page="alarms"><svg viewBox="0 0 24 24" class="ic"><path d="M6 17V11a6 6 0 0 1 12 0v6"/><path d="M4 17h16M10 20h4"/></svg>Allarmi</button>
           <button data-page="cameras"><svg viewBox="0 0 24 24" class="ic"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg>Telecamere</button>
           <button data-page="maps"><svg viewBox="0 0 24 24" class="ic"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Mappe</button>
           <button data-page="account"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Account</button>
@@ -254,6 +255,52 @@
               <span class="su-state" id="tr-lora-state">…</span>
             </div>
             <p class="muted su-note">Senza spunta le barche di quella fonte non compaiono sulla carta né nel radar e non danno l'allarme di collisione. La tua barca non compare mai: il core la riconosce dall'MMSI scritto in Barca. Non è un radar: dove non c'è nessuno potrebbe esserci una barca senza AIS né LoRa.</p>
+          </div>
+
+          <!-- Allarmi -->
+          <div class="su-page" data-page="alarms" id="su-alarms">
+            <div class="su-head"><h2>Allarmi</h2><span class="su-msg" data-msg="alarms"></span><button class="set-btn primary" data-save="alarms">Salva</button></div>
+            <div class="su-card mp-card al-card">
+              <label class="su-check"><input type="checkbox" data-al="depthOn"> <b>Fondale basso</b></label>
+              <p class="muted-s mp-sub">Suona quando la profondità resta sotto la soglia per 3 secondi; finisce con un margine sopra (10 %, almeno 30 cm). La profondità è quella degli strumenti, con la correzione del trasduttore.</p>
+              <label class="su-field"><span>Soglia</span><div class="su-unit"><input data-al="depthMin" type="number" step="0.1" min="0.5" max="100" inputmode="decimal"><b>m</b></div></label>
+            </div>
+            <div class="su-card mp-card al-card">
+              <label class="su-check"><input type="checkbox" data-al="batteryOn"> <b>Batteria scarica</b></label>
+              <p class="muted-s mp-sub">Suona quando la tensione resta sotto la soglia per 30 secondi (l'avviamento del motore non lo fa scattare). Vale per le batterie di Impianto elettrico: con un tester o BMS Bluetooth si usa la sua tensione. Vuoto = soglia automatica dal tipo di batteria.</p>
+              <div class="al-row">
+                <label class="su-field"><span>Servizi</span><div class="su-unit"><input data-al="houseMin" type="number" step="0.1" min="5" max="60" inputmode="decimal"><b>V</b></div></label>
+                <label class="su-field"><span>Motore</span><div class="su-unit"><input data-al="engineMin" type="number" step="0.1" min="5" max="60" inputmode="decimal"><b>V</b></div></label>
+              </div>
+            </div>
+            <div class="su-card mp-card al-card">
+              <label class="su-check"><input type="checkbox" data-al="gpsOn"> <b>GPS perso</b></label>
+              <p class="muted-s mp-sub">Suona quando la posizione non arriva più (solo dopo averla avuta almeno una volta dall'accensione).</p>
+              <label class="su-field"><span>Dopo</span><div class="su-unit"><input data-al="gpsAfterS" type="number" step="5" min="5" max="600" inputmode="numeric"><b>s</b></div></label>
+            </div>
+            <div class="su-card mp-card al-card">
+              <label class="su-check"><input type="checkbox" data-al="arrivalOn"> <b>Arrivo al waypoint</b></label>
+              <p class="muted-s mp-sub">Un avviso con un breve suono quando si entra nel cerchio di arrivo del waypoint (in una rotta, quando il core passa al successivo). Si scrive anche nel giornale di bordo.</p>
+            </div>
+            <div class="su-card mp-card al-card">
+              <div class="pw-step"><span class="pw-n">!</span><span>Rischio collisione (navi AIS e barche LoRa)</span></div>
+              <p class="muted-s mp-sub">Suona quando un'altra barca passerà più vicina del CPA entro il TCPA. Quali fonti contano si sceglie in Traffico.</p>
+              <div class="al-row">
+                <label class="su-field"><span>Profilo</span><select data-col="alarmProfile">
+                  <option value="0">Porto e acque ristrette (0,05 NM · 2 min)</option>
+                  <option value="1">Costiero (0,1 NM · 5 min)</option>
+                  <option value="2">Mare aperto (0,5 NM · 10 min)</option>
+                  <option value="3">Notte o scarsa visibilità (1 NM · 20 min)</option>
+                  <option value="4">Personalizzato</option>
+                </select></label>
+                <label class="su-field"><span>Raggio</span><select data-col="alarmRange"><option value="3">3 NM</option><option value="6">6 NM</option><option value="12">12 NM</option><option value="0">Senza limite</option></select></label>
+              </div>
+              <div class="al-row" id="al-custom">
+                <label class="su-field"><span>CPA</span><div class="su-unit"><input data-col="alarmCpa" type="number" step="0.01" min="0.02" max="5" inputmode="decimal"><b>NM</b></div></label>
+                <label class="su-field"><span>TCPA</span><div class="su-unit"><input data-col="alarmTcpa" type="number" step="1" min="1" max="60" inputmode="numeric"><b>min</b></div></label>
+              </div>
+            </div>
+            <p class="muted su-note">Uomo a mare e ancora hanno i loro comandi (pulsante MOB, app Ancora). Ogni allarme compare nella barra rossa su tutti gli schermi con il suo suono; "Silenzia" toglie il suono per 2 minuti su quello schermo, l'allarme resta finché la causa non è finita. Navigate Core è un aiuto: non sostituisce la guardia.</p>
           </div>
 
           <!-- Telecamere -->

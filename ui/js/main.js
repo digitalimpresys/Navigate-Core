@@ -156,7 +156,7 @@ const bindings = {
 const bound = [...document.querySelectorAll('[data-bind]')].map((el) => [el, bindings[el.dataset.bind]]);
 
 const depthHist = [];
-const SHALLOW_ALARM_M = 5;
+const SHALLOW_MOCK_M = 5;   // solo con i dati finti: col core vale l'allarme alarm.depth (Setup → Allarmi)
 
 // Sbandamento e beccheggio in gradi (rollio > 0 = sbandata a dritta, beccheggio > 0 = prua su).
 const tilt = (rad, pos, neg) => {
@@ -225,7 +225,8 @@ function render(msg) {
     const max = Math.max(...depthHist, 10);
     $('#depth-spark').setAttribute('d', 'M' + depthHist.map((d, i) => `${(i / 119) * 100},${(d / max) * 22 + 1}`).join('L'));
   }
-  $('#tile-depth').classList.toggle('alarm', Number.isFinite(depth) && depth < SHALLOW_ALARM_M);
+  const depthAlarm = g('alarm.depth');
+  $('#tile-depth').classList.toggle('alarm', depthAlarm === undefined ? Number.isFinite(depth) && depth < SHALLOW_MOCK_M : !!depthAlarm);
 
   const hdgAny = g('nav.heading') ?? g('nav.headingMagnetic');
   boat.update({ heading: hdgAny, cog: g('nav.cog'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll'), wp: { btw: g('route.btw'), name: g('route.nextWp')?.name } });

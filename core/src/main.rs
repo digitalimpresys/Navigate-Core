@@ -4,6 +4,7 @@
 //! lo trasmette all'interfaccia touch via WebSocket. Serve anche i file della UI.
 
 mod ais;
+mod alarms;
 mod api;
 mod bgwrite;
 mod ble;
@@ -180,6 +181,7 @@ async fn main() {
     onboard::spawn(onboard_app.clone());
     let logbook = logbook::Logbook::new(data_dir.as_ref(), bus.clone());
     logbook::spawn(logbook.clone());
+    alarms::spawn(bus.clone(), logbook.clone());
     camalarm::spawn(bus.clone());
     // Simulazione lungo la rotta per le prove al tavolo: sempre spenta all'avvio.
     routesim::spawn(onboard_app.clone());

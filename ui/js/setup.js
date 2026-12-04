@@ -16,6 +16,7 @@ import { initSensitive, refreshSensitive } from './setup-sensors.js';
 import { initPower, defaultPower } from './setup-power.js';
 import { initMaps, defaultMaps } from './setup-maps.js';
 import { initCameras, defaultCameras } from './setup-cameras.js';
+import { initAlarms } from './setup-alarms.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -110,7 +111,7 @@ let cfg = null;              // ultima lettura di /api/v1/setup
 let arch = clone(DEFAULT_ARCH);
 let panel = defaultPanel();
 let inputNames = {};
-let dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false };
+let dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false };
 let power = null;
 let maps = null;
 let cameras = null;
@@ -137,7 +138,7 @@ async function load() {
   maps.layers = { ...defaultMaps().layers, ...(maps.layers || {}) };
   cameras = cfg.cameras?.list ? clone(cfg.cameras) : defaultCameras();
   camerasPage.setSaved(cfg.cameras?.list);
-  dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false };
+  dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false };
   showMain();
 }
 
@@ -203,12 +204,12 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---------- Pagine ----------
-const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'cameras', 'maps', 'account'];
+const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'account'];
 function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
   $('#su-logout').hidden = false;
-  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic();
+  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
   showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
@@ -222,6 +223,7 @@ function showPage(p) {
   if (p === 'lora') loadLoraState();
   if (p === 'maps') mapsPage.refresh();
   if (p === 'traffic') loadTraffic();
+  if (p === 'alarms') { alarmsPage.render(); alarmsPage.refresh(); }
   if (p === 'cameras') camerasPage.refresh();
 }
 $$('#su-tabs button').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
@@ -257,6 +259,21 @@ $('[data-save="power"]').addEventListener('click', () => {
   const bad = power.batteries.find((b) => !String(b.name).trim() || !(b.ah > 0));
   if (bad) return msg('power', `Controlla nome e capacità di ${bad.name || 'una batteria'}`, 'bad');
   save('power', { power: clone(power) });
+});
+
+// ---------- Allarmi ----------
+const alarmsPage = initAlarms({
+  get: () => cfg?.alarms,
+  power: () => power,
+  dirty: () => markDirty('alarms'),
+  msg: (text, cls) => msg('alarms', text, cls),
+  save: (alarms) => save('alarms', { alarms }),
+  postConfig: async (form) => {
+    if (preview) return null;
+    try {
+      return await fetch('/api/config', { method: 'POST', body: form, headers: auth(), signal: AbortSignal.timeout(8000) });
+    } catch { return { ok: false, status: 0 }; }
+  },
 });
 
 // ---------- Traffico (navi AIS, barche LoRa) ----------

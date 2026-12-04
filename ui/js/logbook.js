@@ -15,6 +15,7 @@ export const EV = {
   'ancora-giu': ['Ancora giù', '⚓︎', 'stop'],
   'ancora-su': ['Ancora su', '⚓︎', 'go'],
   mob: ['Uomo a mare', '⚠︎', 'bad'],
+  allarme: ['Allarme', '⚠︎', 'bad'],
   nota: ['Nota', '✎', ''],
   'motore-on': ['Motore acceso', '⚙︎', ''],
   'motore-off': ['Motore spento', '⚙︎', ''],

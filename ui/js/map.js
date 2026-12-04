@@ -1,4 +1,5 @@
-import { t as tr } from './i18n.js';
+import { t as tr, LOCALE } from './i18n.js';
+import { notice } from './dialogs.js';
 import { decodeMvt, renderTile } from './vector.js';
 // Carta vera: mappe a tasselli (Web Mercator) su canvas, con barca, traccia, waypoint, rotta e
 // barche LoRa vicine. Mappe: "online" (OpenStreetMap, serve internet), "offline" (tasselli
@@ -130,6 +131,35 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
  * data.route; il punto passato è quello del tratto più vicino al dito.
  * api.setOverlay(fn): fn(ctx, {w, h, px(lat, lon), ll(x, y)}) disegna sopra la carta (meteo, piano).
  */
+/** Scheda di una barca AIS o LoRa toccata sulla carta. */
+export function targetCard(t, own) {
+  const nf = (v, d) => Number(v).toLocaleString(LOCALE, { minimumFractionDigits: d, maximumFractionDigits: d });
+  const deg = (r) => `${String(Math.round(((r * 180) / Math.PI + 360) % 360)).padStart(3, '0')}°`;
+  const rows = [];
+  if (t.src === 'ais' && t.mmsi) rows.push(['MMSI', t.mmsi]);
+  if (t.callsign) rows.push(['Nominativo', t.callsign]);
+  if (t.kind) rows.push(['Tipo', `${t.kind}${t.cls ? ` · classe ${t.cls}` : ''}`]);
+  if (t.lora) rows.push(['LoRa', t.src === 'ais' ? 'anche col nostro sistema' : 'barca col nostro sistema']);
+  if (Number.isFinite(t.sog)) rows.push(['Velocità', `${nf(t.sog * 1.943844, 1)} kn`]);
+  if (Number.isFinite(t.cog) && t.sog > MOVING_MS) rows.push(['Rotta', deg(t.cog)]);
+  if (Number.isFinite(t.heading)) rows.push(['Prua', deg(t.heading)]);
+  if (own && Number.isFinite(own.lat)) {
+    const R = Math.PI / 180, p1 = own.lat * R, p2 = t.lat * R, dl = (t.lon - own.lon) * R;
+    const m = 2 * 6371000 * Math.asin(Math.sqrt(Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2));
+    const brg = Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl));
+    rows.push(['Distanza', `${nf(m / 1852, 2)} NM · rilevamento ${deg(brg)}`]);
+  }
+  if (t.cpaValid && t.tcpa > 0) {
+    rows.push(['CPA', `${nf(t.cpa, 2)} NM (${Math.round(t.cpa * 1852)} m)`]);
+    rows.push(['TCPA', t.tcpa < 60 ? `${Math.round(t.tcpa)} s` : `${Math.round(t.tcpa / 60)} min`]);
+  } else rows.push(['CPA', 'si allontana o è ferma']);
+  if (Number.isFinite(t.ageS)) rows.push(['Ultimo dato', t.ageS < 60 ? `${t.ageS} s fa` : `${Math.round(t.ageS / 60)} min fa`]);
+  const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const html = `${t.alarm ? '<p class="tc-alarm"><b>RISCHIO COLLISIONE</b></p>' : ''}${t.sim ? '<p class="muted-s">bersaglio simulato</p>' : ''}
+    <table class="tc-table">${rows.map(([k, v]) => `<tr><td>${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>`;
+  notice(t.name || (t.src === 'ais' ? `MMSI ${t.mmsi}` : 'Barca'), html);
+}
+
 export function createMap(container, opts = {}) {
   const cv = document.createElement('canvas');
   cv.className = 'map-canvas';
@@ -574,6 +604,18 @@ export function createMap(container, opts = {}) {
         const d = Math.hypot(x - e.offsetX, y - e.offsetY);
         if (d < bd) { bd = d; best = wp; }
       }
+      // Poi le barche AIS e LoRa entro 22 px: scheda con nome, MMSI, rotta, CPA e TCPA.
+      let tgt = null;
+      if (!best) {
+        let td = 22;
+        for (const t of data.targets) {
+          if (!Number.isFinite(t.lat)) continue;
+          const [x, y] = proj(t.lat, t.lon);
+          const d = Math.hypot(x - e.offsetX, y - e.offsetY);
+          if (d < td) { td = d; tgt = t; }
+        }
+      }
+      if (tgt) { (opts.onTapTarget || targetCard)(tgt, data.own); return; }
       const leg = best ? null : routeHit(e.offsetX, e.offsetY);
       if (best) opts.onTapWaypoint?.(best.id);
       else if (leg && opts.onTapRoute) opts.onTapRoute(leg.i, leg.ll);
