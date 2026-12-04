@@ -51,6 +51,10 @@ export function initCameras(io) {
           <label class="su-check cam-ptz-check"><input data-k="autoAlarm" type="checkbox" ${c.autoAlarm ? 'checked' : ''}> <span>Si gira da sola verso gli allarmi</span></label>
           <span class="su-note muted cam-mount-help">Quanto gira, rispetto all'angolo di installazione (negativo a sinistra). Per esempio da −270 a +90.</span>
         </div>
+        <div class="cam-row cam-pan" ${c.ptz ? '' : 'hidden'}>
+          <button class="set-btn" data-act="setcenter" ${saved.has(c.id) ? '' : 'disabled'}>Questa è la prua</button>
+          <span class="su-note muted cam-mount-help">${c.bowX != null ? '<b>Tarata.</b> ' : ''}Dalla pagina Telecamere gira la telecamera dritta verso l'angolo di installazione con l'orizzonte a metà immagine, poi premi qui: "Centro" e gli allarmi useranno questa posizione.</span>
+        </div>
         <div class="cam-row">
           <label class="su-field"><span>Utente della telecamera</span><input data-login="user" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="64" placeholder="${saved.has(c.id) ? 'non cambiato' : 'prima salva la telecamera'}" ${saved.has(c.id) ? '' : 'disabled'}></label>
           <label class="su-field"><span>Password della telecamera</span><input data-login="pass" type="password" autocomplete="new-password" maxlength="64" ${saved.has(c.id) ? '' : 'disabled'}></label>
@@ -102,7 +106,7 @@ export function initCameras(io) {
     io.get().list[+card.dataset.i][k] = el.type === 'checkbox' ? el.checked
       : el.dataset.num === 'raw' ? Math.max(-720, Math.min(720, Math.round(Number(el.value) || 0)))
       : el.dataset.num ? ((Math.round(Number(el.value) || 0) % 360) + 360) % 360 : el.value;
-    if (k === 'ptz') { const r = card.querySelector('.cam-pan'); if (r) r.hidden = !el.checked; }
+    if (k === 'ptz') card.querySelectorAll('.cam-pan').forEach((r) => { r.hidden = !el.checked; });
     io.dirty();
   });
   root.addEventListener('click', async (e) => {
@@ -127,6 +131,14 @@ export function initCameras(io) {
       card.querySelector('[data-login="pass"]').value = '';
       io.msg(r?.ok ? (user ? 'Accesso salvato sul Raspberry' : 'Accesso tolto') : (r?.json?.error || 'Non salvato'), r?.ok ? 'good' : 'bad');
       refresh(); return;
+    }
+    if (b.dataset.act === 'setcenter') {
+      b.disabled = true;
+      const r = await io.api('POST', `/api/v1/cameras/${encodeURIComponent(c.id)}/ptz`, { act: 'setcenter' }).catch(() => null);
+      b.disabled = false;
+      if (r?.ok) { c.bowX = r.json.bowX; c.horizonY = r.json.horizonY; render(); }
+      io.msg(r?.ok ? `${c.name}: prua e orizzonte ricordati` : (r?.json?.error || 'Non riuscito: la telecamera risponde?'), r?.ok ? 'good' : 'bad');
+      return;
     }
     if (b.dataset.act === 'test') {
       const img = card.querySelector('.cam-test');

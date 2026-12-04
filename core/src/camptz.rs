@@ -11,7 +11,10 @@
 //!   come installazione + pan × 180°)
 //! - `POST /api/v1/cameras/{id}/ptz` con `{act:"move", x, y}` (velocità da −1 a 1, la telecamera
 //!   si ferma da sola dopo 1 s se non arriva altro), `{act:"stop"}`, `{act:"home"}`,
-//!   `{act:"preset", token}`.
+//!   `{act:"preset", token}`, `{act:"point", bearing}`.
+//! - `{act:"setcenter"}` (solo amministratore): la posizione attuale diventa "dritto avanti
+//!   all'angolo di installazione, orizzonte a metà" (`bowX`, `horizonY` nel Setup). Da lì in
+//!   poi "Centro" e gli allarmi usano quella invece del centro della telecamera.
 //!
 //! Può usarlo chiunque al timone: girare una telecamera non tocca la barca.
 
@@ -491,14 +494,18 @@ pub async fn status(UrlPath(id): UrlPath<String>) -> Response {
     .into_response()
 }
 
-pub async fn command(UrlPath(id): UrlPath<String>, Json(b): Json<Value>) -> Response {
+pub async fn command(
+    headers: axum::http::HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Json(b): Json<Value>,
+) -> Response {
     let c = match ptz_cam(&id) {
         Ok(c) => c,
         Err(r) => return *r,
     };
     let tok = |p: &str| format!("<tptz:ProfileToken>{}</tptz:ProfileToken>", xml_esc(p));
     let act = b["act"].as_str().unwrap_or("");
-    if act != "point" {
+    if act != "point" && act != "setcenter" {
         mark_manual(&c.id);
     }
     let r = match act {
@@ -507,7 +514,10 @@ pub async fn command(UrlPath(id): UrlPath<String>, Json(b): Json<Value>) -> Resp
             let Some(x) = b["bearing"].as_f64().filter(|v| v.is_finite()).and_then(|bb| bearing_to_pan(&c, bb)) else {
                 return err(StatusCode::BAD_REQUEST, "direzione fuori dall'escursione della telecamera");
             };
-            let y = position(&c).await.map(|p| p.1).unwrap_or(0.0);
+            let y = match c.horizon_y {
+                Some(y) => y,
+                None => position(&c).await.map(|p| p.1).unwrap_or(0.0),
+            };
             goto_xy(&c, x, y).await.map(|_| String::new())
         }
         "move" => {
@@ -518,6 +528,7 @@ pub async fn command(UrlPath(id): UrlPath<String>, Json(b): Json<Value>) -> Resp
             .await
         }
         "stop" => ptz_call(&c, |p| format!("<tptz:Stop>{}<tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>", tok(p))).await,
+        "home" if c.bow_x.is_some() => goto_xy(&c, c.bow_x.unwrap_or(0.0), c.horizon_y.unwrap_or(0.0)).await.map(|_| String::new()),
         "home" => match ptz_call(&c, |p| format!("<tptz:GotoHomePosition>{}</tptz:GotoHomePosition>", tok(p))).await {
             Ok(b) => Ok(b),
             // niente posizione "casa": al centro
@@ -529,6 +540,24 @@ pub async fn command(UrlPath(id): UrlPath<String>, Json(b): Json<Value>) -> Resp
                 return err(StatusCode::BAD_REQUEST, "posizione non valida");
             }
             ptz_call(&c, |p| format!("<tptz:GotoPreset>{}<tptz:PresetToken>{}</tptz:PresetToken></tptz:GotoPreset>", tok(p), xml_esc(t))).await
+        }
+        // "Questa è la prua": la posizione di adesso diventa dritto avanti e orizzonte (amministratore)
+        "setcenter" => {
+            if !crate::setup::admin(&headers) {
+                return crate::setup::denied();
+            }
+            return match position(&c).await {
+                Ok((x, y)) => {
+                    let ok = crate::setup::set_camera_fields(&c.id, &[("bowX", json!(x)), ("horizonY", json!(y))]);
+                    reset(Some(&c.id));
+                    if ok {
+                        Json(json!({ "ok": true, "bowX": x, "horizonY": y })).into_response()
+                    } else {
+                        err(StatusCode::CONFLICT, "prima salva la telecamera nel Setup")
+                    }
+                }
+                Err(e) => err(StatusCode::BAD_GATEWAY, &e),
+            };
         }
         _ => return err(StatusCode::BAD_REQUEST, "comando sconosciuto"),
     };
@@ -549,15 +578,31 @@ fn span(c: &Cam) -> (f64, f64) {
     }
 }
 
-/// Posizione ONVIF del brandeggio (−1..1) → gradi dalla prua (0..360).
+/// Posizione ONVIF del brandeggio (−1..1) → gradi dalla prua (0..360). Con la taratura
+/// ("Questa è la prua") lo zero è la posizione salvata; senza, si suppone x = −1 a inizio escursione.
 pub fn pan_to_bearing(c: &Cam, x: f64) -> f64 {
     let (a, b) = span(c);
-    (c.mount + a + (x.clamp(-1.0, 1.0) + 1.0) / 2.0 * (b - a)).rem_euclid(360.0)
+    let x = x.clamp(-1.0, 1.0);
+    match c.bow_x {
+        Some(bx) => (c.mount + (x - bx) * (b - a) / 2.0).rem_euclid(360.0),
+        None => (c.mount + a + (x + 1.0) / 2.0 * (b - a)).rem_euclid(360.0),
+    }
 }
 
 /// Gradi dalla prua → posizione ONVIF, se la telecamera ci arriva.
 pub fn bearing_to_pan(c: &Cam, bearing: f64) -> Option<f64> {
     let (a, b) = span(c);
+    if let Some(bx) = c.bow_x {
+        let d = (bearing - c.mount).rem_euclid(360.0);
+        let k = (b - a) / 2.0;
+        // la più vicina tra le posizioni che guardano lì
+        return [d - 360.0, d, d + 360.0]
+            .into_iter()
+            .map(|v| bx + v / k)
+            .filter(|x| (-1.0005..=1.0005).contains(x))
+            .min_by(|p, q| (p - bx).abs().total_cmp(&(q - bx).abs()))
+            .map(|x| x.clamp(-1.0, 1.0));
+    }
     let d = (bearing - c.mount).rem_euclid(360.0);
     [d - 720.0, d - 360.0, d, d + 360.0]
         .into_iter()
@@ -728,5 +773,14 @@ mod tests {
         c.pan_max = 90.0;
         assert!(bearing_to_pan(&c, 180.0).is_none());
         assert!((bearing_to_pan(&c, 350.0).unwrap() + 1.0 / 9.0).abs() < 1e-9);
+        // tarata: dritto avanti a x = 0,1; 180° per unità
+        c.pan_min = -270.0;
+        c.pan_max = 90.0;
+        c.bow_x = Some(0.1);
+        assert!((pan_to_bearing(&c, 0.1) - 0.0).abs() < 1e-9);
+        assert!((pan_to_bearing(&c, 0.6) - 90.0).abs() < 1e-9);
+        assert!((bearing_to_pan(&c, 90.0).unwrap() - 0.6).abs() < 1e-9);
+        assert!((bearing_to_pan(&c, 270.0).unwrap() + 0.4).abs() < 1e-9);
+        assert!((bearing_to_pan(&c, 180.0).unwrap() + 0.9).abs() < 1e-9); // da sinistra, l'altra parte non ci arriva
     }
 }

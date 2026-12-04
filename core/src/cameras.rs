@@ -49,6 +49,10 @@ pub struct Cam {
     pub pan_max: f64,
     /// Si gira da sola verso la direzione dell'allarme in corso (vedi `camalarm`).
     pub auto_alarm: bool,
+    /// Taratura ("Questa è la prua" nel Setup): posizione ONVIF in cui la telecamera guarda
+    /// nella direzione di installazione, con l'orizzonte a metà immagine.
+    pub bow_x: Option<f64>,
+    pub horizon_y: Option<f64>,
 }
 
 pub(crate) type Frame = Option<Arc<Bytes>>;
@@ -145,6 +149,12 @@ pub fn parse(section: &Value) -> Vec<Cam> {
                         pan_min: deg(&c["panMin"], -180.0),
                         pan_max: deg(&c["panMax"], 180.0),
                         auto_alarm: c["autoAlarm"].as_bool().unwrap_or(false),
+                        bow_x: c["bowX"]
+                            .as_f64()
+                            .filter(|x| x.is_finite() && x.abs() <= 1.0),
+                        horizon_y: c["horizonY"]
+                            .as_f64()
+                            .filter(|y| y.is_finite() && y.abs() <= 1.0),
                     })
                 })
                 .collect()
@@ -426,6 +436,7 @@ async fn list() -> Json<Value> {
             json!({ "id": c.id, "name": c.name, "host": c.host, "port": c.port, "quality": c.quality,
                     "ptz": c.ptz, "mount": c.mount, "detect": c.detect,
                     "panMin": c.pan_min, "panMax": c.pan_max, "autoAlarm": c.auto_alarm,
+                    "bowX": c.bow_x, "horizonY": c.horizon_y,
                     "recording": crate::camvision::recording_of(&c.id),
                     "login": crate::setup::camera_login(&c.id).is_some_and(|(u, _)| !u.is_empty()),
                     "state": if live { "live" } else if !err.is_empty() { "error" } else if now.contains_key(&c.id) { "starting" } else { "idle" },

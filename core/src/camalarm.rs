@@ -289,7 +289,7 @@ async fn step(bus: &Bus) {
             if cs.saved.is_none() {
                 cs.saved = pos;
             }
-            let y = pos.map(|p| p.1).unwrap_or(0.0);
+            let y = cs.cam.horizon_y.or(pos.map(|p| p.1)).unwrap_or(0.0);
             if camptz::goto_xy(&cs.cam, x, y).await.is_ok() {
                 cs.pointed = Some(b);
             }

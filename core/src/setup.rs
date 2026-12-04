@@ -165,6 +165,32 @@ pub fn victron_keys() -> HashMap<String, [u8; 16]> {
     })
 }
 
+/// Cambia un campo di una telecamera nella sezione "cameras" e salva (taratura del brandeggio).
+pub fn set_camera_fields(id: &str, fields: &[(&str, Value)]) -> bool {
+    with(|s| {
+        let Some(list) = s
+            .data
+            .get_mut("cameras")
+            .and_then(|c| c.get_mut("list"))
+            .and_then(Value::as_array_mut)
+        else {
+            return false;
+        };
+        let Some(c) = list
+            .iter_mut()
+            .find(|c| c["id"] == id)
+            .and_then(Value::as_object_mut)
+        else {
+            return false;
+        };
+        for (k, v) in fields {
+            c.insert((*k).to_string(), v.clone());
+        }
+        save(&s.data);
+        true
+    })
+}
+
 /// Utente e password di una telecamera (sotto "cameraLogins", fuori dalle sezioni: GET
 /// /api/v1/setup non li dà, nessuna chiamata li restituisce).
 pub fn camera_login(id: &str) -> Option<(String, String)> {
