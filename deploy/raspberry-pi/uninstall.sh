@@ -5,7 +5,7 @@ KIOSK_USER="${SUDO_USER:-$USER}"
 KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6)"
 
 /opt/navigate-core/navigate-kiosk.sh stop 2>/dev/null || true
-for svc in navigate-vision navigate-core navigate-ui; do
+for svc in navigate-vision navigate-core navigate-ui navigate-aggiorna-avvio; do
   sudo systemctl disable --now "$svc.service" 2>/dev/null || true
   sudo rm -f "/etc/systemd/system/$svc.service"
 done
@@ -15,6 +15,7 @@ sudo systemctl daemon-reload
 for f in "$KIOSK_HOME/.config/labwc/autostart" "$KIOSK_HOME/.config/wayfire.ini" "$KIOSK_HOME/.config/lxsession/LXDE-pi/autostart"; do
   [ -f "$f" ] && sudo -u "$KIOSK_USER" sed -i '/navigate-kiosk\|navigate_kiosk/d' "$f"
 done
-sudo rm -rf /opt/navigate-core
+sudo rm -rf /opt/navigate-core /usr/local/sbin/navigate-aggiorna
+echo "Le versioni scaricate restano in /var/lib/navigate-app (cancellale a mano se non servono)."
 echo "La configurazione dei sensori resta in /etc/navigate/core.toml (cancellala a mano se non serve)."
 echo "Avvio automatico rimosso. Il login automatico al desktop resta attivo (si cambia con raspi-config)."

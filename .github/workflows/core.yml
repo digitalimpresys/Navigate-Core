@@ -1,0 +1,56 @@
+name: Core
+
+# Compila il core per il Raspberry Pi (arm64) e pubblica il pacchetto di aggiornamento:
+#   - da main      → versione "navigate-main" (quella che il Pi scarica di solito)
+#   - da un ramo   → versione di prova "navigate-<ramo>"
+#   - da un tag v* → versione definitiva con quel nome
+# Il Pi la installa con  sudo /opt/navigate-core/navigate-aggiorna.sh  (o da Setup → Aggiornamenti).
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+    paths: ["core/**", "ui/**", "deploy/raspberry-pi/**", ".github/workflows/core.yml"]
+  workflow_dispatch:
+
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Prove
+        run: cargo test --release --locked --manifest-path core/Cargo.toml
+      - name: Compila
+        run: cargo build --release --locked --manifest-path core/Cargo.toml
+      - name: Pacchetto
+        run: ./deploy/raspberry-pi/pacchetto.sh core/target/release/navigate-core dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: navigate-core-arm64
+          path: dist/*
+      - name: Pubblica
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            TAG="$REF"
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag \
+              --title "Navigate Core $TAG" --notes "Versione $TAG per Raspberry Pi (arm64)."
+          else
+            TAG="navigate-${REF//\//-}"
+            # Il tag segue sempre l'ultimo commit del ramo.
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null 2>&1 \
+              || gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            PRE=--prerelease; [ "$REF" = main ] && PRE=--latest=false
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" $PRE \
+              --title "Navigate Core ($REF)" --notes "Ultima versione del ramo $REF per Raspberry Pi (arm64), aggiornata a ogni modifica."
+          fi
+          gh release upload "$TAG" dist/navigate-core-arm64.tar.gz dist/navigate-core-arm64.tar.gz.sha256 --clobber

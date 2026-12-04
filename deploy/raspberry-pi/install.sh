@@ -43,6 +43,24 @@ fi
 echo "Chromium: $CHROMIUM"
 
 # --- 2. Interfaccia e servizio web ----------------------------------------
+# Con gli aggiornamenti della fase 7 /opt/navigate-core è un collegamento alla versione in uso
+# (/var/lib/navigate-app/attuale): l'installazione da sorgente diventa una versione a sé,
+# "locale-<commit>", e quella di prima resta come "precedente" (navigate-aggiorna --indietro).
+APPROOT=/var/lib/navigate-app
+if [ -L "$PREFIX" ]; then
+  LOCALE="locale-$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || echo x)"
+  ORA="$(basename "$(readlink "$APPROOT/attuale")")"
+  if [ "$ORA" != "$LOCALE" ]; then
+    say "Nuova versione locale $LOCALE (la $ORA resta come precedente)"
+    sudo rm -rf "$APPROOT/versioni/$LOCALE"
+    sudo cp -a "$APPROOT/versioni/$ORA" "$APPROOT/versioni/$LOCALE"
+    sudo rm -f "$APPROOT/versioni/$LOCALE/.sha256"
+    echo "$LOCALE" | sudo tee "$APPROOT/versioni/$LOCALE/VERSION" >/dev/null
+    sudo ln -sfn "versioni/$ORA" "$APPROOT/precedente.nuovo" && sudo mv -Tf "$APPROOT/precedente.nuovo" "$APPROOT/precedente"
+    sudo ln -sfn "versioni/$LOCALE" "$APPROOT/attuale.nuovo" && sudo mv -Tf "$APPROOT/attuale.nuovo" "$APPROOT/attuale"
+  fi
+fi
+
 say "Copia dell'interfaccia in $PREFIX/ui"
 sudo mkdir -p "$PREFIX"
 sudo rm -rf "$PREFIX/ui.new"
@@ -96,6 +114,12 @@ if [ -e /sys/class/net/can0 ]; then
   sudo systemctl enable navigate-can0.service
   sudo systemctl start navigate-can0.service || echo "can0 non si accende: controlla con  ip -details link show can0" >&2
 fi
+
+# Aggiornamenti senza compilare (fase 7): navigate-aggiorna e il controllo all'accensione.
+sudo install -m 755 "$HERE/navigate-aggiorna.sh" /usr/local/sbin/navigate-aggiorna
+sudo install -m 644 "$HERE/navigate-aggiorna-avvio.service" /etc/systemd/system/navigate-aggiorna-avvio.service
+sudo systemctl daemon-reload
+sudo systemctl enable navigate-aggiorna-avvio.service
 
 SUPP_GROUPS="dialout"
 getent group bluetooth >/dev/null && SUPP_GROUPS="dialout bluetooth"
