@@ -366,7 +366,8 @@ Il giornale aiuta, ma non sostituisce quello di carta richiesto a bordo.
   cono di dove guarda. Taratura: Setup → Telecamere → "Questa è la prua" (`setcenter`, solo
   amministratore) ricorda la posizione attuale come dritto avanti con l'orizzonte a metà (`bowX`,
   `horizonY`); da lì "Centro", la direzione stimata e gli allarmi usano quella. Serve perché la Tapo
-  non ha una posizione "casa" ONVIF e il suo centro ha il tilt alto di circa 30°.
+  non ha una posizione "casa" ONVIF e il suo centro ha il tilt alto di circa 30°. "Gira al contrario"
+  (`panReverse`) per le telecamere che contano la x ONVIF verso sinistra (la Tapo C510W di prua).
 - **Riconoscimento oggetti (fatto, `core/src/camvision.rs` + `vision/navigate_vision.py`):** portato da
   NavPlotter Linux ma autonomo. Un servizio a parte, `navigate-vision` (Python, acceleratore Hailo-8 con
   YOLO + NMS), chiede al core le telecamere con "Riconoscimento oggetti" acceso nel Setup, ne legge le immagini da

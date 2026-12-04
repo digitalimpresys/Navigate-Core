@@ -53,6 +53,8 @@ pub struct Cam {
     /// nella direzione di installazione, con l'orizzonte a metà immagine.
     pub bow_x: Option<f64>,
     pub horizon_y: Option<f64>,
+    /// la x ONVIF cresce verso sinistra ("panReverse")
+    pub pan_reverse: bool,
 }
 
 pub(crate) type Frame = Option<Arc<Bytes>>;
@@ -155,6 +157,7 @@ pub fn parse(section: &Value) -> Vec<Cam> {
                         horizon_y: c["horizonY"]
                             .as_f64()
                             .filter(|y| y.is_finite() && y.abs() <= 1.0),
+                        pan_reverse: c["panReverse"].as_bool().unwrap_or(false),
                     })
                 })
                 .collect()
@@ -436,7 +439,7 @@ async fn list() -> Json<Value> {
             json!({ "id": c.id, "name": c.name, "host": c.host, "port": c.port, "quality": c.quality,
                     "ptz": c.ptz, "mount": c.mount, "detect": c.detect,
                     "panMin": c.pan_min, "panMax": c.pan_max, "autoAlarm": c.auto_alarm,
-                    "bowX": c.bow_x, "horizonY": c.horizon_y,
+                    "bowX": c.bow_x, "horizonY": c.horizon_y, "panReverse": c.pan_reverse,
                     "recording": crate::camvision::recording_of(&c.id),
                     "login": crate::setup::camera_login(&c.id).is_some_and(|(u, _)| !u.is_empty()),
                     "state": if live { "live" } else if !err.is_empty() { "error" } else if now.contains_key(&c.id) { "starting" } else { "idle" },

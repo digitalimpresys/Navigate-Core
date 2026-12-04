@@ -583,31 +583,38 @@ fn span(c: &Cam) -> (f64, f64) {
 pub fn pan_to_bearing(c: &Cam, x: f64) -> f64 {
     let (a, b) = span(c);
     let x = x.clamp(-1.0, 1.0);
+    let s = sign(c);
     match c.bow_x {
-        Some(bx) => (c.mount + (x - bx) * (b - a) / 2.0).rem_euclid(360.0),
-        None => (c.mount + a + (x + 1.0) / 2.0 * (b - a)).rem_euclid(360.0),
+        Some(bx) => (c.mount + s * (x - bx) * (b - a) / 2.0).rem_euclid(360.0),
+        None => (c.mount + a + (s * x + 1.0) / 2.0 * (b - a)).rem_euclid(360.0),
     }
+}
+
+/// +1 se la x ONVIF cresce verso dritta, −1 se la telecamera la conta al contrario
+/// (Setup: "Gira al contrario"; capita con le Tapo).
+fn sign(c: &Cam) -> f64 {
+    if c.pan_reverse { -1.0 } else { 1.0 }
 }
 
 /// Gradi dalla prua → posizione ONVIF, se la telecamera ci arriva.
 pub fn bearing_to_pan(c: &Cam, bearing: f64) -> Option<f64> {
     let (a, b) = span(c);
+    let s = sign(c);
+    let d = (bearing - c.mount).rem_euclid(360.0);
     if let Some(bx) = c.bow_x {
-        let d = (bearing - c.mount).rem_euclid(360.0);
         let k = (b - a) / 2.0;
         // la più vicina tra le posizioni che guardano lì
         return [d - 360.0, d, d + 360.0]
             .into_iter()
-            .map(|v| bx + v / k)
+            .map(|v| bx + s * v / k)
             .filter(|x| (-1.0005..=1.0005).contains(x))
             .min_by(|p, q| (p - bx).abs().total_cmp(&(q - bx).abs()))
             .map(|x| x.clamp(-1.0, 1.0));
     }
-    let d = (bearing - c.mount).rem_euclid(360.0);
     [d - 720.0, d - 360.0, d, d + 360.0]
         .into_iter()
         .find(|v| (a - 0.5..=b + 0.5).contains(v))
-        .map(|v| ((v - a) / (b - a) * 2.0 - 1.0).clamp(-1.0, 1.0))
+        .map(|v| (s * ((v - a) / (b - a) * 2.0 - 1.0)).clamp(-1.0, 1.0))
 }
 
 /// Ultimo comando a mano per telecamera: il puntamento automatico non lo scavalca.
@@ -782,5 +789,16 @@ mod tests {
         assert!((bearing_to_pan(&c, 90.0).unwrap() - 0.6).abs() < 1e-9);
         assert!((bearing_to_pan(&c, 270.0).unwrap() + 0.4).abs() < 1e-9);
         assert!((bearing_to_pan(&c, 180.0).unwrap() + 0.9).abs() < 1e-9); // da sinistra, l'altra parte non ci arriva
+        // al contrario (Tapo di Gianni): x che cresce va a sinistra
+        c.pan_reverse = true;
+        assert!((pan_to_bearing(&c, -0.4) - 90.0).abs() < 1e-9);
+        assert!((bearing_to_pan(&c, 90.0).unwrap() + 0.4).abs() < 1e-9);
+        assert!((bearing_to_pan(&c, 330.0).unwrap() - (0.1 + 30.0 / 180.0)).abs() < 1e-9);
+        for b in [0.0, 30.0, 100.0, 300.0] {
+            assert!((pan_to_bearing(&c, bearing_to_pan(&c, b).unwrap()) - b).abs() < 1e-9);
+        }
+        c.bow_x = None;
+        assert!((bearing_to_pan(&c, 0.0).unwrap() + 0.5).abs() < 1e-9);
+        assert!((pan_to_bearing(&c, -0.75) - 45.0).abs() < 1e-9);
     }
 }

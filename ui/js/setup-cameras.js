@@ -49,7 +49,8 @@ export function initCameras(io) {
           <label class="su-field"><span>Brandeggio: da (gradi)</span><input data-k="panMin" data-num="raw" type="number" inputmode="numeric" min="-720" max="720" step="1" value="${Math.round(c.panMin ?? -180)}"></label>
           <label class="su-field"><span>a (gradi)</span><input data-k="panMax" data-num="raw" type="number" inputmode="numeric" min="-720" max="720" step="1" value="${Math.round(c.panMax ?? 180)}"></label>
           <label class="su-check cam-ptz-check"><input data-k="autoAlarm" type="checkbox" ${c.autoAlarm ? 'checked' : ''}> <span>Si gira da sola verso gli allarmi</span></label>
-          <span class="su-note muted cam-mount-help">Quanto gira, rispetto all'angolo di installazione (negativo a sinistra). Per esempio da −270 a +90.</span>
+          <label class="su-check cam-ptz-check"><input data-k="panReverse" type="checkbox" ${c.panReverse ? 'checked' : ''}> <span>Gira al contrario</span></label>
+          <span class="su-note muted cam-mount-help">Quanto gira, rispetto all'angolo di installazione (negativo a sinistra). Per esempio da −270 a +90. Se il cono della pagina Telecamere va a sinistra quando la giri a dritta, spunta "Gira al contrario".</span>
         </div>
         <div class="cam-row cam-pan" ${c.ptz ? '' : 'hidden'}>
           <button class="set-btn" data-act="setcenter" ${saved.has(c.id) ? '' : 'disabled'}>Questa è la prua</button>
