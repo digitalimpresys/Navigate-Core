@@ -464,7 +464,7 @@ navigate-core/
 |---|---|---|
 | **0** | Architettura + starter UI con dati simulati | Questo documento; UI navigabile nel browser |
 | **1** | Core minimo: GPS + NMEA 0183 (seriale, UDP, TCP), bus dati, WebSocket, UI collegata, simulatore NMEA; Heltec modem con rete LoRa e API NavPlotter (waypoint, rotte, traccia, meteo) | Posizione, COG/SOG, prua e profondità reali sullo schermo (core e simulatore pronti; manca la prova con i sensori di bordo) |
-| **2** | NMEA 2000 via SocketCAN, priorità sorgenti, vento reale calcolato, energia | Strumenti N2K di bordo visibili; vento reale corretto |
+| **2** | NMEA 2000 via SocketCAN, priorità sorgenti, vento reale calcolato, energia | Strumenti N2K di bordo visibili; vento reale corretto (**chiusa a banco il 4 dic 2026**: simulatore N2K 0.2.0 senza errori; prova in barca nella fase 8) |
 | **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, logbook SQLite | Navigazione su rotta con DTW/BTW/ETA/XTE |
 | **4** | Telecamere RTSP → WebRTC, vista griglia e singola | Video a bassa latenza sullo schermo touch |
 | **5** | Allarmi (fondale, ancora, AIS CPA/TCPA, batteria), AIS su carta | Allarme ancora funzionante in rada |
