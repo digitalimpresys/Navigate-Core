@@ -376,6 +376,14 @@ Il giornale aiuta, ma non sostituisce quello di carta richiesto a bordo.
 - **Registrazioni per l'addestramento:** un fotogramma al secondo in `<dati>/recordings/` (al massimo
   un'ora, si ferma sotto i 500 MB liberi), elenco, zip ed eliminazione in Setup → Telecamere. Il percorso
   di addestramento (etichette, Colab, compilazione per Hailo) è in `training/README.md`.
+- **Telecamera verso l'allarme (fatto, `core/src/camalarm.rs`):** con "Si gira da sola verso gli
+  allarmi" e l'escursione del brandeggio (Setup → Telecamere, per esempio da −270° a +90° rispetto
+  all'installazione), quando c'è un allarme con un punto (uomo a mare, rischio di collisione AIS/LoRa,
+  ancora che ara) il core gira la telecamera che ci arriva verso quel punto (rilevamento vero − prua,
+  o rotta se manca la prua) e pubblica `alarm.camera`. Ogni schermo mostra un riquadro col video e
+  "Tacita" (`POST /api/v1/camalarm/silence`): la telecamera torna dov'era, come a fine allarme. Fuori
+  escursione: riquadro con "fuori campo". Girata a mano durante l'allarme: vince la mano. Puntamento
+  con ONVIF AbsoluteMove, o a piccoli passi guardando la posizione se la telecamera non lo accetta.
 - Snapshot periodici salvati nel logbook (opzionale), registrazione su evento allarme.
 - Qui prenderemo spunto da NavPlotter Linux per layout e interazioni.
 

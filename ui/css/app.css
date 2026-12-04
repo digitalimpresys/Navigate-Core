@@ -835,3 +835,13 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .lb-chips span { font-size: 13px; background: var(--panel-2); border-radius: 8px; padding: 3px 8px; font-variant-numeric: tabular-nums; }
 .lb-empty, .lb-foot { text-align: left; }
 .lb-foot { font-size: 12px; margin: 0; }
+
+/* Telecamera verso l'allarme */
+.cam-alarm-pop { position: fixed; right: 16px; bottom: 96px; z-index: 900; width: min(480px, calc(100vw - 32px)); border-radius: 18px; overflow: hidden;
+  background: #0b1118; border: 2px solid #ff4b4b; box-shadow: 0 12px 40px rgba(0,0,0,.55); color: #e8eef5; }
+.cap-head { padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; background: rgba(255,75,75,.15); }
+.cap-title { font-size: 15px; letter-spacing: .02em; }
+.cap-sub { font-size: 13px; color: #cfe0f0; }
+.cap-video { aspect-ratio: 16 / 9; background: #000; }
+.cap-video img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cap-btns { display: flex; gap: 10px; justify-content: flex-end; padding: 10px 14px; }

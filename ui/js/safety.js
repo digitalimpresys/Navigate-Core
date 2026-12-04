@@ -115,6 +115,7 @@ export function initSafety(opts = {}) {
     for (const [k, v] of Object.entries(msg.values || {})) { vals[k] = v; at[k] = now; atWall[k] = wall; }
     lastMsg = now; lastMsgWall = wall;
     render();
+    try { camPop(); } catch (e) { console.error(e); }
   }
   // Posizione della barca solo se aggiornata (e con il core collegato).
   const boatPos = () => {
@@ -423,6 +424,46 @@ export function initSafety(opts = {}) {
     for (const id of Object.keys(seen)) if (!list.some((a) => a.id === id)) { delete seen[id]; delete silenced[id]; }
   }
   const safeRender = () => { try { render(); } catch (e) { console.error(e); } };
+
+  // ---------- Telecamera verso l'allarme (alarm.camera, dal core) ----------
+  // Il core ha girato una telecamera verso l'allarme: riquadro col video e "Tacita" (per tutti gli
+  // schermi: la telecamera torna dov'era). L'allarme vero resta nella barra, col suo suono.
+  let pop = null, popKey = '';
+  function camPop() {
+    const a = vals['alarm.camera'];
+    const show = a && a.cam && a.key && !offline();
+    if (!show) { if (pop) { pop.querySelector('img').src = ''; pop.remove(); pop = null; popKey = ''; } return; }
+    if (!pop) {
+      pop = document.createElement('div');
+      pop.className = 'cam-alarm-pop';
+      pop.setAttribute('role', 'alertdialog');
+      pop.innerHTML = `<div class="cap-head"><b class="cap-title"></b><span class="cap-sub"></span></div>
+        <div class="cap-video"><img alt=""></div>
+        <div class="cap-btns"><button class="set-btn" data-cap="open">Telecamere</button><button class="set-btn primary" data-cap="silence">Tacita</button></div>`;
+      document.body.appendChild(pop);
+      pop.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-cap]'); if (!b) return;
+        const cur = vals['alarm.camera'];
+        if (b.dataset.cap === 'open') { opts.openApp?.('cameras'); return; }
+        b.disabled = true;
+        try {
+          await fetch(`${core ? core.http : ''}/api/v1/camalarm/silence`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: cur?.key }) });
+          vals['alarm.camera'] = null; camPop();
+        } catch { b.disabled = false; }
+      });
+      if (!opts.openApp) pop.querySelector('[data-cap="open"]').remove();
+    }
+    const side = (b) => (b == null ? '' : b < 5 || b > 355 ? 'a prua' : b < 175 ? 'a dritta' : b <= 185 ? 'a poppa' : 'a sinistra');
+    pop.querySelector('.cap-title').textContent = `${a.title}${a.text ? ` · ${a.text}` : ''}`;
+    pop.querySelector('.cap-sub').textContent = `${a.cam.name}: ${a.bearing == null ? 'direzione non nota (manca prua o posizione)'
+      : !a.cam.reachable ? `${String(a.bearing).padStart(3, '0')}° ${side(a.bearing)}, fuori campo della telecamera`
+      : !a.cam.auto ? 'girata a mano' : `girata a ${String(a.bearing).padStart(3, '0')}° ${side(a.bearing)}`}`;
+    if (popKey !== `${a.key}|${a.cam.id}`) {
+      popKey = `${a.key}|${a.cam.id}`;
+      pop.querySelector('img').src = `${core ? core.http : ''}/api/v1/cameras/${encodeURIComponent(a.cam.id)}/live`;
+      pop.querySelector('[data-cap="silence"]').disabled = false;
+    }
+  }
 
   bar.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-alarm]');

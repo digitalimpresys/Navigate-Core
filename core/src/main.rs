@@ -8,6 +8,7 @@ mod api;
 mod bgwrite;
 mod ble;
 mod bus;
+mod camalarm;
 mod cameras;
 mod camptz;
 mod camvideo;
@@ -179,6 +180,7 @@ async fn main() {
     onboard::spawn(onboard_app.clone());
     let logbook = logbook::Logbook::new(data_dir.as_ref(), bus.clone());
     logbook::spawn(logbook.clone());
+    camalarm::spawn(bus.clone());
     // Simulazione lungo la rotta per le prove al tavolo: sempre spenta all'avvio.
     routesim::spawn(onboard_app.clone());
 
@@ -246,6 +248,7 @@ async fn main() {
         .merge(maps::router())
         .merge(cameras::router())
         .merge(camvision::router())
+        .merge(camalarm::router())
         .merge(logbook::router(logbook))
         .merge(ais::router())
         .merge(routesim::router(onboard_app.clone()))

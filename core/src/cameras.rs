@@ -43,6 +43,12 @@ pub struct Cam {
     pub onvif_port: u16,
     /// Riconoscimento oggetti acceso (servizio navigate-vision, vedi `camvision`).
     pub detect: bool,
+    /// Escursione del brandeggio in gradi rispetto all'installazione (Tapo: da −180 a +180;
+    /// la Prua di Gianni da −270 a +90). ONVIF x = −1 è `pan_min`, x = +1 è `pan_max`.
+    pub pan_min: f64,
+    pub pan_max: f64,
+    /// Si gira da sola verso la direzione dell'allarme in corso (vedi `camalarm`).
+    pub auto_alarm: bool,
 }
 
 pub(crate) type Frame = Option<Arc<Bytes>>;
@@ -136,11 +142,20 @@ pub fn parse(section: &Value) -> Vec<Cam> {
                             .filter(|p| *p > 0)
                             .unwrap_or(2020),
                         detect: c["detect"].as_bool().unwrap_or(false),
+                        pan_min: deg(&c["panMin"], -180.0),
+                        pan_max: deg(&c["panMax"], 180.0),
+                        auto_alarm: c["autoAlarm"].as_bool().unwrap_or(false),
                     })
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn deg(v: &Value, def: f64) -> f64 {
+    v.as_f64()
+        .filter(|x| x.is_finite() && x.abs() <= 720.0)
+        .unwrap_or(def)
 }
 
 fn cams() -> Vec<Cam> {
@@ -410,6 +425,7 @@ async fn list() -> Json<Value> {
             let (live, err, secs, viewers) = now.get(&c.id).cloned().unwrap_or_default();
             json!({ "id": c.id, "name": c.name, "host": c.host, "port": c.port, "quality": c.quality,
                     "ptz": c.ptz, "mount": c.mount, "detect": c.detect,
+                    "panMin": c.pan_min, "panMax": c.pan_max, "autoAlarm": c.auto_alarm,
                     "recording": crate::camvision::recording_of(&c.id),
                     "login": crate::setup::camera_login(&c.id).is_some_and(|(u, _)| !u.is_empty()),
                     "state": if live { "live" } else if !err.is_empty() { "error" } else if now.contains_key(&c.id) { "starting" } else { "idle" },

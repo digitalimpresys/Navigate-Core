@@ -45,6 +45,12 @@ export function initCameras(io) {
             <label class="su-check cam-ptz-check"><input data-k="detect" type="checkbox" ${c.detect ? 'checked' : ''}> <span>Riconoscimento oggetti (Hailo)</span></label>
           </span>
         </div>
+        <div class="cam-row cam-pan" ${c.ptz ? '' : 'hidden'}>
+          <label class="su-field"><span>Brandeggio: da (gradi)</span><input data-k="panMin" data-num="raw" type="number" inputmode="numeric" min="-720" max="720" step="1" value="${Math.round(c.panMin ?? -180)}"></label>
+          <label class="su-field"><span>a (gradi)</span><input data-k="panMax" data-num="raw" type="number" inputmode="numeric" min="-720" max="720" step="1" value="${Math.round(c.panMax ?? 180)}"></label>
+          <label class="su-check cam-ptz-check"><input data-k="autoAlarm" type="checkbox" ${c.autoAlarm ? 'checked' : ''}> <span>Si gira da sola verso gli allarmi</span></label>
+          <span class="su-note muted cam-mount-help">Quanto gira, rispetto all'angolo di installazione (negativo a sinistra). Per esempio da −270 a +90.</span>
+        </div>
         <div class="cam-row">
           <label class="su-field"><span>Utente della telecamera</span><input data-login="user" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="64" placeholder="${saved.has(c.id) ? 'non cambiato' : 'prima salva la telecamera'}" ${saved.has(c.id) ? '' : 'disabled'}></label>
           <label class="su-field"><span>Password della telecamera</span><input data-login="pass" type="password" autocomplete="new-password" maxlength="64" ${saved.has(c.id) ? '' : 'disabled'}></label>
@@ -94,7 +100,9 @@ export function initCameras(io) {
     if (!card || !k) return;
     const el = e.target;
     io.get().list[+card.dataset.i][k] = el.type === 'checkbox' ? el.checked
+      : el.dataset.num === 'raw' ? Math.max(-720, Math.min(720, Math.round(Number(el.value) || 0)))
       : el.dataset.num ? ((Math.round(Number(el.value) || 0) % 360) + 360) % 360 : el.value;
+    if (k === 'ptz') { const r = card.querySelector('.cam-pan'); if (r) r.hidden = !el.checked; }
     io.dirty();
   });
   root.addEventListener('click', async (e) => {
@@ -107,7 +115,7 @@ export function initCameras(io) {
     }
     if (b.id === 'cam-add') {
       const l = io.get().list, name = l.length ? `Telecamera ${l.length + 1}` : 'Prua';
-      l.push({ id: '', name, host: '', port: 554, quality: 'low', mount: l.length ? 180 : 0, ptz: false, detect: false });
+      l.push({ id: '', name, host: '', port: 554, quality: 'low', mount: l.length ? 180 : 0, ptz: false, detect: false, panMin: -180, panMax: 180, autoAlarm: false });
       io.dirty(); render(); return;
     }
     const card = b.closest('[data-i]'); if (!card) return;
@@ -135,6 +143,7 @@ export function initCameras(io) {
     for (const c of l) {
       c.name = String(c.name || '').trim(); c.host = String(c.host || '').trim();
       if (!c.name) return 'Ogni telecamera ha bisogno di un nome';
+      if (c.ptz && !((c.panMax ?? 180) - (c.panMin ?? -180) >= 10)) return `Brandeggio di "${c.name}": "a" deve essere più grande di "da"`;
       if (!/^[A-Za-z0-9.-]{1,64}$/.test(c.host)) return `Indirizzo non valido per "${c.name}" (per esempio 192.168.10.35)`;
       if (!c.id) { let id = slug(c.name), n = 2; while (used.has(id) || l.some((x) => x !== c && x.id === id)) id = `${slug(c.name).slice(0, 20)}-${n++}`; c.id = id; }
       used.add(c.id);

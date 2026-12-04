@@ -485,7 +485,7 @@ pub async fn status(UrlPath(id): UrlPath<String>) -> Response {
     };
     Json(json!({
         "ok": true, "pan": pan, "tilt": tilt, "mount": c.mount,
-        "bearing": pan.map(|x| (c.mount + x * 180.0).rem_euclid(360.0)),
+        "bearing": pan.map(|x| pan_to_bearing(&c, x)),
         "presets": presets,
     }))
     .into_response()
@@ -497,7 +497,19 @@ pub async fn command(UrlPath(id): UrlPath<String>, Json(b): Json<Value>) -> Resp
         Err(r) => return *r,
     };
     let tok = |p: &str| format!("<tptz:ProfileToken>{}</tptz:ProfileToken>", xml_esc(p));
-    let r = match b["act"].as_str().unwrap_or("") {
+    let act = b["act"].as_str().unwrap_or("");
+    if act != "point" {
+        mark_manual(&c.id);
+    }
+    let r = match act {
+        // gradi dalla prua (0 prua, 90 dritta)
+        "point" => {
+            let Some(x) = b["bearing"].as_f64().filter(|v| v.is_finite()).and_then(|bb| bearing_to_pan(&c, bb)) else {
+                return err(StatusCode::BAD_REQUEST, "direzione fuori dall'escursione della telecamera");
+            };
+            let y = position(&c).await.map(|p| p.1).unwrap_or(0.0);
+            goto_xy(&c, x, y).await.map(|_| String::new())
+        }
         "move" => {
             let (x, y) = (num(&b, "x"), num(&b, "y"));
             ptz_call(&c, |p| {
@@ -524,6 +536,117 @@ pub async fn command(UrlPath(id): UrlPath<String>, Json(b): Json<Value>) -> Resp
         Ok(_) => Json(json!({ "ok": true })).into_response(),
         Err(e) => err(StatusCode::BAD_GATEWAY, &e),
     }
+}
+
+// ---------------------------------------------------------------- direzione e puntamento
+
+/// Escursione valida (da, a) in gradi rispetto all'installazione.
+fn span(c: &Cam) -> (f64, f64) {
+    if c.pan_max - c.pan_min >= 10.0 && c.pan_max - c.pan_min <= 720.0 {
+        (c.pan_min, c.pan_max)
+    } else {
+        (-180.0, 180.0)
+    }
+}
+
+/// Posizione ONVIF del brandeggio (−1..1) → gradi dalla prua (0..360).
+pub fn pan_to_bearing(c: &Cam, x: f64) -> f64 {
+    let (a, b) = span(c);
+    (c.mount + a + (x.clamp(-1.0, 1.0) + 1.0) / 2.0 * (b - a)).rem_euclid(360.0)
+}
+
+/// Gradi dalla prua → posizione ONVIF, se la telecamera ci arriva.
+pub fn bearing_to_pan(c: &Cam, bearing: f64) -> Option<f64> {
+    let (a, b) = span(c);
+    let d = (bearing - c.mount).rem_euclid(360.0);
+    [d - 720.0, d - 360.0, d, d + 360.0]
+        .into_iter()
+        .find(|v| (a - 0.5..=b + 0.5).contains(v))
+        .map(|v| ((v - a) / (b - a) * 2.0 - 1.0).clamp(-1.0, 1.0))
+}
+
+/// Ultimo comando a mano per telecamera: il puntamento automatico non lo scavalca.
+static MANUAL: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
+
+pub fn manual_since(id: &str) -> Option<Duration> {
+    MANUAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(id))
+        .map(|t| t.elapsed())
+}
+
+fn mark_manual(id: &str) {
+    MANUAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(id.to_string(), std::time::Instant::now());
+}
+
+/// Posizione attuale (x, y) da −1 a 1.
+pub async fn position(c: &Cam) -> Result<(f64, f64), String> {
+    let st = ptz_call(c, |p| {
+        format!(
+            "<tptz:GetStatus><tptz:ProfileToken>{}</tptz:ProfileToken></tptz:GetStatus>",
+            xml_esc(p)
+        )
+    })
+    .await?;
+    let pos = open_at(&st, "Position", 0).and_then(|p| open_at(&st, "PanTilt", p));
+    let xy = |k| {
+        pos.and_then(|p| attr(&st, p, k))
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+    };
+    match (xy("x"), xy("y")) {
+        (Some(x), Some(y)) => Ok((x, y)),
+        _ => Err("la telecamera non dice dove sta guardando".into()),
+    }
+}
+
+/// Porta il brandeggio a (x, y). Prima AbsoluteMove; se la telecamera non lo accetta, a piccoli
+/// passi guardando dove arriva (al massimo 20 s).
+pub async fn goto_xy(c: &Cam, x: f64, y: f64) -> Result<(), String> {
+    let (x, y) = (x.clamp(-1.0, 1.0), y.clamp(-1.0, 1.0));
+    let tok = |p: &str| format!("<tptz:ProfileToken>{}</tptz:ProfileToken>", xml_esc(p));
+    let abs = ptz_call(c, |p| {
+        format!(r#"<tptz:AbsoluteMove>{}<tptz:Position><tt:PanTilt x="{x:.4}" y="{y:.4}"/></tptz:Position></tptz:AbsoluteMove>"#, tok(p))
+    })
+    .await;
+    if abs.is_ok() {
+        return Ok(());
+    }
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < Duration::from_secs(20) {
+        let (cx, cy) = position(c).await?;
+        let (ex, ey) = (x - cx, y - cy);
+        if ex.abs() < 0.02 && ey.abs() < 0.04 {
+            break;
+        }
+        let v = |e: f64, tol: f64| {
+            if e.abs() < tol {
+                0.0
+            } else {
+                e.signum() * (e.abs() * 2.0 + 0.15).min(1.0)
+            }
+        };
+        let (vx, vy) = (v(ex, 0.02), v(ey, 0.04));
+        ptz_call(c, |p| {
+            format!(r#"<tptz:ContinuousMove>{}<tptz:Velocity><tt:PanTilt x="{vx:.2}" y="{vy:.2}"/></tptz:Velocity><tptz:Timeout>PT1S</tptz:Timeout></tptz:ContinuousMove>"#, tok(p))
+        })
+        .await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let _ = ptz_call(c, |p| {
+        format!(
+            "<tptz:Stop>{}<tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>",
+            tok(p)
+        )
+    })
+    .await;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -585,5 +708,25 @@ mod tests {
             Some((2020, "/onvif/service".into()))
         );
         assert_eq!(dechunk("5\r\nhello\r\n3\r\n wo\r\n0\r\n\r\n"), "hello wo");
+    }
+
+    #[test]
+    fn pan_mapping() {
+        // la Prua di Gianni: installata guardando a prua, gira da −270 a +90
+        let mut c = crate::cameras::parse(&json!({ "list": [{ "id": "prua", "host": "1.2.3.4",
+            "ptz": true, "mount": 0, "panMin": -270, "panMax": 90 }] }))[0]
+            .clone();
+        assert!((pan_to_bearing(&c, 0.5) - 0.0).abs() < 1e-9); // x = 0,5 guarda a prua
+        assert!((pan_to_bearing(&c, 1.0) - 90.0).abs() < 1e-9);
+        assert!((pan_to_bearing(&c, -1.0) - 90.0).abs() < 1e-9); // −270 = 90
+        assert!((bearing_to_pan(&c, 0.0).unwrap() - 0.5).abs() < 1e-9);
+        assert!((bearing_to_pan(&c, 45.0).unwrap() - 0.75).abs() < 1e-9);
+        assert!((bearing_to_pan(&c, 270.0).unwrap() - 0.0).abs() < 1e-9); // sinistra = −90
+        assert!((bearing_to_pan(&c, 180.0).unwrap() + 0.5).abs() < 1e-9);
+        // escursione stretta: fuori campo
+        c.pan_min = -90.0;
+        c.pan_max = 90.0;
+        assert!(bearing_to_pan(&c, 180.0).is_none());
+        assert!((bearing_to_pan(&c, 350.0).unwrap() + 1.0 / 9.0).abs() < 1e-9);
     }
 }
