@@ -245,6 +245,7 @@ export const EN = {
   'nessun messaggio AIS ricevuto finora': 'no AIS message received so far',
   'il core non risponde': 'the core does not respond',
   'Mappa vettoriale': 'Vector map',
+  'Fuori dalla mappa vettoriale scaricata: le zone grigie non sono mare': 'Outside the downloaded vector map: grey areas are not sea',
   'Un solo file .pmtiles (dati OpenStreetMap preparati da Protomaps) che il core disegna nitido a ogni zoom. Si usa scegliendo "Vettoriale" in Rotte → Mappe. Si scarica con': 'A single .pmtiles file (OpenStreetMap data prepared by Protomaps) that is drawn sharp at every zoom. Used by choosing "Vector" in Routes → Maps. Download it with',
   'Mappa di sfondo a immagini': 'Image background map',
   'Tasselli z/x/y.jpg (come quelli copiati da NavPlotter). Si usano scegliendo "Offline" in Rotte → Mappe; restano come riserva della vettoriale.': 'z/x/y.jpg tiles (like the ones copied from NavPlotter). Used by choosing "Offline" in Routes → Maps; they stay as a backup for the vector map.',

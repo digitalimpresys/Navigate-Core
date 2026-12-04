@@ -221,14 +221,20 @@ export function renderTile(layers, z, x, y, sz, sx, sy, dpr = 1) {
   });
 
   // ---- scritte ----
+  const placed = [];
   const text = (s, px, py, font, col, halo = '#fff') => {
     c.font = font; c.textAlign = 'center'; c.textBaseline = 'middle';
     // il nome resta tutto dentro il tassello (quello accanto non lo disegna): al bordo si sposta un po'
     const w = c.measureText(s).width / 2 + 3;
     if (w * 2 < TILE) px = Math.min(Math.max(px, w), TILE - w);
     py = Math.min(Math.max(py, 9), TILE - 9);
+    // un nome sopra un altro non si scrive: vince quello disegnato prima (il più importante)
+    const box = [px - w, py - 8, px + w, py + 8];
+    if (placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
+    placed.push(box);
     c.lineJoin = 'round'; c.lineWidth = 3; c.strokeStyle = halo; c.strokeText(s, px, py);
     c.fillStyle = col; c.fillText(s, px, py);
+    return true;
   };
   const point = (f, k) => { const r = rings(f.geom)[0]; return r && [r[0][0] * k - ox, r[0][1] * k - oy]; };
   const inside = (p) => p && p[0] >= 0 && p[0] < TILE && p[1] >= 0 && p[1] < TILE;
@@ -251,6 +257,11 @@ export function renderTile(layers, z, x, y, sz, sx, sy, dpr = 1) {
     });
   }
   // città, paesi, isole
+  // prima i più importanti: se due nomi si toccano resta quello del posto più grande
+  const rank = (p) => (p.kind === 'country' ? 0 : p.kind === 'region' ? 1 : 2) * 100 + minZ(p) * 4 - (p.population_rank || 0) / 4
+    - (p.kind_detail === 'city' ? 2 : p.kind_detail === 'town' ? 1 : 0);
+  const pl = layers.places;
+  if (pl) pl.features.sort((a, b) => rank(a.props) - rank(b.props));
   each('places', (f, k) => {
     const p0 = f.props;
     if (f.type !== 1 || !name(p0) || minZ(p0) > z + 0.5) return;

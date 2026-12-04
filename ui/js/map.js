@@ -410,11 +410,14 @@ export function createMap(container, opts = {}) {
     const steps = [10, 20, 50, 100, 200, 500, 926, 1852, 3704, 9260, 18520, 37040, 92600];
     const m = steps.find((s) => s / mPerPx >= 70) || steps[steps.length - 1];
     const px = m / mPerPx;
+    c.fillStyle = 'rgba(20,30,45,0.55)'; c.fillRect(w - 30 - px, h - 46, px + 20, 34);
     c.strokeStyle = '#fff'; c.lineWidth = 2;
     c.beginPath(); c.moveTo(w - 20 - px, h - 26); c.lineTo(w - 20 - px, h - 20); c.lineTo(w - 20, h - 20); c.lineTo(w - 20, h - 26); c.stroke();
     label(m >= 926 ? `${(m / 1852).toFixed(m >= 1852 ? 0 : 1)} NM` : `${m} m`, w - 20 - px, h - 30, '#fff');
-    const credits = [src === 'online' ? '© OpenStreetMap' : src === 'vector' ? '© OpenStreetMap · Protomaps' : '', ...new Set(LAYERS.filter((l) => isOn(l.id)).map((l) => l.credit))].filter(Boolean);
-    if (credits.length) label(`${credits.join(' · ')}${LAYERS.some((l) => isOn(l.id)) ? ` · ${tr('non cartografia ufficiale')}` : ''}`, 10, h - 10, '#fff');
+    // si citano solo i livelli che a questo zoom si vedono davvero
+    const shown = LAYERS.filter((l) => isOn(l.id) && view.z >= l.minZ);
+    const credits = [src === 'online' ? '© OpenStreetMap' : src === 'vector' ? '© OpenStreetMap · Protomaps' : '', ...new Set(shown.map((l) => l.credit))].filter(Boolean);
+    if (credits.length) label(`${credits.join(' · ')}${shown.length ? ` · ${tr('non cartografia ufficiale')}` : ''}`, 10, h - 10, '#fff');
     if (overlay) {
       c.save();
       try { overlay(c, { w, h, px: proj, ll: unproj }); } catch (err) { console.warn('overlay', err); }
@@ -424,15 +427,16 @@ export function createMap(container, opts = {}) {
     if (missing || src === 'none') {
       const msg = tr(src === 'none' ? 'Nessuna mappa di sfondo: il grigio non indica né terra né mare'
         : src === 'online' ? 'Mappa non disponibile (manca internet?): le zone grigie non sono mare'
+        : src === 'vector' ? 'Fuori dalla mappa vettoriale scaricata: le zone grigie non sono mare'
         : 'Mappa offline mancante qui: le zone grigie non sono mare');
       c.font = '600 14px system-ui, sans-serif';
-      const tw = c.measureText(msg).width, y0 = 84;
+      const tw = c.measureText(msg).width, y0 = h - 66;
       c.fillStyle = 'rgba(120,60,0,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
       c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
     } else if (waiting) {
       const msg = tr('Carta in caricamento: le zone grigie non sono mare');
       c.font = '600 14px system-ui, sans-serif';
-      const tw = c.measureText(msg).width, y0 = 84;
+      const tw = c.measureText(msg).width, y0 = h - 66;
       c.fillStyle = 'rgba(40,60,90,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
       c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
     }
