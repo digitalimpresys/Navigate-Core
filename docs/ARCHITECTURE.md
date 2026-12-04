@@ -483,17 +483,16 @@ navigate-core/
 |---|---|---|
 | **0** | Architettura + starter UI con dati simulati | Questo documento; UI navigabile nel browser |
 | **1** | Core minimo: GPS + NMEA 0183 (seriale, UDP, TCP), bus dati, WebSocket, UI collegata, simulatore NMEA; Heltec modem con rete LoRa e API NavPlotter (waypoint, rotte, traccia, meteo) | Posizione, COG/SOG, prua e profondità reali sullo schermo (core e simulatore pronti; manca la prova con i sensori di bordo) |
-| **2** | NMEA 2000 via SocketCAN, priorità sorgenti, vento reale calcolato, energia | Strumenti N2K di bordo visibili; vento reale corretto (**chiusa a banco il 4 dic 2026**: simulatore N2K 0.2.0 senza errori; prova in barca nella fase 8) |
-| **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, giornale di bordo | Navigazione su rotta con DTW/BTW/ETA/XTE |
+| **2** | NMEA 2000 via SocketCAN, priorità sorgenti, vento reale calcolato, energia | Strumenti N2K di bordo visibili; vento reale corretto (**chiusa a banco il 4 dic 2026**: simulatore N2K 0.2.0 senza errori; prova in barca nella fase 6) |
+| **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, giornale di bordo | Navigazione su rotta con DTW/BTW/ETA/XTE (**chiusa a banco il 4 dic 2026**; prova in mare nella fase 6) |
 | **4** | Telecamere RTSP → WebRTC, vista griglia e singola | Video a bassa latenza sullo schermo touch |
 | **5** | Allarmi (fondale, ancora, AIS CPA/TCPA, batteria), AIS su carta | Allarme ancora funzionante in rada |
-| **6** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout |
-| **7** | Integrazioni: autopilota (con conferma), meteo GRIB, polari e laylines | Da definire |
+| **6** | **Prove a bordo e in mare** di tutto quanto fatto nelle fasi 1–5 (decisione di Gianni, 4 dic 2026) | Elenco qui sotto, spuntato in barca |
+| **7** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout |
+| **8** | Integrazioni: autopilota (con conferma), meteo GRIB, polari e laylines | Da definire |
 
-| **8** | **Prove a bordo** di tutto quanto fatto nelle fasi precedenti (decisione di Gianni, 4 dic 2026) | Elenco qui sotto, spuntato in barca |
-
-Le fasi 1–7 si chiudono a banco: con simulatori (NMEA 0183, NMEA 2000, AIS, schede finte) e con
-l'hardware disponibile in casa. Tutte le prove in barca sono raccolte nella fase 8:
+Le fasi 1–5 si chiudono a banco: con simulatori (NMEA 0183, NMEA 2000, AIS, schede finte) e con
+l'hardware disponibile in casa. Tutte le prove in barca e in mare sono raccolte nella fase 6:
 
 - Sensori di bordo NMEA 0183 e GPS reale (fase 1).
 - Rete NMEA 2000 vera con il convertitore Raymarine SeaTalk 1 → SeaTalk ng: vento, velocità,
@@ -504,4 +503,5 @@ l'hardware disponibile in casa. Tutte le prove in barca sono raccolte nella fase
 - Navigazione su rotta con DTW/BTW/ETA/XTE (fase 3).
 - Telecamere montate in barca, anche più di una insieme (fase 4).
 - Allarme ancora in rada e allarmi di fondale, batteria e AIS (fase 5).
-- Kiosk: accensione e blackout con l'impianto di bordo (fase 6).
+- Avvio del Raspberry con l'impianto di bordo (accensione, spegnimento, blackout); la versione
+  definitiva del kiosk si riprova in barca alla fine della fase 7.
