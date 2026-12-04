@@ -26,12 +26,16 @@ if ! flock -n 9; then
 fi
 
 CHROMIUM="$(command -v chromium || command -v chromium-browser)"
+# Tempi dell'avvio nel registro: journalctl -b -o short-monotonic -t navigate-kiosk
+log() { logger -t navigate-kiosk -- "$*" 2>/dev/null || true; }
+log "kiosk avviato"
 
 # Aspetta che il server web sia pronto (massimo ~60 s).
 for _ in $(seq 1 120); do
   curl -fs "$URL" >/dev/null 2>&1 && break
   sleep 0.5
 done
+log "server pronto"
 
 while [ ! -f "$STOP_FLAG" ]; do
   # Evita il messaggio "Chromium non si è chiuso correttamente" dopo un blackout.
@@ -59,6 +63,7 @@ while [ ! -f "$STOP_FLAG" ]; do
     --ozone-platform-hint=auto \
     >/dev/null 2>&1 9>&- &
   pid=$!
+  log "chromium avviato (pid $pid)"
 
   # Pulsante "Esci al desktop": il server aggiorna EXIT_FILE, qui si chiude Chromium.
   while kill -0 "$pid" 2>/dev/null; do
