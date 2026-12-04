@@ -8,10 +8,8 @@ Wants=navigate-core.service
 Before=graphical.target
 Conflicts=getty@tty1.service lightdm.service
 ConditionPathExists=/dev/tty0
-# Se non riesce a partire 5 volte di fila, apre il desktop normale (lo schermo non resta nero).
-StartLimitIntervalSec=120
-StartLimitBurst=5
-OnFailure=lightdm.service
+# Riprova sempre (ogni 3 s). Niente apertura automatica del desktop: si "rubavano" lo schermo.
+StartLimitIntervalSec=0
 
 [Service]
 User=@USER@
@@ -29,7 +27,9 @@ Environment=XDG_SESSION_TYPE=wayland
 Environment=NAVIGATE_KIOSK_CAGE=1
 ExecStart=/usr/bin/cage -s -- /opt/navigate-core/navigate-kiosk.sh
 Restart=always
-RestartSec=2
+RestartSec=3
+# 77 = uscita voluta ("Esci al desktop"): non si riapre, così non toglie lo schermo al desktop.
+RestartPreventExitStatus=77
 
 [Install]
 WantedBy=graphical.target

@@ -3,4 +3,6 @@ Description=Navigate Core - apre il desktop (chiude lo schermo a schermo intero)
 
 [Service]
 Type=oneshot
+# prima si ferma lo schermo intero (anche un suo riavvio in attesa), poi si apre il desktop
+ExecStart=/bin/systemctl stop navigate-kiosk.service
 ExecStart=/bin/systemctl start lightdm.service

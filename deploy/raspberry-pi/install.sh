@@ -126,6 +126,14 @@ sudo systemctl daemon-reload
 sudo systemctl enable navigate-aggiorna-avvio.service
 sudo systemctl enable --now navigate-aggiorna.path
 
+# Registro di sistema che resta dopo un riavvio o un blackout (per capire cosa è successo),
+# al massimo 150 MB.
+if [ ! -d /var/log/journal ]; then
+  sudo mkdir -p /var/log/journal /etc/systemd/journald.conf.d
+  printf '[Journal]\nStorage=persistent\nSystemMaxUse=150M\n' | sudo tee /etc/systemd/journald.conf.d/navigate.conf >/dev/null
+  sudo systemctl restart systemd-journald
+fi
+
 # Modalità dello schermo (fase 7): navigate-kiosk-modo produzione|desktop.
 sudo install -m 755 "$HERE/navigate-kiosk-modo.sh" /usr/local/sbin/navigate-kiosk-modo
 sudo install -m 755 "$HERE/navigate-attendi-schermo.sh" /usr/local/sbin/navigate-attendi-schermo

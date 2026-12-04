@@ -82,7 +82,10 @@ while [ ! -f "$STOP_FLAG" ]; do
   done
   wait "$pid"
   code=$?
+  log "chromium chiuso (codice $code)"
 
+  # "Esci al desktop" sotto cage: codice 77, systemd non riapre lo schermo intero.
+  [ -f "$STOP_FLAG" ] && [ -n "${NAVIGATE_KIOSK_CAGE:-}" ] && { log "uscita al desktop"; exit 77; }
   # Uscita normale (Alt+F4 o chiusura): non si riapre.
   [ "$code" -eq 0 ] && break
   [ -f "$STOP_FLAG" ] && break
