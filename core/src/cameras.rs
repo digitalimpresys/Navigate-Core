@@ -222,7 +222,30 @@ async fn run(
             tokio::time::sleep(Duration::from_secs(30)).await;
             continue;
         }
-        let url = rtsp_url(&c, crate::setup::camera_login(&c.id));
+        // Con utente e password, ffmpeg passa dal ponte locale: la password non va negli argomenti
+        // del processo (leggibili con `ps` da ogni utente del Raspberry).
+        let url = match crate::setup::camera_login(&c.id).filter(|(u, _)| !u.is_empty()) {
+            Some((user, pass)) => {
+                let le = last_error.clone();
+                let on_err = move |e: String| *le.lock().unwrap_or_else(|p| p.into_inner()) = e;
+                match crate::rtspauth::start(c.host.clone(), c.port, user, pass, on_err).await {
+                    Ok(lport) => rtsp_url(
+                        &Cam {
+                            host: "127.0.0.1".into(),
+                            port: lport,
+                            ..c.clone()
+                        },
+                        None,
+                    ),
+                    Err(e) => {
+                        set_err(&format!("ponte verso la telecamera non aperto: {e}"));
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                        continue;
+                    }
+                }
+            }
+            None => rtsp_url(&c, None),
+        };
         let fps = if c.quality == "high" { "10" } else { "8" };
         let child = tokio::process::Command::new("ffmpeg")
             .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
@@ -254,7 +277,11 @@ async fn run(
                         Some(p) if !p.is_empty() => l.replace(p.as_str(), "***"),
                         _ => l,
                     };
-                    *le.lock().unwrap_or_else(|p| p.into_inner()) = l.chars().take(200).collect();
+                    let mut cur = le.lock().unwrap_or_else(|p| p.into_inner());
+                    // il messaggio chiaro del ponte (telecamera muta, password rifiutata) resta
+                    if !(cur.starts_with("la telecamera") || cur.starts_with("utente o password")) {
+                        *cur = l.chars().take(200).collect();
+                    }
                 }
             });
         }

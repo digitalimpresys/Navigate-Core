@@ -342,8 +342,10 @@ Il giornale aiuta, ma non sostituisce quello di carta richiesto a bordo.
   guardare. La UI riceve `GET /api/v1/cameras/{id}/live` (MJPEG multipart) e
   `.../snapshot.jpg`; `GET /api/v1/cameras` dà stato, errori e se l'accesso c'è. Tapo: `/stream2`
   qualità leggera, `/stream1` piena (circa 70% di un core del Pi 5 mentre la si guarda).
-  Limite noto: l'indirizzo con utente e password è negli argomenti di ffmpeg, quindi visibile con
-  `ps` agli utenti del Raspberry.
+  Con utente e password ffmpeg non si collega direttamente: passa da un ponte RTSP locale del core
+  (`core/src/rtspauth.rs`, su 127.0.0.1) che risponde da solo alla richiesta di accesso (Digest o
+  Basic). Così la password non compare negli argomenti del processo, che ogni utente del Raspberry
+  può leggere con `ps`.
 - Il core integra un **ri-streamer** (es. `go2rtc` come processo gestito, oppure GStreamer)
   che converte RTSP → **WebRTC** per la UI: latenza < 500 ms e nessun plugin nel browser.
 - Snapshot periodici salvati nel logbook (opzionale), registrazione su evento allarme.

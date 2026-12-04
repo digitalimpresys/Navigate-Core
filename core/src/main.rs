@@ -24,6 +24,7 @@ mod nmea2000;
 mod onboard;
 mod pmtiles;
 mod routesim;
+mod rtspauth;
 mod setup;
 mod sim;
 mod sources;
