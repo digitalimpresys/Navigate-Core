@@ -854,10 +854,13 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .alarm-bell { position: relative; min-height: 40px; min-width: 52px; padding: 0 12px; border-radius: 20px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted, #8a8f98); display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 .alarm-bell .ic { width: 22px; height: 22px; }
 .alarm-bell .ab-n { font: 800 15px/1 system-ui, sans-serif; }
-.alarm-bell.ring { background: var(--bad); border-color: #fff; color: #fff; animation: bell-ring 1s ease-in-out infinite; }
-.alarm-bell.quiet { background: #b07a00; border-color: #b07a00; color: #fff; }
+.alarm-bell.ring { background: var(--bad); border-color: #fff; color: #fff; animation: bell-blink 0.8s steps(1, end) infinite; }
+.alarm-bell.quiet { background: #b07a00; border-color: #b07a00; color: #fff; animation: bell-blink-quiet 1.6s steps(1, end) infinite; }
 [data-theme="red"] .alarm-bell.ring, [data-theme="red"] .alarm-bell.quiet { color: #000; }
-@keyframes bell-ring { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 45%, transparent); } }
+/* Lampeggio vero (acceso/spento): rosso veloce se suona, giallo lento se tacitato */
+@keyframes bell-blink { 0% { background: var(--bad); box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 45%, transparent); } 50% { background: var(--panel-2); color: var(--bad); border-color: var(--bad); box-shadow: none; } }
+@keyframes bell-blink-quiet { 0% { background: #b07a00; } 50% { background: var(--panel-2); color: #e0a400; border-color: #b07a00; } }
+@media (prefers-reduced-motion: reduce) { .alarm-bell.ring, .alarm-bell.quiet { animation-duration: 2s; } }
 /* Nella pagina una riga sola, alta come un pulsante */
 .alarm-bar { max-height: none; overflow: visible; }
 .alarm-one { flex-wrap: nowrap; }

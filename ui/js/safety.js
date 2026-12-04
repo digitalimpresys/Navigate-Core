@@ -14,6 +14,8 @@ import { choose, confirmBox, notice } from './dialogs.js';
 const D2R = Math.PI / 180;
 const SILENCE_MS = 120000;
 const STANDBY_MS = 10 * 60000;
+const FOREVER = 8.64e15;           // "tacitato finché dura" (numero, così si salva nel browser)
+const UI_KEY = 'nc.alarmUi';
 const STALE_MS = 5000;       // senza notizie dal core per più di così: scollegato
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const PATHS = ['alarm.*', 'lora.alarm', 'nav.position', 'nav.fix', 'anchor.state', 'sim.route'];
@@ -134,11 +136,11 @@ export function initSafety(opts = {}) {
   // indietro rende il dato vecchio.
   const mono = () => performance.now();
   const vals = {}, at = {}, atWall = {};
-  let lastMsg = -Infinity, lastMsgWall = 0, connected = false, everConnected = false;
-  const ageOf = (m, w) => { const dw = Date.now() - w; return dw < -1000 ? Infinity : Math.max(mono() - m, dw); };
-  const ageMs = (k) => (k in at ? ageOf(at[k], atWall[k]) : Infinity);
+  let lastMsg = -FOREVER, lastMsgWall = 0, connected = false, everConnected = false;
+  const ageOf = (m, w) => { const dw = Date.now() - w; return dw < -1000 ? FOREVER : Math.max(mono() - m, dw); };
+  const ageMs = (k) => (k in at ? ageOf(at[k], atWall[k]) : FOREVER);
   function apply(msg) {
-    if (msg.type === 'snapshot') for (const k of Object.keys(vals)) delete vals[k];
+    if (msg.type === 'snapshot') { for (const k of Object.keys(vals)) delete vals[k]; ready = true; }
     const now = mono(), wall = Date.now();
     for (const [k, v] of Object.entries(msg.values || {})) { vals[k] = v; at[k] = now; atWall[k] = wall; }
     lastMsg = now; lastMsgWall = wall;
@@ -174,6 +176,25 @@ export function initSafety(opts = {}) {
   const acked = new Set();         // allarmi "eliminati" su questo schermo (finché durano)
   const visto = new Set();         // "Visto": fuori dalla barra, restano nella pagina Allarmi
   const standby = {};              // id → fino a quando (poi tornano nella barra)
+  // Tacita, Visto, Standby ed Elimina restano anche cambiando pagina (stesso schermo): si
+  // salvano nel browser e si dimenticano solo quando il core dice che l'allarme è finito.
+  let uiSaved = '';
+  try {
+    const u = JSON.parse(localStorage.getItem(UI_KEY) || '{}');
+    Object.assign(silenced, u.silenced || {}); Object.assign(standby, u.standby || {});
+    for (const id of u.acked || []) acked.add(id);
+    for (const id of u.visto || []) visto.add(id);
+    uiSaved = JSON.stringify(u);
+  } catch { /* niente di salvato */ }
+  function saveUi() {
+    const now = Date.now();
+    const sil = Object.fromEntries(Object.entries(silenced).filter(([, t]) => t > now));
+    const txt = JSON.stringify({ silenced: sil, standby, acked: [...acked], visto: [...visto] });
+    if (txt === uiSaved) return;
+    uiSaved = txt;
+    try { localStorage.setItem(UI_KEY, txt); } catch { /* il browser non salva: vale solo per questa pagina */ }
+  }
+  let ready = false;               // arrivato lo stato completo dal core
   const NO_ACK = /^(mob|offline$|sound$)/;
   let lastList = [];
 
@@ -451,7 +472,7 @@ export function initSafety(opts = {}) {
       if (!a.ackable) continue;
       const extra = a.btns.filter(([k]) => k !== 'mute');
       a.pageBtns = [...extra,
-        silenced[a.id] === Infinity ? ['unmute', 'Riattiva suono'] : ['tacita', 'Tacita'],
+        silenced[a.id] === FOREVER ? ['unmute', 'Riattiva suono'] : ['tacita', 'Tacita'],
         standby[a.id] ? ['unstandby', 'Togli standby'] : ['standby', 'Standby 10 min'],
         ['ack', 'Elimina']];
       a.barBtns = [...extra.slice(0, 1), ['seen', 'Visto']];
@@ -489,9 +510,16 @@ export function initSafety(opts = {}) {
       lastSound[a.id] = now;
       try { tones(s.seq); } catch { /* il suono non deve fermare il resto */ }
     }
-    for (const id of Object.keys(seen)) if (!list.some((a) => a.id === id)) { delete seen[id]; delete silenced[id]; }
-    for (const set of [acked, visto]) for (const id of set) if (!list.some((a) => a.id === id)) set.delete(id);
-    for (const id of Object.keys(standby)) if (!list.some((a) => a.id === id)) delete standby[id];
+    // Allarmi finiti: si dimentica cosa si era scelto, ma solo con lo stato vero dal core
+    // (appena aperta la pagina gli allarmi non sono ancora arrivati).
+    const known = ready && !off;
+    for (const id of Object.keys(seen)) if (!list.some((a) => a.id === id)) { delete seen[id]; if (known) delete silenced[id]; }
+    if (known) for (const id of Object.keys(silenced)) if (!list.some((a) => a.id === id)) delete silenced[id];
+    if (known) {
+      for (const set of [acked, visto]) for (const id of set) if (!list.some((a) => a.id === id)) set.delete(id);
+      for (const id of Object.keys(standby)) if (!list.some((a) => a.id === id)) delete standby[id];
+    }
+    saveUi();
   }
 
   // Righe aggiornate al loro posto, senza ricrearle: un pulsante che si sta toccando resta lo
@@ -505,7 +533,7 @@ export function initSafety(opts = {}) {
       const muted = silenced[a.id] > now;
       const stale = off && a.id !== 'offline' && a.id !== 'sound' && !a.id.startsWith('mobp-') && a.id !== 'mob-bad';
       const cls = `alarm alarm-${a.level}${stale ? ' alarm-stale' : ''}${a.bar ? ' alarm-one' : ''}${muted && a.level !== 'mob' ? ' alarm-silenced' : ''}`;
-      const text = `<span class="alarm-title">${a.title}</span> ${a.text}${stale ? ' <span class="alarm-muted">· non aggiornato</span>' : ''}${standby[a.id] ? ` <span class="alarm-muted">· in standby fino alle ${hms(standby[a.id]).slice(0, 5)}</span>` : silenced[a.id] === Infinity ? ' <span class="alarm-muted">· tacitato</span>' : muted ? ' <span class="alarm-muted">· suono silenziato</span>' : ''}`;
+      const text = `<span class="alarm-title">${a.title}</span> ${a.text}${stale ? ' <span class="alarm-muted">· non aggiornato</span>' : ''}${standby[a.id] ? ` <span class="alarm-muted">· in standby fino alle ${hms(standby[a.id]).slice(0, 5)}</span>` : silenced[a.id] === FOREVER ? ' <span class="alarm-muted">· tacitato</span>' : muted ? ' <span class="alarm-muted">· suono silenziato</span>' : ''}`;
       const btns = a.btns.filter(([k]) => !(k === 'mute' && muted)).map(([k, l]) => `<button class="set-btn" data-alarm="${k}">${l}</button>`).join('');
       let el = rows.get(a.id);
       rows.delete(a.id);
@@ -570,12 +598,12 @@ export function initSafety(opts = {}) {
     if (!b) return;
     const k = b.dataset.alarm;
     if (k === 'close') { openPanel(false); return; }
-    if (k === 'mute-all') { for (const a of lastList) { if (a.ackable) { silenced[a.id] = Infinity; delete standby[a.id]; visto.add(a.id); } else silenced[a.id] = Date.now() + SILENCE_MS; } render(); return; }
+    if (k === 'mute-all') { for (const a of lastList) { if (a.ackable) { silenced[a.id] = FOREVER; delete standby[a.id]; visto.add(a.id); } else silenced[a.id] = Date.now() + SILENCE_MS; } render(); return; }
     if (k === 'open') { openPanel(true); return; }
     const id = b.closest('[data-id]').dataset.id;
     if (k === 'ack') { acked.add(id); delete standby[id]; render(); return; }
     if (k === 'seen') { visto.add(id); openPanel(true); return; }
-    if (k === 'tacita') { silenced[id] = Infinity; delete standby[id]; visto.add(id); render(); return; }
+    if (k === 'tacita') { silenced[id] = FOREVER; delete standby[id]; visto.add(id); render(); return; }
     if (k === 'unmute') { delete silenced[id]; render(); return; }
     if (k === 'standby') { standby[id] = Date.now() + STANDBY_MS; silenced[id] = standby[id]; visto.add(id); render(); return; }
     if (k === 'unstandby') { delete standby[id]; delete silenced[id]; render(); return; }
