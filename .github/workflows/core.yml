@@ -57,11 +57,14 @@ jobs:
               --title "Navigate Core $TAG" --notes "Versione $TAG per Raspberry Pi (arm64)."
           else
             TAG="navigate-${REF//\//-}"
-            # Il tag segue sempre l'ultimo commit del ramo.
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null 2>&1 \
-              || gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            # Il tag resta dov'è (GitHub non lascia spostarlo con il token delle Actions):
+            # conta il pacchetto, che si sostituisce; il commit è scritto nelle note.
             PRE=--prerelease; [ "$REF" = main ] && PRE=--latest=false
-            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" $PRE \
-              --title "Navigate Core ($REF)" --notes "Ultima versione del ramo $REF per Raspberry Pi (arm64), aggiornata a ogni modifica."
+            NOTE="Ultima versione del ramo $REF per Raspberry Pi (arm64): commit ${GITHUB_SHA::7}."
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release edit "$TAG" --notes "$NOTE"
+            else
+              gh release create "$TAG" $PRE --target "$GITHUB_SHA" --title "Navigate Core ($REF)" --notes "$NOTE"
+            fi
           fi
           gh release upload "$TAG" dist/navigate-core-arm64.tar.gz dist/navigate-core-arm64.tar.gz.sha256 --clobber
