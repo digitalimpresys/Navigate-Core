@@ -3,7 +3,8 @@
 //! allarmi" (Setup → Telecamere) si girano da sole verso quel punto, e ogni schermo mostra un
 //! riquadro con il video e il tasto "Tacita".
 //!
-//! - Direzione = rilevamento vero dalla barca al punto − prua (o rotta, se la prua manca).
+//! - Direzione = rilevamento vero dalla barca al punto − prua (vera, o magnetica del giroscopio;
+//!   la rotta del GPS solo se la barca si muove, da ferma è rumore).
 //! - Fuori dall'escursione della telecamera: il riquadro c'è lo stesso, con "fuori campo".
 //! - Se qualcuno gira la telecamera a mano durante l'allarme, vince la mano: non la si tocca più.
 //! - Tacitato (o finito l'allarme), la telecamera torna dove era prima.
@@ -145,12 +146,28 @@ pub fn events(bus: &Bus) -> Vec<Event> {
     out
 }
 
-/// Gradi dalla prua verso il punto (0 prua, 90 dritta), con la prua o, se manca, la rotta.
+/// Sotto questa velocità (m/s, circa 1 nodo) la rotta del GPS è solo rumore.
+const COG_MIN_SOG: f64 = 0.5;
+
+/// Dove punta la prua (radianti, vera): prua vera, altrimenti magnetica (giroscopio) più la
+/// variazione se c'è, altrimenti la rotta ma solo se la barca si muove.
+fn heading(bus: &Bus) -> Option<f64> {
+    let num = |p: &str| {
+        fresh(bus, p)
+            .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite())
+    };
+    num("nav.heading")
+        .or_else(|| {
+            num("nav.headingMagnetic").map(|m| m + num("nav.magneticVariation").unwrap_or(0.0))
+        })
+        .or_else(|| num("nav.cog").filter(|_| num("nav.sog").is_some_and(|s| s >= COG_MIN_SOG)))
+}
+
+/// Gradi dalla prua verso il punto (0 prua, 90 dritta).
 fn rel_bearing(bus: &Bus, at: LatLon) -> Option<f64> {
     let me = fresh(bus, "nav.position").and_then(|v| ll(&v))?;
-    let hdg = fresh(bus, "nav.heading")
-        .or_else(|| fresh(bus, "nav.cog"))
-        .and_then(|v| v.as_f64())?;
+    let hdg = heading(bus)?;
     let (_, b) = dist_brg(me, at);
     Some((b - hdg).to_degrees().rem_euclid(360.0))
 }
@@ -316,6 +333,33 @@ mod tests {
         assert!((angle_diff(350.0, 10.0) - 20.0).abs() < 1e-9);
         assert!((angle_diff(10.0, 350.0) - 20.0).abs() < 1e-9);
         assert!((angle_diff(90.0, 270.0) - 180.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn heading_prefers_gyro_over_cog_at_rest() {
+        let bus = Bus::new(Default::default());
+        let s = Source::new("prova", 1);
+        // fermi: rotta 12° (rumore), giroscopio 325° magnetico
+        bus.publish(
+            &s,
+            [
+                ("nav.cog", json!(12f64.to_radians())),
+                ("nav.sog", json!(0.05)),
+                ("nav.headingMagnetic", json!(325f64.to_radians())),
+            ],
+        );
+        assert!((heading(&bus).unwrap().to_degrees() - 325.0).abs() < 1e-6);
+        let bus = Bus::new(Default::default());
+        bus.publish(
+            &s,
+            [
+                ("nav.cog", json!(12f64.to_radians())),
+                ("nav.sog", json!(0.05)),
+            ],
+        );
+        assert!(heading(&bus).is_none());
+        bus.publish(&s, [("nav.sog", json!(3.0))]);
+        assert!((heading(&bus).unwrap().to_degrees() - 12.0).abs() < 1e-6);
     }
 
     #[test]

@@ -276,6 +276,15 @@ async fn main() {
         tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
         info!("arresto");
         sources::STOPPING.store(true, std::sync::atomic::Ordering::Relaxed);
+        // Video, immagini dal vivo e aggiornamenti restano aperti finché il browser non li chiude:
+        // l'arresto "gentile" li aspetterebbe per sempre (e systemd ucciderebbe dopo 90 s).
+        // Si lascia un attimo per finire le richieste brevi, poi si esce; i figli (ffmpeg) li
+        // chiude systemd con il resto del servizio.
+        tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            info!("arresto: connessioni ancora aperte, esco lo stesso");
+            std::process::exit(0);
+        });
     };
     if let Err(e) = axum::serve(
         listener,
