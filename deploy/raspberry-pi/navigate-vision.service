@@ -9,6 +9,8 @@ ExecStart=/usr/bin/python3 /opt/navigate-core/vision/navigate_vision.py --core h
 DynamicUser=yes
 # Modelli nostri (.hef + .json) in /var/lib/navigate-vision/models.
 StateDirectory=navigate-vision
+# HailoRT scrive hailort.log nella cartella di lavoro: qui, non nella radice (sola lettura).
+WorkingDirectory=/var/lib/navigate-vision
 Restart=always
 RestartSec=5
 ProtectSystem=strict
