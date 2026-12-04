@@ -5,6 +5,7 @@
 // (MJPEG, /api/v1/cameras/<id>/live) in un <img>, come prima.
 // Il video si apre solo quando la pagina è visibile e si chiude quando si cambia pagina, così il
 // Raspberry non lavora per niente. Tocco su una telecamera: a tutto schermo; altro tocco: griglia.
+// Le telecamere con il brandeggio (Setup → Telecamere) hanno le frecce sopra l'immagine.
 
 import { t } from './i18n.js';
 
@@ -34,8 +35,10 @@ export function createCamerasView(root) {
         <span class="cam-name">${esc(c.name)}</span>
         <span class="cam-msg">${esc(stateText(c))}</span>
         <span class="cam-tag">${c.quality === 'high' ? 'HD' : ''}</span>
+        ${c.ptz ? ptzHtml(c) : ''}
       </div>`).join('');
     for (const el of grid.querySelectorAll('.cam[data-id]')) play(el);
+    for (const c of shown) if (c.ptz) ptzStatus(c.id);
   }
   // Il flusso si legge con fetch (e non con <img src>): così cambiando pagina si chiude davvero
   // la connessione e il core spegne ffmpeg. Ogni immagine del flusso multipart va nell'<img>.
@@ -147,12 +150,87 @@ export function createCamerasView(root) {
     }
     timer = setTimeout(poll, 5000);
   }
-  grid.addEventListener('click', (e) => {
+  // ---- Brandeggio (ONVIF, /api/v1/cameras/<id>/ptz): frecce da tenere premute, "Prua" per
+  // tornare al centro, posizioni salvate nella telecamera, barchetta con il cono di vista.
+  const ARROWS = [['up', 0, 1, '▲', 'Gira in su'], ['left', -1, 0, '◀', 'Gira a sinistra'], ['right', 1, 0, '▶', 'Gira a destra'], ['down', 0, -1, '▼', 'Gira in giù']];
+  function ptzHtml(c) {
+    return `
+      <div class="cam-ptz" aria-label="${esc(t('Brandeggio'))}">
+        ${ARROWS.map(([k, , , ic, lab]) => `<button class="ptz-btn ptz-${k}" data-ptz="${k}" aria-label="${esc(t(lab))}">${ic}</button>`).join('')}
+        <button class="ptz-btn ptz-home" data-ptz-act="home" title="${esc(t('Torna al centro'))}">${esc(t('Centro'))}</button>
+      </div>
+      <svg class="cam-cone" viewBox="-50 -50 100 100" aria-hidden="true">
+        <circle class="bg" r="49"/>
+        <path class="cone" d="M0 0 L-17 -46 A49 49 0 0 1 17 -46 Z" transform="rotate(${c.mount || 0})"/>
+        <path class="hull" d="M0 -30 C10 -18 11 4 8 26 L-8 26 C-11 4 -10 -18 0 -30 Z"/>
+      </svg>
+      <div class="cam-presets"></div>
+      <span class="cam-ptz-msg"></span>`;
+  }
+  const ptzBody = (o) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
+  function ptzMsg(id, text) {
+    const el = grid.querySelector(`.cam[data-id="${CSS.escape(id)}"] .cam-ptz-msg`); if (!el) return;
+    el.textContent = text; clearTimeout(el._t); if (text) el._t = setTimeout(() => { el.textContent = ''; }, 6000);
+  }
+  async function ptzSend(id, o) {
+    try {
+      const r = await fetch(`/api/v1/cameras/${encodeURIComponent(id)}/ptz`, ptzBody(o));
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) ptzMsg(id, j.error || `${t('errore')} ${r.status}`);
+      return r.ok;
+    } catch { ptzMsg(id, t('Raspberry non raggiungibile')); return false; }
+  }
+  const presetsShown = new Map();
+  async function ptzStatus(id) {
+    if (!on) return;
+    let j;
+    try { j = await (await fetch(`/api/v1/cameras/${encodeURIComponent(id)}/ptz`, { cache: 'no-store' })).json(); } catch { return; }
+    const el = grid.querySelector(`.cam[data-id="${CSS.escape(id)}"]`); if (!el) return;
+    if (!j.ok) { ptzMsg(id, j.error || ''); return; }
+    const cone = el.querySelector('.cam-cone .cone');
+    if (cone && Number.isFinite(j.bearing)) cone.setAttribute('transform', `rotate(${j.bearing})`);
+    el.querySelector('.cam-cone')?.classList.toggle('known', Number.isFinite(j.bearing));
+    const key = JSON.stringify(j.presets || []);
+    if (presetsShown.get(id) !== key) {
+      presetsShown.set(id, key);
+      el.querySelector('.cam-presets').innerHTML = (j.presets || []).slice(0, 8)
+        .map((p) => `<button class="ptz-chip" data-ptz-act="preset" data-token="${esc(p.token)}">${esc(p.name)}</button>`).join('');
+    }
+  }
+  let hold = null; // { id, timer }
+  function holdStop() {
+    if (!hold) return;
+    const { id, timer } = hold; hold = null; clearInterval(timer);
+    ptzSend(id, { act: 'stop' }).then(() => { setTimeout(() => ptzStatus(id), 700); });
+  }
+  grid.addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('[data-ptz]'); if (!b) return;
+    e.preventDefault();
+    const id = b.closest('.cam[data-id]').dataset.id;
+    const [, x, y] = ARROWS.find((a) => a[0] === b.dataset.ptz);
+    holdStop();
+    try { b.setPointerCapture(e.pointerId); } catch { /* niente */ }
+    const go = () => ptzSend(id, { act: 'move', x: x * 0.5, y: y * 0.5 });
+    // la telecamera si ferma da sola dopo 1 s: finché il dito resta giù si ripete il comando
+    hold = { id, timer: setInterval(go, 600) };
+    go();
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) grid.addEventListener(ev, (e) => { if (hold && e.target.closest?.('[data-ptz]')) holdStop(); });
+  grid.addEventListener('contextmenu', (e) => { if (e.target.closest('.cam-ptz')) e.preventDefault(); });
+  grid.addEventListener('click', async (e) => {
+    const a = e.target.closest('[data-ptz-act]');
+    if (a) {
+      const id = a.closest('.cam[data-id]').dataset.id;
+      const ok = await ptzSend(id, a.dataset.ptzAct === 'preset' ? { act: 'preset', token: a.dataset.token } : { act: a.dataset.ptzAct });
+      if (ok) { ptzMsg(id, ''); setTimeout(() => ptzStatus(id), 2500); setTimeout(() => ptzStatus(id), 6000); }
+      return;
+    }
+    if (e.target.closest('.cam-ptz, .cam-presets, .cam-cone')) return;
     const el = e.target.closest('.cam[data-id]'); if (!el) return;
     big = big ? null : el.dataset.id; stopAll(); render();
   });
   return {
     async show() { on = true; noVideo.clear(); await load(); if (on) { render(); clearTimeout(timer); timer = setTimeout(poll, 5000); } },
-    hide() { on = false; clearTimeout(timer); stopAll(); grid.innerHTML = ''; },
+    hide() { on = false; holdStop(); clearTimeout(timer); stopAll(); presetsShown.clear(); grid.innerHTML = ''; },
   };
 }

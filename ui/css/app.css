@@ -362,6 +362,21 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .cam-grid.n1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
 .cam-grid.n2 { grid-template-rows: 1fr; }
 .cam-grid.cam-empty { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+/* brandeggio */
+.cam-ptz { position: absolute; left: 14px; bottom: 14px; z-index: 2; display: grid; grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px); gap: 4px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.ptz-btn { border: 1px solid rgba(255,255,255,.22); border-radius: 14px; background: rgba(6,12,20,.55); color: #e8eef5; font-size: 17px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); touch-action: none; -webkit-touch-callout: none; }
+.ptz-btn:active { background: rgba(80,150,230,.55); }
+.ptz-up { grid-area: 1 / 2; } .ptz-left { grid-area: 2 / 1; } .ptz-right { grid-area: 2 / 3; } .ptz-down { grid-area: 3 / 2; }
+.ptz-home { grid-area: 2 / 2; font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+.cam-cone { position: absolute; right: 12px; top: 10px; width: 72px; height: 72px; z-index: 2; pointer-events: none; }
+.cam-cone .bg { fill: rgba(6,12,20,.6); stroke: rgba(255,255,255,.22); stroke-width: 1; }
+.cam-cone .hull { fill: rgba(232,238,245,.9); stroke: rgba(0,0,0,.5); stroke-width: 1.5; }
+.cam-cone .cone { fill: rgba(80,170,255,.25); stroke: rgba(80,170,255,.6); stroke-width: 1; stroke-dasharray: 3 3; }
+.cam-cone.known .cone { fill: rgba(80,170,255,.45); stroke-dasharray: none; }
+.cam-presets { position: absolute; left: 180px; right: 60px; bottom: 14px; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.ptz-chip { min-height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid rgba(255,255,255,.22); background: rgba(6,12,20,.55); color: #e8eef5; font-size: 14px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.cam-ptz-msg { position: absolute; left: 180px; right: 16px; bottom: 64px; z-index: 2; color: #ffd27a; font-size: 13px; text-shadow: 0 1px 3px rgba(0,0,0,.9); }
+.cam-grid:not(.cam-big):not(.n1) .cam-presets { display: none; }
 
 /* ---------- Energia ---------- */
 .view-energy { padding: 8px 0 12px; }

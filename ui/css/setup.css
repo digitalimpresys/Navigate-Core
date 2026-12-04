@@ -346,3 +346,4 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 #cam-add { margin-top: 12px; }
 @media (max-width: 760px) { .cam-row { grid-template-columns: 1fr; } }
 .cam-card { padding: 16px; }
+.cam-mount-help { align-self: center; margin: 0; font-size: 13px; }

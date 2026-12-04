@@ -38,6 +38,11 @@ export function initCameras(io) {
             <option value="high" ${c.quality === 'high' ? 'selected' : ''}>Alta (piena risoluzione)</option></select></label>
         </div>
         <div class="cam-row">
+          <label class="su-field cam-mount"><span>Angolo di installazione</span><input data-k="mount" data-num="1" type="number" inputmode="numeric" min="0" max="359" step="1" value="${Math.round(c.mount || 0)}"></label>
+          <span class="su-note muted cam-mount-help">Dove guarda la telecamera (al centro, se ha il brandeggio), in gradi dalla prua: 0° prua, 90° dritta, 180° poppa, 270° sinistra.</span>
+          <label class="su-check cam-ptz-check"><input data-k="ptz" type="checkbox" ${c.ptz ? 'checked' : ''}> <span>Ha il brandeggio (si può girare)</span></label>
+        </div>
+        <div class="cam-row">
           <label class="su-field"><span>Utente della telecamera</span><input data-login="user" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="64" placeholder="${saved.has(c.id) ? 'non cambiato' : 'prima salva la telecamera'}" ${saved.has(c.id) ? '' : 'disabled'}></label>
           <label class="su-field"><span>Password della telecamera</span><input data-login="pass" type="password" autocomplete="new-password" maxlength="64" ${saved.has(c.id) ? '' : 'disabled'}></label>
           <button class="set-btn" data-act="login" ${saved.has(c.id) ? '' : 'disabled'}>Salva accesso</button>
@@ -67,14 +72,16 @@ export function initCameras(io) {
   root.addEventListener('input', (e) => {
     const card = e.target.closest('[data-i]'), k = e.target.dataset.k;
     if (!card || !k) return;
-    io.get().list[+card.dataset.i][k] = e.target.value;
+    const el = e.target;
+    io.get().list[+card.dataset.i][k] = el.type === 'checkbox' ? el.checked
+      : el.dataset.num ? ((Math.round(Number(el.value) || 0) % 360) + 360) % 360 : el.value;
     io.dirty();
   });
   root.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'cam-add') {
       const l = io.get().list, name = l.length ? `Telecamera ${l.length + 1}` : 'Prua';
-      l.push({ id: '', name, host: '', port: 554, quality: 'low' });
+      l.push({ id: '', name, host: '', port: 554, quality: 'low', mount: l.length ? 180 : 0, ptz: false });
       io.dirty(); render(); return;
     }
     const card = b.closest('[data-i]'); if (!card) return;

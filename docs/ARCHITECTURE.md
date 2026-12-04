@@ -356,6 +356,14 @@ Il giornale aiuta, ma non sostituisce quello di carta richiesto a bordo.
   tenendosi sempre al presente (salta avanti se resta indietro più di 1,5 s). Se il browser non
   lo regge o la telecamera manda H.265, la pagina passa da sola alle immagini MJPEG di `/live`.
   Niente servizi esterni (go2rtc e simili non servono).
+- **Brandeggio (fatto, `core/src/camptz.rs`):** in Setup → Telecamere la spunta "Ha il
+  brandeggio" e l'angolo di installazione (gradi dalla prua: 0 prua, 90 dritta, 180 poppa).
+  Comandi ONVIF (Tapo: porta 2020, stesso account telecamera, accesso WS-Security con impronta
+  SHA-1, ora allineata a quella della telecamera): `GET /api/v1/cameras/{id}/ptz` (posizione,
+  direzione stimata dalla prua = installazione + pan × 180°, posizioni salvate nella telecamera) e
+  `POST` con `move` (velocità, la telecamera si ferma da sola dopo 1 s), `stop`, `home`, `preset`.
+  Nella pagina: frecce da tenere premute, "Centro", le posizioni salvate e una barchetta con il
+  cono di dove guarda.
 - Snapshot periodici salvati nel logbook (opzionale), registrazione su evento allarme.
 - Qui prenderemo spunto da NavPlotter Linux per layout e interazioni.
 

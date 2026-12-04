@@ -835,6 +835,16 @@ export const EN = {
   "C'è un MOB non ancora confermato o salvato dal core: aspetta che sia salvato prima di cambiare lingua.": 'There is a MOB not yet confirmed or saved by the core: wait until it is saved before changing language.',
   "C'è una pressione MOB da decidere: decidi prima di cambiare lingua.": 'There is a MOB press to decide: decide before changing language.',
   'altra posizione': 'other position',
+  // brandeggio telecamere
+  'Brandeggio': 'Pan/tilt',
+  'Gira a sinistra': 'Turn left',
+  'Gira a destra': 'Turn right',
+  'Gira in su': 'Tilt up',
+  'Gira in giù': 'Tilt down',
+  'Torna al centro': 'Back to centre',
+  'Centro': 'Centre',
+  'errore': 'error',
+  'Raspberry non raggiungibile': 'Raspberry not reachable',
 };
 
 // Testi con valori: [espressione, sostituzione]. Si provano solo se il testo esatto manca.

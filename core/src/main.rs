@@ -9,6 +9,7 @@ mod bgwrite;
 mod ble;
 mod bus;
 mod cameras;
+mod camptz;
 mod camvideo;
 mod config;
 mod derived;

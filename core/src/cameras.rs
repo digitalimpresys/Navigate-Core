@@ -35,6 +35,12 @@ pub struct Cam {
     pub quality: String,
     /// Percorso RTSP per telecamere non Tapo (vuoto = /stream1 o /stream2).
     pub path: String,
+    /// Ha il brandeggio (comandi ONVIF, vedi `camptz`).
+    pub ptz: bool,
+    /// Dove guarda a brandeggio al centro, in gradi dalla prua (0 prua, 90 dritta, 180 poppa).
+    pub mount: f64,
+    /// Porta ONVIF (Tapo: 2020).
+    pub onvif_port: u16,
 }
 
 type Frame = Option<Arc<Bytes>>;
@@ -116,6 +122,17 @@ pub fn parse(section: &Value) -> Vec<Cam> {
                         }
                         .into(),
                         path: if path_ok { path } else { String::new() },
+                        ptz: c["ptz"].as_bool().unwrap_or(false),
+                        mount: c["mount"]
+                            .as_f64()
+                            .filter(|m| m.is_finite())
+                            .map(|m| m.rem_euclid(360.0))
+                            .unwrap_or(0.0),
+                        onvif_port: c["onvifPort"]
+                            .as_u64()
+                            .and_then(|p| u16::try_from(p).ok())
+                            .filter(|p| *p > 0)
+                            .unwrap_or(2020),
                     })
                 })
                 .collect()
@@ -361,6 +378,10 @@ pub fn router() -> Router {
             "/api/v1/cameras/{id}/video.mp4",
             get(crate::camvideo::video),
         )
+        .route(
+            "/api/v1/cameras/{id}/ptz",
+            get(crate::camptz::status).post(crate::camptz::command),
+        )
 }
 
 /// Elenco per la pagina Telecamere e per il Setup: mai utente né password, solo se ci sono.
@@ -385,6 +406,7 @@ async fn list() -> Json<Value> {
         .map(|c| {
             let (live, err, secs, viewers) = now.get(&c.id).cloned().unwrap_or_default();
             json!({ "id": c.id, "name": c.name, "host": c.host, "port": c.port, "quality": c.quality,
+                    "ptz": c.ptz, "mount": c.mount,
                     "login": crate::setup::camera_login(&c.id).is_some_and(|(u, _)| !u.is_empty()),
                     "state": if live { "live" } else if !err.is_empty() { "error" } else if now.contains_key(&c.id) { "starting" } else { "idle" },
                     "error": err, "since": secs, "viewers": viewers })
@@ -470,6 +492,7 @@ async fn snapshot(UrlPath(id): UrlPath<String>) -> Response {
 /// Il Setup ha cambiato le telecamere o una password: si riparte da capo.
 pub fn reset(id: Option<&str>) {
     crate::camvideo::reset(id);
+    crate::camptz::reset(id);
     workers(|w| {
         w.retain(|k, x| {
             let hit = id.is_none_or(|id| id == k);
