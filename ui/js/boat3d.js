@@ -421,6 +421,7 @@ export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky
     sh.quadraticCurveTo(-0.4, 5.8, -1.1, 1.9); sh.quadraticCurveTo(-3.2, 1.5, -5.2, 1.6);
     return new THREE.ShapeGeometry(sh, 20);
   })();
+  const ghostLight = new THREE.SphereGeometry(0.55, 12, 8);
   const ghostMast = new THREE.CylinderGeometry(0.07, 0.1, 13.4, 8).translate(0, 7.4, -0.6);
   const ghosts = new Map();
   const ghostGroup = new THREE.Group(); scene.add(ghostGroup);
@@ -431,6 +432,11 @@ export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky
     const g = new THREE.Group(), mat = ghostMat(0xcfe6ff);
     g.add(new THREE.Mesh(ghostHull, mat), new THREE.Mesh(ghostMast, mat));
     for (const geo of [ghostMain, ghostJib]) { const sail = new THREE.Mesh(geo, mat); sail.rotation.y = -Math.PI / 2; sail.position.z = -0.6; g.add(sail); }
+    // luci di via: verde a dritta e rossa a sinistra verso prua, bianca più chiara a poppa
+    for (const [col, x, z] of [[0x22ff66, 1.25, -3.9], [0xff2d2d, -1.25, -3.9], [0xfff8e8, 0, 5.2]]) {
+      const l = new THREE.Mesh(ghostLight, new THREE.MeshBasicMaterial({ color: col }));
+      l.position.set(x, 1.75, z); g.add(l);
+    }
     const label = textSprite('', '#dfeeff', 0.011); label.renderOrder = 2;
     const holder = new THREE.Group(); holder.add(g, label);
     ghostGroup.add(holder);
