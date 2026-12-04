@@ -111,6 +111,7 @@ if [ "$SERVICE" = navigate-core ] && { [ "${NAVIGATE_VISION:-}" = 1 ] || [ -e /d
   say "Riconoscimento oggetti (navigate-vision)"
   python3 -c 'import cv2, numpy' 2>/dev/null || sudo apt-get install -y python3-opencv python3-numpy
   sudo install -D -m 644 "$REPO/vision/navigate_vision.py" "$PREFIX/vision/navigate_vision.py"
+  getent passwd navigate-vision >/dev/null || sudo useradd --system --no-create-home --home-dir /var/lib/navigate-vision --shell /usr/sbin/nologin navigate-vision
   sed -e "s/@PORT@/$PORT/g" "$HERE/navigate-vision.service" | sudo tee /etc/systemd/system/navigate-vision.service >/dev/null
   sudo systemctl daemon-reload
   sudo systemctl enable navigate-vision.service
