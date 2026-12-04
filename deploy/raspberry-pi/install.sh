@@ -128,6 +128,7 @@ sudo systemctl enable --now navigate-aggiorna.path
 
 # Modalità dello schermo (fase 7): navigate-kiosk-modo produzione|desktop.
 sudo install -m 755 "$HERE/navigate-kiosk-modo.sh" /usr/local/sbin/navigate-kiosk-modo
+sudo install -m 755 "$HERE/navigate-attendi-schermo.sh" /usr/local/sbin/navigate-attendi-schermo
 sudo install -m 755 "$HERE/navigate-manutenzione.sh" /usr/local/sbin/navigate-manutenzione
 sudo install -D -m 644 -t /usr/local/share/navigate-core \
   "$HERE/navigate-kiosk.service" "$HERE/navigate-desktop.path" "$HERE/navigate-desktop.service"
