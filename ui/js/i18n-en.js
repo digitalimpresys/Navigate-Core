@@ -317,6 +317,7 @@ export const EN = {
 
   // ---------- Barche (messaggi LoRa) ----------
   'Barche vicine': 'Nearby boats',
+  'Barche LoRa': 'LoRa boats', 'Navi AIS': 'AIS ships', 'Nessuna nave AIS ricevuta': 'No AIS ships received', 'Per chiamarla usa il VHF di bordo': 'To call it use the onboard VHF', 'Nominativo': 'Call sign', 'Velocità': 'Speed', 'Rotta': 'Course', 'Prua': 'Heading', 'Distanza': 'Distance', 'Ultimo dato': 'Last report', 'Tipo': 'Type',
   'Tutte le barche': 'All boats',
   'messaggio a tutte le barche in portata': 'message to all boats in range',
   'posizione sconosciuta': 'position unknown',

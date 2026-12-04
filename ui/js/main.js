@@ -13,6 +13,7 @@ import { initOnScreenKeyboard } from './osk.js';
 import { initSafety } from './safety.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
+import { createAisView } from './aisview.js';
 import { createCamerasView } from './cameras.js';
 import { createLogbookView } from './logbook.js';
 import * as userdata from './userdata.js';
@@ -78,7 +79,7 @@ initKioskExit();
 initOnScreenKeyboard();
 
 // ---------- Dock / app ----------
-let routesView = null, anchorView = null, boatsView = null;
+let routesView = null, anchorView = null, boatsView = null, aisView = null;
 const camerasView = createCamerasView(document.querySelector('.view-cameras'));
 const logbookView = createLogbookView(document.querySelector('.view-logbook'), { coreBase: () => coreBase });
 function openApp(name) {
@@ -87,12 +88,25 @@ function openApp(name) {
   if (name === 'routes') routesView?.show();
   if (name === 'anchor') anchorView?.show();
   if (name === 'boats') boatsView?.show();
+  if (name === 'ais') aisView?.show();
   if (name === 'nav') realMap?.redraw();
   if (name === 'cameras') camerasView.show(); else camerasView.hide();
   if (name === 'logbook') logbookView.show(); else logbookView.hide();
 }
 document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => openApp(b.dataset.app)));
 if (params.get('app')) openApp(params.get('app'));
+
+// ---------- LoRa e AIS nel dock: solo le fonti accese in Setup → Traffico ----------
+async function trafficDock() {
+  let tr = null;
+  try { tr = (await (await fetch(`${coreBase}/api/v1/setup`, { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json()).traffic || {}; } catch { return; }
+  for (const [k, id] of [['lora', '#dock-lora'], ['ais', '#dock-ais']]) {
+    const off = tr[k] === false;
+    $(id).hidden = off;
+    if (off && $(id).classList.contains('active')) openApp('nav');
+  }
+}
+setInterval(() => { if (coreBase !== null && routesView) trafficDock(); }, 30000);
 
 // ---------- Orologio ----------
 const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }); };
@@ -345,6 +359,8 @@ startDataSource(store.apply, (st) => {
       coreBase: () => coreBase,
       onUnread: (n) => { const b = $('#boats-badge'); b.hidden = !n; b.textContent = n; },
     });
+    aisView = createAisView($('.view-ais'), { onCount: (n) => { const b = $('#ais-badge'); b.hidden = !n; b.textContent = n; } });
+    trafficDock();
   }
   coreChip = () => { const n2k = st.live && Number.isFinite(g('sys.n2k.simulator')); const txt = !st.live ? 'CORE OFFLINE' : st.simulator === true ? 'CORE · SIM' : n2k ? 'CORE · N2K SIM' : real ? 'CORE' : 'CORE · ?'; if (chip.textContent !== txt) chip.textContent = txt; chip.classList.toggle('live', st.live && real && !n2k); chip.classList.toggle('sim', st.live && (!real || n2k)); };
   coreChip();
