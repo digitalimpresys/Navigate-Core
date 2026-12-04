@@ -36,6 +36,13 @@ pio device monitor -b 115200
 Per un'altra scheda o altri piedini basta aggiungere un ambiente in `platformio.ini` con i
 propri `ESP32_CAN_TX_PIN` e `ESP32_CAN_RX_PIN`.
 
+## Stato del CAN
+
+Ogni 5 secondi, sotto i valori, il simulatore scrive una riga `CAN:` con lo stato del cavo:
+`ok`, `nessuno risponde` (nessuna scheda conferma i messaggi: fili CAN-H/CAN-L, GND comune,
+resistenze da 120 Ω), `errori sul cavo` o `BUS OFF`. Dopo un bus off riparte da solo (dalla
+0.2.0), senza staccare l'USB.
+
 ## Comandi dal monitor seriale
 
 | Comando | Effetto |

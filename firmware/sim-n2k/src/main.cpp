@@ -9,6 +9,7 @@
 // Si accende dal monitor seriale con il comando "pos on" (posizione inventata, vedi sotto).
 //
 // Comandi dal monitor seriale (115200): "pos on", "pos off", "calma", "vento", "stato".
+// Ogni 5 secondi scrive anche lo stato del CAN (errori, messaggi inviati, "bus off").
 // È un simulatore: non va collegato alla rete NMEA 2000 di una barca in navigazione.
 
 #include <Arduino.h>
@@ -55,7 +56,33 @@ static void step(double dt) {
   }
 }
 
-static void send(const tN2kMsg &m) { NMEA2000.SendMsg(m); }
+// Stato del controller CAN della ESP32 (SJA1000), letto dai registri: la libreria non lo dice.
+// Indirizzi dal manuale tecnico ESP32, capitolo TWAI: MODE, SR, RXERR, TXERR.
+static volatile uint32_t *const CAN_MODE = (volatile uint32_t *)0x3FF6B000;
+static volatile uint32_t *const CAN_SR = (volatile uint32_t *)0x3FF6B008;
+static volatile uint32_t *const CAN_RXERR = (volatile uint32_t *)0x3FF6B038;
+static volatile uint32_t *const CAN_TXERR = (volatile uint32_t *)0x3FF6B03C;
+static unsigned long sentOk = 0, sentFail = 0, busOffs = 0;
+
+static void send(const tN2kMsg &m) { if (NMEA2000.SendMsg(m)) sentOk++; else sentFail++; }
+
+static const char *canState() {
+  const uint32_t sr = *CAN_SR, tec = *CAN_TXERR & 0xFF;
+  if (sr & 0x80) return "BUS OFF (spento per troppi errori)";
+  if (tec >= 128) return "nessuno risponde (controlla CAN-H/CAN-L, GND comune, 120 ohm)";
+  if (sr & 0x40) return "errori sul cavo";
+  return "ok";
+}
+
+// Dopo un "bus off" il controller si ferma e non riparte da solo: lo si rimette in marcia
+// togliendo il bit di reset (riparte dopo 128 silenzi sul cavo). Prima serviva staccare l'USB.
+static void canWatch() {
+  if ((*CAN_SR & 0x80) && (*CAN_MODE & 0x01)) {
+    busOffs++;
+    Serial.println("CAN: bus off, riparto");
+    *CAN_MODE &= ~0x01u;
+  }
+}
 
 static void fast() {   // 10 volte al secondo
   tN2kMsg m;
@@ -80,6 +107,8 @@ static void status() {
   double awa, aws; apparent(awa, aws);
   Serial.printf("prua %03.0f  STW %.1f kn  vento app. %03.0f/%.1f kn  fondale %.1f m  posizione %s\n",
                 hdgDeg, stwKn, awa, aws, depthM, sendPos ? "accesa (inventata)" : "spenta");
+  Serial.printf("CAN: %s  errori tx %u rx %u  messaggi inviati %lu, non inviati %lu, bus off %lu\n",
+                canState(), (unsigned)(*CAN_TXERR & 0xFF), (unsigned)(*CAN_RXERR & 0xFF), sentOk, sentFail, busOffs);
 }
 
 static void commands() {
@@ -101,7 +130,7 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println("\nSimulatore NMEA 2000 di Navigate Core (solo per prove a banco)");
-  NMEA2000.SetProductInformation("00000001", PRODUCT_CODE, "SIMULATORE N2K", "0.1.0", "Navigate Core SIM");
+  NMEA2000.SetProductInformation("00000001", PRODUCT_CODE, "SIMULATORE N2K", "0.2.0", "Navigate Core SIM");
   // dispositivo di classe 75 (sensori), funzione 130 (atmosfera/vento), codice costruttore di prova
   NMEA2000.SetDeviceInformation(1, 130, 75, 2046);
   NMEA2000.SetMode(tNMEA2000::N2km_NodeOnly, 35);
@@ -123,5 +152,6 @@ void loop() {
   static unsigned long tInfo = 0;
   if (now - tInfo >= 2000) { tInfo = now; NMEA2000.SendProductInformation(); }
   commands();
+  canWatch();
   NMEA2000.ParseMessages();
 }
