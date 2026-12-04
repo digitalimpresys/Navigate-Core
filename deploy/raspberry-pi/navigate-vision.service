@@ -1,0 +1,20 @@
+[Unit]
+Description=Navigate Vision - riconoscimento oggetti delle telecamere con l'acceleratore Hailo
+After=navigate-core.service
+Wants=navigate-core.service
+
+[Service]
+# Parla solo con il core (immagini e oggetti trovati); la password delle telecamere non la vede.
+ExecStart=/usr/bin/python3 /opt/navigate-core/vision/navigate_vision.py --core http://127.0.0.1:@PORT@ --models /var/lib/navigate-vision/models
+DynamicUser=yes
+# Modelli nostri (.hef + .json) in /var/lib/navigate-vision/models.
+StateDirectory=navigate-vision
+Restart=always
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -306,6 +306,7 @@ const camerasPage = initCameras({
   get: () => cameras,
   dirty: () => markDirty('cameras'),
   api: (method, path, body) => api(method, path, body),
+  confirm: (text, ok) => confirmBox(text, ok),
   msg: (text, cls) => msg('cameras', text, cls),
 });
 $('[data-save="cameras"]').addEventListener('click', async () => {

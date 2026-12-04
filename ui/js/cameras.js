@@ -36,9 +36,85 @@ export function createCamerasView(root) {
         <span class="cam-msg">${esc(stateText(c))}</span>
         <span class="cam-tag">${c.quality === 'high' ? 'HD' : ''}</span>
         ${c.ptz ? ptzHtml(c) : ''}
+        <div class="cam-boxes" aria-hidden="true"></div>
+        <span class="cam-det"></span>
+        <div class="cam-tools${c.ptz ? ' with-cone' : ''}">
+          ${c.detect ? `<button class="cam-tool ${opt.boxes ? 'on' : ''}" data-tool="boxes">${esc(t('Riconoscimento'))}</button>` : ''}
+          <button class="cam-tool ${opt.night ? 'on' : ''}" data-tool="night">${esc(t('Vista notte'))}</button>
+          <button class="cam-tool rec ${c.recording ? 'on' : ''}" data-tool="rec">${esc(recText(c))}</button>
+        </div>
       </div>`).join('');
+    grid.classList.toggle('night-view', opt.night);
     for (const el of grid.querySelectorAll('.cam[data-id]')) play(el);
     for (const c of shown) if (c.ptz) ptzStatus(c.id);
+    objPoll();
+  }
+
+  // ---- Riconoscimento (servizio navigate-vision con l'Hailo): riquadri sopra il video, rossi per
+  // quello che conta in mare. Vista notte: più luce e contrasto, solo sullo schermo. Registra: un
+  // fotogramma al secondo per addestrare il modello (Setup → Telecamere → Registrazioni).
+  const opt = (() => { try { return { boxes: true, night: false, ...JSON.parse(localStorage.getItem('navigate.cams') || '{}') }; } catch { return { boxes: true, night: false }; } })();
+  const saveOpt = () => { try { localStorage.setItem('navigate.cams', JSON.stringify(opt)); } catch { /* niente */ } };
+  function recText(c) {
+    if (!c.recording) return `● ${t('Registra')}`;
+    const s = c.recording.frames || 0;
+    return `■ ${t('Ferma')} ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+  const objs = new Map(); // id → ultima risposta
+  let objTimer = null;
+  function drawBoxes(el) {
+    const box = el.querySelector('.cam-boxes'); if (!box) return;
+    const j = objs.get(el.dataset.id);
+    const media = [...el.querySelectorAll('.cam-live')].find((m) => !m.hidden);
+    const nw = media?.videoWidth || media?.naturalWidth, nh = media?.videoHeight || media?.naturalHeight;
+    if (!opt.boxes || !j?.objects?.length || !nw || !nh) { box.innerHTML = ''; return; }
+    const W = el.clientWidth, H = el.clientHeight, k = Math.min(W / nw, H / nh);
+    const ox = (W - nw * k) / 2, oy = (H - nh * k) / 2;
+    box.innerHTML = j.objects.map((o) => {
+      const [x0, y0, x1, y1] = o.box;
+      return `<div class="cam-obj ${o.important ? 'imp' : ''}" style="left:${ox + x0 * nw * k}px;top:${oy + y0 * nh * k}px;width:${(x1 - x0) * nw * k}px;height:${(y1 - y0) * nh * k}px"><span>${esc(o.name || o.label)} ${Math.round(o.score * 100)}%</span></div>`;
+    }).join('');
+  }
+  function detText(c, j) {
+    if (!j) return '';
+    if (!j.vision) return t('riconoscimento: servizio non attivo');
+    if (j.error) return `${t('riconoscimento')}: ${j.error}`;
+    if (!opt.boxes) return '';
+    const n = j.objects?.length || 0;
+    return `${n ? `${n} ${n === 1 ? t('oggetto') : t('oggetti')}` : t('nessun oggetto')}${j.model ? ` · ${j.model}` : ''}`;
+  }
+  async function objPoll() {
+    clearTimeout(objTimer);
+    if (!on) return;
+    const shown = [...grid.querySelectorAll('.cam[data-id]')];
+    await Promise.all(shown.map(async (el) => {
+      const c = cams.find((x) => x.id === el.dataset.id);
+      if (!c?.detect) return;
+      try { objs.set(c.id, await (await fetch(`/api/v1/cameras/${encodeURIComponent(c.id)}/objects`, { cache: 'no-store' })).json()); } catch { objs.delete(c.id); }
+      drawBoxes(el);
+      const d = el.querySelector('.cam-det'); if (d) d.textContent = detText(c, objs.get(c.id));
+    }));
+    if (on && shown.length) objTimer = setTimeout(objPoll, 400);
+  }
+  addEventListener('resize', () => { for (const el of grid.querySelectorAll('.cam[data-id]')) drawBoxes(el); });
+  async function tool(el, k) {
+    const id = el.dataset.id, c = cams.find((x) => x.id === id);
+    if (k === 'boxes' || k === 'night') {
+      opt[k] = !opt[k]; saveOpt();
+      for (const b of grid.querySelectorAll(`[data-tool="${k}"]`)) b.classList.toggle('on', opt[k]);
+      grid.classList.toggle('night-view', opt.night);
+      for (const x of grid.querySelectorAll('.cam[data-id]')) drawBoxes(x);
+      return;
+    }
+    if (k === 'rec' && c) {
+      try {
+        const r = await fetch(`/api/v1/cameras/${encodeURIComponent(id)}/record`, ptzBody({ on: !c.recording }));
+        const j = await r.json();
+        if (!r.ok) { ptzMsg(id, j.error || `${t('errore')} ${r.status}`); return; }
+        c.recording = j.recording;
+      } catch { ptzMsg(id, t('Raspberry non raggiungibile')); return; }
+      const b = el.querySelector('[data-tool="rec"]'); b.textContent = recText(c); b.classList.toggle('on', !!c.recording);
+    }
   }
   // Il flusso si legge con fetch (e non con <img src>): così cambiando pagina si chiude davvero
   // la connessione e il core spegne ffmpeg. Ogni immagine del flusso multipart va nell'<img>.
@@ -147,6 +223,8 @@ export function createCamerasView(root) {
     for (const c of cams) {
       const el = grid.querySelector(`.cam[data-id="${CSS.escape(c.id)}"] .cam-msg`);
       if (el) el.textContent = stateText(c);
+      const rb = grid.querySelector(`.cam[data-id="${CSS.escape(c.id)}"] [data-tool="rec"]`);
+      if (rb) { rb.textContent = recText(c); rb.classList.toggle('on', !!c.recording); }
     }
     timer = setTimeout(poll, 5000);
   }
@@ -225,12 +303,14 @@ export function createCamerasView(root) {
       if (ok) { ptzMsg(id, ''); setTimeout(() => ptzStatus(id), 2500); setTimeout(() => ptzStatus(id), 6000); }
       return;
     }
-    if (e.target.closest('.cam-ptz, .cam-presets, .cam-cone')) return;
+    const tb = e.target.closest('[data-tool]');
+    if (tb) { tool(tb.closest('.cam[data-id]'), tb.dataset.tool); return; }
+    if (e.target.closest('.cam-ptz, .cam-presets, .cam-cone, .cam-tools')) return;
     const el = e.target.closest('.cam[data-id]'); if (!el) return;
     big = big ? null : el.dataset.id; stopAll(); render();
   });
   return {
     async show() { on = true; noVideo.clear(); await load(); if (on) { render(); clearTimeout(timer); timer = setTimeout(poll, 5000); } },
-    hide() { on = false; holdStop(); clearTimeout(timer); stopAll(); presetsShown.clear(); grid.innerHTML = ''; },
+    hide() { on = false; holdStop(); clearTimeout(timer); clearTimeout(objTimer); stopAll(); presetsShown.clear(); objs.clear(); grid.innerHTML = ''; },
   };
 }

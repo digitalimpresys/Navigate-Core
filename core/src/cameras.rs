@@ -41,9 +41,11 @@ pub struct Cam {
     pub mount: f64,
     /// Porta ONVIF (Tapo: 2020).
     pub onvif_port: u16,
+    /// Riconoscimento oggetti acceso (servizio navigate-vision, vedi `camvision`).
+    pub detect: bool,
 }
 
-type Frame = Option<Arc<Bytes>>;
+pub(crate) type Frame = Option<Arc<Bytes>>;
 
 struct Worker {
     cam: Cam,
@@ -133,6 +135,7 @@ pub fn parse(section: &Value) -> Vec<Cam> {
                             .and_then(|p| u16::try_from(p).ok())
                             .filter(|p| *p > 0)
                             .unwrap_or(2020),
+                        detect: c["detect"].as_bool().unwrap_or(false),
                     })
                 })
                 .collect()
@@ -224,7 +227,7 @@ pub fn split_jpegs(buf: &mut Vec<u8>) -> Vec<Vec<u8>> {
 }
 
 /// Il canale delle immagini di una telecamera: avvia ffmpeg se non sta già girando.
-fn subscribe(c: &Cam) -> watch::Receiver<Frame> {
+pub(crate) fn subscribe(c: &Cam) -> watch::Receiver<Frame> {
     workers(|w| {
         if let Some(x) = w.get(&c.id).filter(|x| x.cam == *c) {
             return x.tx.subscribe();
@@ -406,13 +409,18 @@ async fn list() -> Json<Value> {
         .map(|c| {
             let (live, err, secs, viewers) = now.get(&c.id).cloned().unwrap_or_default();
             json!({ "id": c.id, "name": c.name, "host": c.host, "port": c.port, "quality": c.quality,
-                    "ptz": c.ptz, "mount": c.mount,
+                    "ptz": c.ptz, "mount": c.mount, "detect": c.detect,
+                    "recording": crate::camvision::recording_of(&c.id),
                     "login": crate::setup::camera_login(&c.id).is_some_and(|(u, _)| !u.is_empty()),
                     "state": if live { "live" } else if !err.is_empty() { "error" } else if now.contains_key(&c.id) { "starting" } else { "idle" },
                     "error": err, "since": secs, "viewers": viewers })
         })
         .collect();
     Json(json!({ "ffmpeg": ffmpeg_ok(), "cameras": list }))
+}
+
+pub(crate) fn all() -> Vec<Cam> {
+    cams()
 }
 
 pub(crate) fn find(id: &str) -> Option<Cam> {

@@ -845,6 +845,15 @@ export const EN = {
   'Centro': 'Centre',
   'errore': 'error',
   'Raspberry non raggiungibile': 'Raspberry not reachable',
+  // riconoscimento telecamere
+  'Riconoscimento': 'Detection',
+  'Vista notte': 'Night view',
+  'Registra': 'Record',
+  'riconoscimento: servizio non attivo': 'detection: service not running',
+  'riconoscimento': 'detection',
+  'oggetto': 'object',
+  'oggetti': 'objects',
+  'nessun oggetto': 'no objects',
 };
 
 // Testi con valori: [espressione, sostituzione]. Si provano solo se il testo esatto manca.

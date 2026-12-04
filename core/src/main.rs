@@ -11,6 +11,7 @@ mod bus;
 mod cameras;
 mod camptz;
 mod camvideo;
+mod camvision;
 mod config;
 mod derived;
 mod imu;
@@ -160,6 +161,7 @@ async fn main() {
     lora::spawn_node_task(bus.clone(), node.clone());
     imu::init(data_dir.as_ref());
     setup::init(data_dir.as_ref());
+    camvision::init(data_dir.as_ref());
     imupair::init(data_dir.as_ref());
     imupair::spawn();
     ble::spawn(bus.clone());
@@ -243,6 +245,7 @@ async fn main() {
         .merge(navplotter_api::router(nav))
         .merge(maps::router())
         .merge(cameras::router())
+        .merge(camvision::router())
         .merge(logbook::router(logbook))
         .merge(ais::router())
         .merge(routesim::router(onboard_app.clone()))

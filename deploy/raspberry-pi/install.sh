@@ -104,6 +104,22 @@ sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE.service"
 sudo systemctl restart "$SERVICE.service"
 
+# --- 2c. Riconoscimento oggetti delle telecamere (acceleratore Hailo) -------
+# Solo dove c'è un Hailo (/dev/hailo0) o se chiesto con NAVIGATE_VISION=1. Il software dell'Hailo
+# (sudo apt install hailo-all) si installa a parte: senza, il servizio resta acceso e lo dice.
+if [ "$SERVICE" = navigate-core ] && { [ "${NAVIGATE_VISION:-}" = 1 ] || [ -e /dev/hailo0 ]; }; then
+  say "Riconoscimento oggetti (navigate-vision)"
+  python3 -c 'import cv2, numpy' 2>/dev/null || sudo apt-get install -y python3-opencv python3-numpy
+  sudo install -D -m 644 "$REPO/vision/navigate_vision.py" "$PREFIX/vision/navigate_vision.py"
+  sed -e "s/@PORT@/$PORT/g" "$HERE/navigate-vision.service" | sudo tee /etc/systemd/system/navigate-vision.service >/dev/null
+  sudo systemctl daemon-reload
+  sudo systemctl enable navigate-vision.service
+  sudo systemctl restart navigate-vision.service
+  [ -e /dev/hailo0 ] || echo "Nessun Hailo trovato (/dev/hailo0): il riconoscimento partirà quando ci sarà."
+  python3 -c 'import hailo_platform' 2>/dev/null || echo "Manca il software dell'Hailo: sudo apt install hailo-all"
+  echo "Modelli nostri (.hef + .json): /var/lib/navigate-vision/models"
+fi
+
 # --- 3. Accesso automatico e schermo sempre acceso ------------------------
 if command -v raspi-config >/dev/null; then
   say "Accesso automatico al desktop e schermo sempre acceso"

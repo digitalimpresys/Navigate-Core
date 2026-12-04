@@ -40,7 +40,10 @@ export function initCameras(io) {
         <div class="cam-row">
           <label class="su-field cam-mount"><span>Angolo di installazione</span><input data-k="mount" data-num="1" type="number" inputmode="numeric" min="0" max="359" step="1" value="${Math.round(c.mount || 0)}"></label>
           <span class="su-note muted cam-mount-help">Dove guarda la telecamera (al centro, se ha il brandeggio), in gradi dalla prua: 0° prua, 90° dritta, 180° poppa, 270° sinistra.</span>
-          <label class="su-check cam-ptz-check"><input data-k="ptz" type="checkbox" ${c.ptz ? 'checked' : ''}> <span>Ha il brandeggio (si può girare)</span></label>
+          <span class="cam-checks">
+            <label class="su-check cam-ptz-check"><input data-k="ptz" type="checkbox" ${c.ptz ? 'checked' : ''}> <span>Ha il brandeggio (si può girare)</span></label>
+            <label class="su-check cam-ptz-check"><input data-k="detect" type="checkbox" ${c.detect ? 'checked' : ''}> <span>Riconoscimento oggetti (Hailo)</span></label>
+          </span>
         </div>
         <div class="cam-row">
           <label class="su-field"><span>Utente della telecamera</span><input data-login="user" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="64" placeholder="${saved.has(c.id) ? 'non cambiato' : 'prima salva la telecamera'}" ${saved.has(c.id) ? '' : 'disabled'}></label>
@@ -67,6 +70,23 @@ export function initCameras(io) {
   async function refresh() {
     try { const r = await io.api('GET', '/api/v1/cameras'); st = r.ok ? r.json : null; } catch { st = null; }
     paint();
+    recs();
+  }
+  // Registrazioni per l'addestramento: elenco, scarica (zip dei fotogrammi), elimina.
+  async function recs() {
+    const el = $('#cam-recs'); if (!el) return;
+    let j = null;
+    try { const r = await io.api('GET', '/api/v1/recordings'); j = r.ok ? r.json : null; } catch { /* niente */ }
+    const l = j?.recordings || [];
+    el.innerHTML = (l.length ? l.map((r) => `
+      <div class="cam-rec-row">
+        <span><b>${esc(r.name)}</b> · ${r.frames} fotogrammi · ${String(r.mb).replace('.', ',')} MB${r.recording ? ' · <span class="warn">in corso</span>' : ''}</span>
+        <span class="cam-actions">
+          <a class="set-btn" href="/api/v1/recordings/${encodeURIComponent(r.name)}.zip" download>Scarica</a>
+          <button class="set-btn danger" data-rec-del="${esc(r.name)}" ${r.recording ? 'disabled' : ''}>Elimina</button>
+        </span>
+      </div>`).join('') : '<p class="muted su-note">Nessuna registrazione.</p>')
+      + (j?.free_mb != null ? `<p class="muted-s">Liberi sul Raspberry: ${(j.free_mb / 1024).toFixed(1).replace('.', ',')} GB</p>` : '');
   }
 
   root.addEventListener('input', (e) => {
@@ -79,9 +99,15 @@ export function initCameras(io) {
   });
   root.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.recDel) {
+      if (!(await io.confirm(`Eliminare la registrazione ${b.dataset.recDel}? I fotogrammi si perdono.`, "Elimina"))) return;
+      const r = await io.api('DELETE', `/api/v1/recordings/${encodeURIComponent(b.dataset.recDel)}`).catch(() => null);
+      io.msg(r?.ok ? 'Registrazione eliminata' : (r?.json?.error || 'Non eliminata'), r?.ok ? 'good' : 'bad');
+      recs(); return;
+    }
     if (b.id === 'cam-add') {
       const l = io.get().list, name = l.length ? `Telecamera ${l.length + 1}` : 'Prua';
-      l.push({ id: '', name, host: '', port: 554, quality: 'low', mount: l.length ? 180 : 0, ptz: false });
+      l.push({ id: '', name, host: '', port: 554, quality: 'low', mount: l.length ? 180 : 0, ptz: false, detect: false });
       io.dirty(); render(); return;
     }
     const card = b.closest('[data-i]'); if (!card) return;

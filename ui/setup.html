@@ -262,6 +262,12 @@
             <div id="cam-list"></div>
             <button class="set-btn" id="cam-add">+ Aggiungi telecamera</button>
             <p class="muted su-note">Telecamere IP sulla rete di bordo, lette dal Raspberry in RTSP senza cloud. Per le Tapo: nell'app Tapo, Telecamera → Impostazioni → Impostazioni avanzate → "Account telecamera", crea un utente e una password solo per la telecamera (non quelli del tuo account Tapo) e scrivili qui. Restano solo sul Raspberry e non si rivedono più. "Leggera" usa meno rete e meno Raspberry: va bene per guardare; "Alta" è la piena risoluzione.</p>
+            <div class="su-card cam-rec-card">
+              <div class="pw-step"><span class="pw-n">AI</span><span>Riconoscimento e registrazioni</span></div>
+              <p class="muted-s mp-sub">Con "Riconoscimento oggetti" acceso, il servizio navigate-vision guarda la telecamera con l'acceleratore Hailo e la pagina Telecamere disegna i riquadri: barche e persone in rosso. Il modello si prende da <code>/var/lib/navigate-vision/models</code> (il vostro .hef con il suo .json), altrimenti quello standard dell'Hailo. È un aiuto a vedere, non un sistema di sicurezza.</p>
+              <p class="muted-s mp-sub">Le registrazioni (tasto Registra nella pagina Telecamere, un fotogramma al secondo, al massimo un'ora) servono ad addestrare il modello: si scaricano qui e si etichettano come in <code>training/README.md</code>.</p>
+              <div id="cam-recs"></div>
+            </div>
           </div>
 
           <!-- Mappe -->

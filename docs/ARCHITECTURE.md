@@ -364,6 +364,18 @@ Il giornale aiuta, ma non sostituisce quello di carta richiesto a bordo.
   `POST` con `move` (velocità, la telecamera si ferma da sola dopo 1 s), `stop`, `home`, `preset`.
   Nella pagina: frecce da tenere premute, "Centro", le posizioni salvate e una barchetta con il
   cono di dove guarda.
+- **Riconoscimento oggetti (fatto, `core/src/camvision.rs` + `vision/navigate_vision.py`):** portato da
+  NavPlotter Linux ma autonomo. Un servizio a parte, `navigate-vision` (Python, acceleratore Hailo-8 con
+  YOLO + NMS), chiede al core le telecamere con "Riconoscimento oggetti" acceso nel Setup, ne legge le immagini da
+  `/live` (senza password) e rimanda gli oggetti con `POST /api/v1/cameras/{id}/objects` (accettato solo dal
+  Raspberry stesso). Modello: il `.hef` più nuovo in `/var/lib/navigate-vision/models` con il suo `.json`
+  di classi, altrimenti quello standard di hailo-models (COCO). La pagina disegna i riquadri sopra il video
+  (rossi le classi "important"), con i tasti Riconoscimento, Vista notte (solo filtro sullo schermo) e
+  Registra. Diviso così, il riconoscimento può passare su un'altra macchina (architettura a due macchine).
+  È un aiuto a vedere, non un sistema di sicurezza.
+- **Registrazioni per l'addestramento:** un fotogramma al secondo in `<dati>/recordings/` (al massimo
+  un'ora, si ferma sotto i 500 MB liberi), elenco, zip ed eliminazione in Setup → Telecamere. Il percorso
+  di addestramento (etichette, Colab, compilazione per Hailo) è in `training/README.md`.
 - Snapshot periodici salvati nel logbook (opzionale), registrazione su evento allarme.
 - Qui prenderemo spunto da NavPlotter Linux per layout e interazioni.
 

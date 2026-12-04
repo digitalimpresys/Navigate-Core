@@ -347,3 +347,7 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 @media (max-width: 760px) { .cam-row { grid-template-columns: 1fr; } }
 .cam-card { padding: 16px; }
 .cam-mount-help { align-self: center; margin: 0; font-size: 13px; }
+.cam-checks { display: flex; flex-direction: column; gap: 2px; }
+.cam-rec-card { margin-top: 14px; padding: 16px; }
+.cam-rec-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.cam-rec-row a.set-btn { text-decoration: none; display: inline-flex; align-items: center; color: inherit; }
