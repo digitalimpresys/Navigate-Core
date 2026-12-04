@@ -51,6 +51,43 @@ function fmtNm(m) {
 }
 
 /** Due righe di testo su un fondo scuro, così si leggono anche sopra le vele. */
+// Barca a vela "fantasma" in 2D (come quelle della Home): (x, y) = linea di galleggiamento al
+// centro, s = altezza dell'albero sullo schermo, rel = direzione rispetto alla nostra prua.
+function ghost2d(c, x, y, s, rel, col, alpha) {
+  const side = Math.sin(rel), dir = side >= 0 ? 1 : -1;
+  const L = s * (0.28 + 0.5 * Math.abs(side)), H = s * 0.13;
+  const X = (v) => x + dir * v;
+  c.save();
+  c.globalAlpha = alpha; c.fillStyle = col; c.strokeStyle = col; c.lineJoin = 'round'; c.lineCap = 'round';
+  // scafo con prua e poppa arrotondate
+  c.beginPath();
+  c.moveTo(X(-0.5 * L), y - 0.3 * H);
+  c.quadraticCurveTo(X(0), y - 0.42 * H, X(0.5 * L), y - 0.55 * H);
+  c.quadraticCurveTo(X(0.46 * L), y + 0.45 * H, X(0.18 * L), y + 0.55 * H);
+  c.lineTo(X(-0.38 * L), y + 0.5 * H);
+  c.quadraticCurveTo(X(-0.52 * L), y + 0.42 * H, X(-0.5 * L), y - 0.3 * H);
+  c.fill();
+  // albero
+  const mx = X(0.06 * L), top = y - s;
+  c.lineWidth = Math.max(1, s * 0.025);
+  c.beginPath(); c.moveTo(mx, y - 0.4 * H); c.lineTo(mx, top); c.stroke();
+  // randa con la balumina curva e fiocco
+  const sw = Math.max(L * 0.42, s * 0.1);
+  c.globalAlpha = alpha * 0.75;
+  c.beginPath();
+  c.moveTo(mx, top + s * 0.04); c.lineTo(mx, y - 0.6 * H - s * 0.04);
+  c.quadraticCurveTo(mx - dir * sw * 0.5, y - 0.75 * H - s * 0.06, mx - dir * sw, y - 0.7 * H - s * 0.07);
+  c.quadraticCurveTo(mx - dir * sw * 0.55, y - s * 0.5, mx, top + s * 0.04);
+  c.fill();
+  c.beginPath();
+  c.moveTo(mx + dir * s * 0.015, top + s * 0.14);
+  c.lineTo(X(0.47 * L), y - 0.6 * H);
+  c.quadraticCurveTo(mx + dir * sw * 0.35, y - 0.65 * H - s * 0.02, mx + dir * s * 0.03, y - 0.65 * H - s * 0.05);
+  c.quadraticCurveTo(mx + dir * sw * 0.3, y - s * 0.45, mx + dir * s * 0.015, top + s * 0.14);
+  c.fill();
+  c.restore();
+}
+
 function labelBox(c, x, y, l1, l2, kind, align = 'center', size1 = 12) {
   c.font = `${size1}px system-ui`; const w1 = c.measureText(l1).width;
   c.font = '11px system-ui'; const w2 = c.measureText(l2).width;
@@ -145,15 +182,18 @@ export function createHighway(el) {
   }
   const AHEAD = 2 * NM;  // quanto si vede davanti
   const CAM = 0.35 * NM; // la "macchina fotografica" sta dietro la barca
-  const HALF = 0.3 * NM; // metà larghezza della strada vicino a noi
-  const LANE = 0.05 * NM; // metà della nostra corsia
+  // Scala di lato: le linee tratteggiate stanno a 100 m per parte (corsia di 200 m, scelta di
+  // Gianni), abbastanza larghe che una barca a 50 m di lato resti fuori dalla nostra sagoma.
+  const EDGE = 100;       // linee tratteggiate: metri per lato
+  const HALF = EDGE / 0.8; // metà larghezza della strada vicino a noi
+  const LANE = EDGE;      // metà della nostra corsia
   let data = null;
   // Senso di movimento, come nella Bussola: tratteggi e increspature dell'acqua scorrono verso di
   // noi tanto più in fretta quanto più va la barca (velocità esagerata, solo per l'effetto).
   const FLOW = 15;                // m/s sullo schermo per ogni nodo
   const DASH = 0.1 * NM;          // passo dei tratteggi laterali
   const NEAR = -CAM * 0.5;        // punto più vicino disegnato
-  const ripples = Array.from({ length: 42 }, () => ({ f: NEAR + Math.random() * (AHEAD - NEAR), s: (Math.random() * 2 - 1) * HALF * 1.6, k: 0.6 + Math.random() * 0.8 }));
+  const ripples = Array.from({ length: 42 }, () => ({ f: NEAR + Math.random() * (AHEAD - NEAR), s: (Math.random() * 2 - 1) * HALF * 4, k: 0.6 + Math.random() * 0.8 }));
   let travel = 0, lastT = 0, moveTimer = 0;
 
   function draw() {
@@ -166,7 +206,7 @@ export function createHighway(el) {
     travel = (travel + step) % DASH;
     for (const r of ripples) {
       r.f -= step;
-      if (r.f < NEAR) { r.f += AHEAD - NEAR; r.s = (Math.random() * 2 - 1) * HALF * 1.6; }
+      if (r.f < NEAR) { r.f += AHEAD - NEAR; r.s = (Math.random() * 2 - 1) * HALF * 4; }
     }
     let { c, w, h } = fitCanvas(cv);
     c.clearRect(0, 0, w, h);
@@ -208,7 +248,6 @@ export function createHighway(el) {
     c.fill();
     // solo le due linee tratteggiate (in prospettiva, scorrono con la velocità);
     // le distanze stanno lungo quella di destra
-    const EDGE = HALF * 0.8;
     c.strokeStyle = `rgba(${ink},${Math.min(1, 0.3 * inkK)})`;
     for (const sd of [-EDGE, EDGE]) {
       for (let f = NEAR - travel; f < AHEAD; f += DASH) {
@@ -282,20 +321,11 @@ export function createHighway(el) {
       // ombra sull'acqua
       c.fillStyle = 'rgba(0,0,0,.35)';
       c.beginPath(); c.ellipse(x, y + s * 0.05, s * 0.6, s * 0.2, 0, 0, Math.PI * 2); c.fill();
-      // scafo visto dall'alto e schiacciato dalla prospettiva: la prua dice dove va rispetto a noi
+      // barca "fantasma" come nella Home: scafo e vele morbidi, semitrasparenti; di fianco è
+      // lunga, di prua o di poppa stretta, con la prua dal lato dove va rispetto a noi
       const rel = (t.cog ?? 0) - hdg;
-      c.save(); c.translate(x, y - s * 0.1); c.scale(1, 0.45);
-      c.fillStyle = th.col; c.globalAlpha = t.sim ? 0.7 : 1;
-      c.beginPath();
-      if (still(t)) c.arc(0, 0, s * 0.3, 0, Math.PI * 2);
-      else {
-        c.rotate(rel);
-        const L = s * 0.55, B = s * 0.2;
-        c.moveTo(0, -L); c.quadraticCurveTo(B * 1.2, -L * 0.2, B, L * 0.8); c.lineTo(-B, L * 0.8); c.quadraticCurveTo(-B * 1.2, -L * 0.2, 0, -L);
-      }
-      c.fill();
-      c.restore();
-      const ly = Math.max(hz + 14, y - s * 0.45 - 16);
+      ghost2d(c, x, y, s, still(t) ? Math.PI / 2 : rel, th.col, t.sim ? 0.35 : 0.55);
+      const ly = Math.max(hz + 14, y - s * 1.05 - 8);
       labelBox(c, x, ly, `${tname(t)}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.kind, 'center', Math.round(Math.max(11, Math.min(15, s * 0.3))));
     }
     // barche fuori dai lati: freccia sul bordo con nome e distanza, senza sovrapporle

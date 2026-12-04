@@ -75,7 +75,7 @@ export function createAnchorView(root, { mapEl, coreBase }) {
     if (!a) fitted = null;
     const alarm = store.get('alarm.anchor');
     map.update({
-      own: p ? { lat: p.lat, lon: p.lon, heading: store.get('nav.heading'), cog: store.get('nav.cog'), sog: store.get('nav.sog') } : null,
+      own: p ? { lat: p.lat, lon: p.lon, heading: store.get('nav.heading') ?? store.get('nav.headingMagnetic'), cog: store.get('nav.cog'), sog: store.get('nav.sog') } : null,
       anchor: a ? { lat: a.lat, lon: a.lon, radius: store.get('anchor.radius') ?? 40, alarm: !!alarm } : null,
       track: swing, showTrack: true,
       targets: store.get('ais.targets') || [],
