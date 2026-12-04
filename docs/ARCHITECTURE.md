@@ -471,4 +471,18 @@ navigate-core/
 | **6** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout |
 | **7** | Integrazioni: autopilota (con conferma), meteo GRIB, polari e laylines | Da definire |
 
-Ogni fase si chiude con una prova a bordo (o con un simulatore NMEA che riproduce log reali).
+| **8** | **Prove a bordo** di tutto quanto fatto nelle fasi precedenti (decisione di Gianni, 4 dic 2026) | Elenco qui sotto, spuntato in barca |
+
+Le fasi 1–7 si chiudono a banco: con simulatori (NMEA 0183, NMEA 2000, AIS, schede finte) e con
+l'hardware disponibile in casa. Tutte le prove in barca sono raccolte nella fase 8:
+
+- Sensori di bordo NMEA 0183 e GPS reale (fase 1).
+- Rete NMEA 2000 vera con il convertitore Raymarine SeaTalk 1 → SeaTalk ng: vento, velocità,
+  profondità (fase 2); AIS QK-A026+ sulla dorsale.
+- Bluetooth vero: Victron (chiavi da VictronConnect), BM6, LiTime.
+- Giroscopio montato a bordo: Setup → Giroscopio → prova, poi "Verificato".
+- Estensione modbus16relays e uscite 8DI8DO collegate alle utenze vere.
+- Navigazione su rotta con DTW/BTW/ETA/XTE (fase 3).
+- Telecamere montate in barca, anche più di una insieme (fase 4).
+- Allarme ancora in rada e allarmi di fondale, batteria e AIS (fase 5).
+- Kiosk: accensione e blackout con l'impianto di bordo (fase 6).
