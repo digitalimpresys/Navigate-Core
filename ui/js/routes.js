@@ -3,7 +3,7 @@
 // passaggio al waypoint successivo. Questa vista modifica solo l'elenco e la scelta.
 
 import * as store from './store.js';
-import { createMap, TILE_SOURCES } from './map.js';
+import { createMap, TILE_SOURCES, LAYERS, layerOn, layerAvailable, setLayer } from './map.js';
 import * as userdata from './userdata.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -32,7 +32,7 @@ export function createRoutesView(root, { mapEl }) {
   const EMPTY = { wps: [], routes: [], dest: null, route: null, leg: null, nextId: 1, nextRouteId: 1 };
   let ud = userdata.get() || EMPTY;
   userdata.onChange((d) => { ud = d; if (root.classList.contains('active') && !panel.contains(document.activeElement)) render(); });
-  let tab = 'wp', editRoute = null, adding = false;
+  let tab = 'wp', editRoute = null, adding = false, splitHint = null;
   const trk = { id: null, first: 0, pts: [], busy: false, show: true };
   try { trk.show = localStorage.getItem('nc.trackShow') !== '0'; } catch { /* ignorato */ }
 
@@ -42,6 +42,7 @@ export function createRoutesView(root, { mapEl }) {
     onLongPress: (ll) => addWaypoint(ll),
     onMoveWaypoint: (id, to, from) => moveWaypoint(id, to, from),
     onTap: (ll) => meteo?.tap(ll),
+    onTapRoute: (i, ll) => splitAt(shownRoute(), i, ll),
   });
   let meteo = null;
   $('#rt-follow', root).classList.add('on');
@@ -126,6 +127,38 @@ export function createRoutesView(root, { mapEl }) {
   }
   const activeRoute = () => ud.routes.find((r) => r.id === ud.route) || null;
   const routeWps = (r) => r.wps.map((id) => ud.wps.find((p) => p.id === id)).filter(Boolean);
+  // Rotta disegnata sulla carta: quella che si sta modificando, altrimenti quella seguita.
+  const shownRoute = () => (editRoute !== null && ud.routes.find((r) => r.id === editRoute)) || activeRoute();
+  // Spezza il tratto tra il punto i e i+1 della rotta (contando i waypoint che esistono) con un
+  // waypoint nuovo nel punto `pt`: a metà dal tasto nella lista, dove si tocca il tratteggiato
+  // sulla carta. Se è il tratto che si sta facendo, il nuovo waypoint diventa la prossima
+  // destinazione.
+  async function splitAt(r, i, pt) {
+    const pts = r ? routeWps(r) : [];
+    const a = pts[i], b = pts[i + 1];
+    if (!a || !b) return;
+    const k = r.wps.findIndex((id, n) => id === a.id && r.wps[n + 1] === b.id);
+    if (k < 0) return;
+    const name = await ask(`Nuovo waypoint tra ${a.name} e ${b.name}`, `WP${ud.nextId}`);
+    if (name === null) return;
+    const at = { lat: +pt.lat.toFixed(6), lon: +pt.lon.toFixed(6) };
+    let made = null, changed = false;
+    const ok = await edit((u) => {
+      const q = byId(u.routes, r.id);
+      if (!q || q.wps[k] !== a.id || q.wps[k + 1] !== b.id) { changed = true; return false; }
+      const leg = u.route === q.id ? currentLeg(u, q) : null;
+      made = Math.max(u.nextId, ...u.wps.map((p) => p.id + 1));
+      u.wps.push({ id: made, name: (name || `WP${made}`).slice(0, 20), lat: at.lat, lon: at.lon });
+      u.nextId = made + 1;
+      q.wps.splice(k + 1, 0, made);
+      if (leg === null) return;
+      if (leg === k + 1) { u.leg = k + 1; u.dest = made; } else if (leg > k + 1) u.leg = leg + 1; else u.leg = leg;
+    });
+    if (!ok) { if (changed) showError('La rotta è stata cambiata su un altro schermo: riprova.'); return; }
+    meteo?.routeChanged(r.id);
+    map.center(at.lat, at.lon);
+    splitHint = made; render();
+  }
   const pathNm = (pts) => pts.slice(1).reduce((n, p, i) => n + distBrg(pts[i], p).nm, 0);
 
   const byId = (arr, id) => arr.find((x) => x.id === id);
@@ -177,8 +210,8 @@ export function createRoutesView(root, { mapEl }) {
       if (i < 0) return false;
       u.route = id; u.dest = r.wps[i]; u.leg = i;
     }),
-    'rt-edit': (id) => { editRoute = id; render(); },
-    'rt-done': () => { editRoute = null; render(); },
+    'rt-edit': (id) => { editRoute = id; splitHint = null; render(); },
+    'rt-done': () => { editRoute = null; splitHint = null; render(); },
     // Cambiando una rotta seguita si riparte dalla tappa che si stava facendo, se c'è ancora.
     'rt-add': (id) => edit((u) => { const r = byId(u.routes, editRoute); if (!r) return false; r.wps.push(id); }),
     // Si tiene la tappa che si sta facendo (conta la posizione, non solo il waypoint: A→B→A).
@@ -194,6 +227,14 @@ export function createRoutesView(root, { mapEl }) {
         if (i < r.wps.length) { u.leg = i; u.dest = r.wps[i]; } else { u.route = null; u.dest = null; u.leg = null; }
       } else u.leg = leg;
     }),
+    // Spezza il tratto tra il waypoint i e il successivo con un waypoint nuovo a metà strada,
+    // da spostare poi sulla carta tenendolo premuto. Se è il tratto che si sta facendo, il nuovo
+    // waypoint diventa la prossima destinazione.
+    'rt-split': (i) => {
+      const r = byId(ud.routes, editRoute);
+      const pts = r ? routeWps(r) : [];
+      if (pts[i] && pts[i + 1]) splitAt(r, i, { lat: (pts[i].lat + pts[i + 1].lat) / 2, lon: (pts[i].lon + pts[i + 1].lon) / 2 });
+    },
     'rt-up': (i) => edit((u) => {
       const r = byId(u.routes, editRoute); if (!r || i <= 0) return false;
       const leg = u.route === r.id ? currentLeg(u, r) : null;
@@ -296,7 +337,7 @@ export function createRoutesView(root, { mapEl }) {
         ? '<button class="set-btn primary" data-act="wp-center">Aggiungi al mirino</button><button class="set-btn" data-act="wp-cancel">Annulla</button>'
         : `<button class="set-btn primary" data-act="wp-center">+ Sulla carta</button><button class="set-btn" data-act="wp-here" ${o ? '' : 'disabled'}>+ Posizione barca</button>`}
       </div>
-      ${adding ? '<div class="rt-hint">Sposta la carta finché il mirino arancione è sul punto, poi tocca "Aggiungi al mirino".</div>' : '<div class="rt-hint">Tieni premuto sulla carta per aggiungere un waypoint in quel punto. Tieni premuto un waypoint per spostarlo: segue il dito e si posa dove lo lasci (un secondo dito annulla).</div>'}
+      ${adding ? '<div class="rt-hint">Sposta la carta finché il mirino arancione è sul punto, poi tocca "Aggiungi al mirino".</div>' : '<div class="rt-hint">Tieni premuto sulla carta per aggiungere un waypoint in quel punto; sul tratteggiato della rotta il waypoint entra in quel tratto. Tieni premuto un waypoint per spostarlo: segue il dito e si posa dove lo lasci (un secondo dito annulla).</div>'}
       ${ud.wps.length ? ud.wps.map(wpCard).join('') : '<div class="rt-empty">Nessun waypoint</div>'}`;
   }
   function renderRoutes() {
@@ -304,9 +345,12 @@ export function createRoutesView(root, { mapEl }) {
     if (r) {
       const pts = routeWps(r);
       return `<div class="rt-card"><div class="rt-title">${keep(r.name)}</div><div class="rt-sub">Totale ${fmtNm(pathNm(pts))} NM</div>
-        ${pts.length ? pts.map((p, i) => `<div class="rt-leg"><span>${i + 1}. ${keep(p.name)}</span>
+        ${pts.length ? pts.map((p, i) => `<div class="rt-leg${p.id === splitHint ? ' new' : ''}"><span>${i + 1}. ${keep(p.name)}</span>
           <button class="set-btn" data-act="rt-up" data-id="${i}" ${i ? '' : 'disabled'}>↑</button>
-          <button class="set-btn danger" data-act="rt-remove" data-id="${i}">×</button></div>`).join('') : '<div class="rt-sub">Aggiungi i waypoint in ordine.</div>'}
+          <button class="set-btn danger" data-act="rt-remove" data-id="${i}">×</button></div>${i < pts.length - 1 && pts.length === r.wps.length ? `
+          <button class="rt-split" data-act="rt-split" data-id="${i}" title="Spezza il tratto con un waypoint a metà">
+            <span class="rt-split-line"></span><span class="rt-split-txt">+ waypoint qui · ${fmtNm(distBrg(p, pts[i + 1]).nm)} NM</span><span class="rt-split-line"></span></button>` : ''}`).join('') : '<div class="rt-sub">Aggiungi i waypoint in ordine.</div>'}
+        ${splitHint && pts.some((p) => p.id === splitHint) ? `<div class="rt-hint">${keep(byId(ud.wps, splitHint)?.name ?? '')} è nel tratto: tienilo premuto sulla carta per spostarlo dove vuoi.</div>` : ''}
         <div class="rt-sub" style="margin-top:10px">Aggiungi:</div>
         <div class="rt-chips">${ud.wps.length ? ud.wps.map((p) => `<button class="set-btn" data-act="rt-add" data-id="${p.id}">+ ${keep(p.name)}</button>`).join('') : '<span class="rt-sub">prima crea dei waypoint</span>'}</div>
         <div class="rt-btns"><button class="set-btn primary" data-act="rt-done">Fatto</button></div></div>`;
@@ -344,7 +388,10 @@ export function createRoutesView(root, { mapEl }) {
   function renderMaps() {
     return `<div class="rt-card"><div class="rt-title">Mappa di sfondo</div>
       ${TILE_SOURCES.map(([k, l]) => `<label class="rt-radio"><input type="radio" name="tiles" value="${k}" ${map.source() === k ? 'checked' : ''}> ${l}</label>`).join('')}
-      <div class="rt-sub">Le mappe offline vanno copiate nel Raspberry in /var/lib/navigate/tiles (z/x/y.jpg). Le mappe di sfondo non sono carte nautiche.</div></div>`;
+      <div class="rt-sub">La mappa vettoriale si scarica nel Raspberry con scarica-mappa.py, quella a immagini va in /var/lib/navigate/tiles (z/x/y.jpg). Le mappe di sfondo non sono carte nautiche.</div></div>
+      <div class="rt-card"><div class="rt-title">Livelli sopra la mappa</div>
+      ${LAYERS.filter((l) => layerAvailable(l.id)).map((l) => `<label class="rt-radio"><input type="checkbox" name="layer" value="${l.id}" ${layerOn(l.id) ? 'checked' : ''}> ${l.name}</label>`).join('') || '<div class="rt-sub">Nessun livello attivo: si scelgono nel Setup → Mappe.</div>'}
+      <div class="rt-sub">Profondità e linee di profondità le prepara il Raspberry per la tua zona (scarica-livelli.py); i segnali con "Offline" arrivano dal Raspberry, altrimenti da internet. Non sono cartografia ufficiale: la griglia delle profondità è di circa 100 m, a bordo resta necessaria la carta nautica.</div></div>`;
   }
 
   const panel = $('#rt-panel', root);
@@ -364,6 +411,7 @@ export function createRoutesView(root, { mapEl }) {
     meteo.hide();
     panel.innerHTML = (userdata.ready() ? '' : '<div class="rt-hint">Caricamento di waypoint e rotte dal core…</div>') + (tab === 'wp' ? renderWp() : tab === 'rt' ? renderRoutes() : tab === 'trk' ? renderTrack() : renderMaps());
     panel.querySelectorAll('input[name="tiles"]').forEach((i) => i.addEventListener('change', () => map.setSource(i.value)));
+    panel.querySelectorAll('input[name="layer"]').forEach((i) => i.addEventListener('change', () => setLayer(i.value, i.checked)));
     updateMap();
   }
 
@@ -387,7 +435,7 @@ export function createRoutesView(root, { mapEl }) {
       own: p ? { lat: p.lat, lon: p.lon, heading: store.get('nav.heading') ?? store.get('nav.headingMagnetic'), cog: store.get('nav.cog'), sog: store.get('nav.sog'), stale: false } : null,
       targets: store.get('ais.targets') || [],
       wps: ud.wps, dest: liveDest(r), arrivalM: store.get('route.nextWp')?.arrivalM,
-      route: r ? routeWps(r) : [],
+      route: (() => { const s = shownRoute(); return s ? routeWps(s) : []; })(),
       track: trk.pts, showTrack: trk.show,
     });
   }

@@ -99,6 +99,22 @@ pub enum SourceKind {
         #[serde(default = "default_auto")]
         device: String,
     },
+    /// Rete NMEA 2000 attraverso un'interfaccia CAN di Linux (SocketCAN), per esempio il
+    /// modulo Waveshare RS485 CAN HAT: `interface = "can0"`. Solo lettura.
+    Can {
+        #[serde(default = "default_can")]
+        interface: String,
+    },
+    /// Scheda di ingressi e uscite con il firmware Navigate (per ora la Waveshare 8DI8DO):
+    /// `connect = "192.168.50.10:4210"`. Pubblica `io.<nome>.di1…8` e `io.<nome>.do1…8`.
+    Io { connect: String },
+    /// Scheda relè Modbus TCP (Waveshare Modbus POE ETH Relay 16CH, "modbus16relays"):
+    /// `connect = "192.168.50.11:502"`. Pubblica `io.<nome>.do1…16`; il pannello la comanda.
+    Modbus { connect: String },
+}
+
+fn default_can() -> String {
+    "can0".into()
 }
 
 fn default_auto() -> String {
@@ -116,6 +132,9 @@ impl SourceKind {
             SourceKind::Udp { listen } => format!("UDP {listen}"),
             SourceKind::Tcp { connect } => format!("TCP {connect}"),
             SourceKind::Modem { device } => format!("Heltec modem {device}"),
+            SourceKind::Can { interface } => format!("NMEA 2000 {interface}"),
+            SourceKind::Io { connect } => format!("scheda I/O {connect}"),
+            SourceKind::Modbus { connect } => format!("scheda I/O Modbus {connect}"),
         }
     }
 }
@@ -150,6 +169,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.sources.len(), 2);
+        let c: super::Config =
+            toml::from_str("[[source]]\nname = \"n2k\"\nkind = \"can\"\npriority = 2\n").unwrap();
+        assert!(
+            matches!(&c.sources[0].kind, super::SourceKind::Can { interface } if interface == "can0")
+        );
         assert!(!c.simulator.enabled);
     }
 }

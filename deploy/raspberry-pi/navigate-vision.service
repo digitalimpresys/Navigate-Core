@@ -1,0 +1,22 @@
+[Unit]
+Description=Navigate Vision - riconoscimento oggetti delle telecamere con l'acceleratore Hailo
+After=navigate-core.service
+Wants=navigate-core.service
+
+[Service]
+# Parla solo con il core (immagini e oggetti trovati); la password delle telecamere non la vede.
+# Utente di sistema suo (lo crea install.sh). Niente DynamicUser né ProtectSystem: dentro quella
+# gabbia il software dell'Hailo (HailoRT 4.23) va in crash all'apertura del modello.
+User=navigate-vision
+Group=navigate-vision
+ExecStart=/usr/bin/python3 /opt/navigate-core/vision/navigate_vision.py --core http://127.0.0.1:@PORT@ --models /var/lib/navigate-vision/models
+# Modelli nostri (.hef + .json) in /var/lib/navigate-vision/models.
+StateDirectory=navigate-vision
+WorkingDirectory=/var/lib/navigate-vision
+Environment=HOME=/var/lib/navigate-vision
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

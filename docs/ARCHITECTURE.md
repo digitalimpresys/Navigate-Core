@@ -38,10 +38,10 @@ Scelte di fondo:
  │                                                   │   (vento reale,    │
  │                                                   │    VMG, ETA, ...)  │
  │                                                   ├─► Allarmi          │
- │                                                   ├─► Logbook (SQLite) │
+ │                                                   ├─► Logbook (JSONL)  │
  │                                                   └─► API              │
  │                                                        │               │
- │   Servizi: carte (tile server)  rotte/waypoint  telecamere (WebRTC)    │
+ │   Servizi: carte (tile server)  rotte/waypoint  telecamere (H.264)     │
  └────────────────────────────────────────────────────────┬───────────────┘
                                                           │ HTTP + WebSocket
                      ┌────────────────────────────────────┼──────────────┐
@@ -66,7 +66,7 @@ Scelte di fondo:
 | Seriale | `tokio-serial` | NMEA 0183, GPS, AIS su USB/RS-422. |
 | CAN / NMEA 2000 | SocketCAN (`socketcan` crate) | Supporto nativo nel kernel Linux, funziona con HAT CAN e adattatori USB. |
 | HTTP + WebSocket | `axum` | API REST, WebSocket per dati in tempo reale, file statici della UI. |
-| Persistenza | **SQLite** (WAL) | Logbook, tracce, rotte, configurazione. Un file, robusto ai blackout. |
+| Persistenza | File JSON/JSONL scritti in modo atomico o in sola aggiunta | Giornale di bordo, tracce, rotte, configurazione. Robusti ai blackout, leggibili a mano, nessuna dipendenza in più (SQLite resta un'opzione se i dati crescono). |
 | Configurazione | TOML in `/etc/navigate/` | Leggibile e modificabile anche da terminale. |
 | Servizio | `systemd` (watchdog attivo) | Riavvio automatico, log su journald. |
 
@@ -182,6 +182,35 @@ espone l'API JSON dei nodi (`/api/state`, `/api/config`, `/api/userdata`, `/api/
 e l'app Android funzionano senza modifiche. Waypoint, rotte e traccia restano in
 `/var/lib/navigate`.
 
+**AIS.** Il core legge le navi AIS dal ricevitore di bordo (Quark-elec QK-A026+): dalla rete
+NMEA 2000 (PGN 129038/129039 posizione, 129794/129809/129810 nome, nominativo e tipo) o da frasi
+NMEA 0183 `!AIVDM` (messaggi 1-3, 5, 18, 19, 24) su qualunque sorgente seriale/UDP/TCP
+(`core/src/ais.rs`). Le navi entrano nella stessa tabella delle barche LoRa (id = MMSI), con lo
+stesso calcolo CPA/TCPA e allarme, e vanno in `ais.targets` con `src: "ais"`. Una barca vista sia
+via AIS sia via LoRa (entro 60 m, stessa velocità) compare una volta. `!AIVDO` e l'MMSI del
+Setup → Barca (il nostro trasponder) non sono traffico. Setup → Traffico accende o spegne AIS e
+LoRa (sezione `traffic`); `GET /api/v1/traffic` dà messaggi ricevuti e bersagli.
+
+**Mappe offline e livelli.** Il core serve la mappa di sfondo in `/tiles/z/x/y.jpg` e i livelli
+sopra la mappa in `/layers/<id>/z/x/y.png` (`depth` e `contours` disegnati da `deploy/raspberry-pi/profondita.py`
+dalla griglia EMODnet Bathymetry, con colori per acque basse e linee a 2-50 m, perché i livelli
+già colorati di EMODnet vanno da 0 a 6000 m; `seamark` scaricato da OpenSeaMap; tutto con
+`deploy/raspberry-pi/scarica-livelli.py`). Le cartelle si scelgono
+nel Setup → Mappe (sezione `maps` di setup.json; vuote = `/var/lib/navigate/tiles` e
+`/var/lib/navigate/layers/<id>`), dove si decide anche quali livelli si possono usare a bordo.
+`GET /api/v1/maps` dice per ogni cartella se il core la trova e quali zoom contiene. Si servono
+solo nomi numerici z/x/y, e le cartelle in /home non sono leggibili dal servizio (ProtectHome).
+Non sono cartografia ufficiale.
+
+Mappa vettoriale: un file PMTiles v3 di Protomaps (dati OpenStreetMap, tasselli MVT) in
+`/var/lib/navigate/mappa.pmtiles` (o `maps.vectorFile` nel Setup), ritagliato sulla zona da
+`deploy/raspberry-pi/scarica-mappa.py` con il programma `pmtiles extract`. Il core lo legge con
+`core/src/pmtiles.rs` (intestazione, directory gzip, indice di Hilbert; riapre il file se cambia)
+e serve `/vtiles/z/x/y` così com'è (`Content-Encoding: gzip`); `GET /api/v1/maps` ne dà stato,
+zoom e zona. La carta (`ui/js/vector.js`) decodifica i tasselli e li disegna su canvas con
+colori da barca; oltre lo zoom massimo del file ingrandisce gli stessi vettori. La mappa a
+immagini `/tiles` resta come riserva ("Offline").
+
 I comandi (`command`) non sono ancora eseguiti: il core risponde con un `alarm` di livello
 `info`. Arriveranno con le schede KinCony.
 
@@ -247,19 +276,49 @@ e *Luce di fonda* i rispettivi fanali; con il selettore batterie su OFF tutto è
 quadro è simulato; le combinazioni rapide (a vela, a motore, alla fonda, spente) agiscono sugli
 stessi interruttori. Dalla pagina di avvio si entra in plancia.
 
+**Cielo vero.** Attorno alla barca c'è una cupola con il cielo del momento, calcolato senza
+internet dalla posizione GPS e dall'ora (`ui/js/sky.js`, con astronomy-engine, MIT, e il catalogo
+stellare di d3-celestial, BSD-3, fino alla magnitudine 6, entrambi in `ui/vendor/`): stelle e
+costellazioni, Sole, Luna con la sua fase e pianeti. La cupola è orientata con la **prua vera**
+(rotta magnetica o COG se manca la prua vera; nord a prua se non c'è nessuna delle tre), e la tacca
+rossa N indica il nord. Luci e colore del mare seguono l'altezza del Sole: giorno, crepuscolo,
+notte. Sotto il saluto una riga riporta alba, tramonto e la Luna. Senza posizione si usa l'ultima
+nota (o Trieste) e lo si scrive. Le **barche vicine** (`ais.targets`, AIS e LoRa, entro 20 NM, al
+massimo 12) compaiono come sagome trasparenti nel loro rilevamento rispetto alla prua, con nome e
+distanza; quelle in allarme in rosso. La distanza in scena è compressa: è un'indicazione, non un radar.
+
 ### 4.4 Applicazioni (dock)
 
 | App | Contenuto | Fase |
 |---|---|---|
 | Navigazione | Barca + carta + prossimo waypoint | 0 (mock) → 1 |
 | Strumenti | Griglia di strumenti configurabile | 0 (mock) → 1 |
-| Telecamere | Griglia e vista singola, WebRTC a bassa latenza | 4 |
+| Telecamere | Griglia e vista singola, video diretto a bassa latenza | 4 |
 | Energia | Batterie, solare, consumi, serbatoi | 0 (mock) → 2 |
 | Ancora | Allarme ancora con raggio di brandeggio | 5 |
 | Impostazioni | Temi, unità, sorgenti dati, rete | 1 |
 | Pannello elettrico | Amperometro, voltmetro, selettore batterie (motore / OFF / servizi) e 32 interruttori (16 per lato); comanda le luci di navigazione. Pagina Setup per nominare i canali | 0 (mock) → 2 (schede KC868-A16) |
 
 ---
+
+### 4.5 Giornale di bordo
+
+`core/src/logbook.rs` e la voce **Giornale** della plancia. Un file per giorno
+(`<data_dir>/logbook/AAAA-MM-GG.jsonl`, ora locale), una riga per voce, solo aggiunte: le voci non
+si cancellano né si modificano (una correzione è una nuova nota). Ogni voce porta i dati del
+momento: posizione, rotta e velocità, prua, vento reale, fondale, pressione, temperature, e le
+miglia percorse dalla voce precedente (sommate dal core ogni 5 s, salti del GPS esclusi).
+
+- **Automatiche:** partenza (sopra 1,5 nodi per un minuto), arrivo (sotto 0,5 nodi per dieci
+  minuti), ogni ora piena in navigazione, ancora giù e su, uomo a mare. Dopo un riavvio in
+  navigazione non si scrive una nuova partenza.
+- **A mano:** nota, partenza, arrivo, motore acceso e spento, vele su e giù, terzarolo, meteo,
+  equipaggio, manovra, con testo facoltativo.
+- Le voci con la posizione del simulatore sono segnate "simulazione".
+- `GET /api/v1/logbook/days`, `GET /api/v1/logbook?day=`, `GET /api/v1/logbook.csv?day=`,
+  `POST /api/v1/logbook {ev, text}`.
+
+Il giornale aiuta, ma non sostituisce quello di carta richiesto a bordo.
 
 ## 5. Carte nautiche
 
@@ -274,8 +333,61 @@ stessi interruttori. Dalla pagina di avvio si entra in plancia.
 ## 6. Telecamere
 
 - Telecamere IP con RTSP/ONVIF (pozzetto, prua, albero, sala macchine, termica).
-- Il core integra un **ri-streamer** (es. `go2rtc` come processo gestito, oppure GStreamer)
-  che converte RTSP → **WebRTC** per la UI: latenza < 500 ms e nessun plugin nel browser.
+- **Prima versione (fatta):** `core/src/cameras.rs`. Le telecamere si aggiungono da Setup →
+  Telecamere (nome, indirizzo IP, qualità). Utente e password dell'"account telecamera" (per le
+  Tapo si crea nell'app, Impostazioni avanzate) si mandano a parte con
+  `PUT /api/v1/setup/camera-login`, restano in `setup.json` e nessuna chiamata li restituisce.
+  Per ogni telecamera il core avvia **un solo ffmpeg** (RTSP su TCP → JPEG a 8 fotogrammi al
+  secondo), condiviso da tutti gli schermi, e lo ferma 15 s dopo che l'ultimo ha smesso di
+  guardare. La UI riceve `GET /api/v1/cameras/{id}/live` (MJPEG multipart) e
+  `.../snapshot.jpg`; `GET /api/v1/cameras` dà stato, errori e se l'accesso c'è. Tapo: `/stream2`
+  qualità leggera, `/stream1` piena (circa 70% di un core del Pi 5 mentre la si guarda).
+  Con utente e password ffmpeg non si collega direttamente: passa da un ponte RTSP locale del core
+  (`core/src/rtspauth.rs`, su 127.0.0.1) che risponde da solo alla richiesta di accesso (Digest o
+  Basic). Così la password non compare negli argomenti del processo, che ogni utente del Raspberry
+  può leggere con `ps`.
+- **Video diretto (fatto, `core/src/camvideo.rs`):** al posto del ri-streamer WebRTC previsto
+  all'inizio. `GET /api/v1/cameras/{id}/video.mp4` manda l'H.264 della telecamera **così com'è**:
+  ffmpeg cambia solo il contenitore (`-c:v copy`, MP4 a frammenti da 250 ms), quindi il Raspberry
+  quasi non lavora e il ritardo resta sotto il secondo. Prima arriva l'inizio del file (ftyp+moov),
+  poi i frammenti dal primo fotogramma chiave; l'intestazione `X-Codec` dà il codec
+  (`avc1.…`). Anche qui un solo ffmpeg per telecamera, condiviso, fermato 15 s dopo l'ultimo
+  schermo. La pagina lo mostra con `MediaSource` (`ManagedMediaSource` su iPad) in un `<video>`,
+  tenendosi sempre al presente (salta avanti se resta indietro più di 1,5 s). Se il browser non
+  lo regge o la telecamera manda H.265, la pagina passa da sola alle immagini MJPEG di `/live`.
+  Niente servizi esterni (go2rtc e simili non servono).
+- **Brandeggio (fatto, `core/src/camptz.rs`):** in Setup → Telecamere la spunta "Ha il
+  brandeggio" e l'angolo di installazione (gradi dalla prua: 0 prua, 90 dritta, 180 poppa).
+  Comandi ONVIF (Tapo: porta 2020, stesso account telecamera, accesso WS-Security con impronta
+  SHA-1, ora allineata a quella della telecamera): `GET /api/v1/cameras/{id}/ptz` (posizione,
+  direzione stimata dalla prua = installazione + pan × 180°, posizioni salvate nella telecamera) e
+  `POST` con `move` (velocità, la telecamera si ferma da sola dopo 1 s), `stop`, `home`, `preset`.
+  Nella pagina: frecce da tenere premute, "Centro", le posizioni salvate e una barchetta con il
+  cono di dove guarda. Taratura: Setup → Telecamere → "Questa è la prua" (`setcenter`, solo
+  amministratore) ricorda la posizione attuale come dritto avanti con l'orizzonte a metà (`bowX`,
+  `horizonY`); da lì "Centro", la direzione stimata e gli allarmi usano quella. Serve perché la Tapo
+  non ha una posizione "casa" ONVIF e il suo centro ha il tilt alto di circa 30°. "Gira al contrario"
+  (`panReverse`) per le telecamere che contano la x ONVIF verso sinistra (la Tapo C510W di prua).
+- **Riconoscimento oggetti (fatto, `core/src/camvision.rs` + `vision/navigate_vision.py`):** portato da
+  NavPlotter Linux ma autonomo. Un servizio a parte, `navigate-vision` (Python, acceleratore Hailo-8 con
+  YOLO + NMS), chiede al core le telecamere con "Riconoscimento oggetti" acceso nel Setup, ne legge le immagini da
+  `/live` (senza password) e rimanda gli oggetti con `POST /api/v1/cameras/{id}/objects` (accettato solo dal
+  Raspberry stesso). Modello: il `.hef` più nuovo in `/var/lib/navigate-vision/models` con il suo `.json`
+  di classi, altrimenti quello standard di hailo-models (COCO). La pagina disegna i riquadri sopra il video
+  (rossi le classi "important"), con i tasti Riconoscimento, Vista notte (solo filtro sullo schermo) e
+  Registra. Diviso così, il riconoscimento può passare su un'altra macchina (architettura a due macchine).
+  È un aiuto a vedere, non un sistema di sicurezza.
+- **Registrazioni per l'addestramento:** un fotogramma al secondo in `<dati>/recordings/` (al massimo
+  un'ora, si ferma sotto i 500 MB liberi), elenco, zip ed eliminazione in Setup → Telecamere. Il percorso
+  di addestramento (etichette, Colab, compilazione per Hailo) è in `training/README.md`.
+- **Telecamera verso l'allarme (fatto, `core/src/camalarm.rs`):** con "Si gira da sola verso gli
+  allarmi" e l'escursione del brandeggio (Setup → Telecamere, per esempio da −270° a +90° rispetto
+  all'installazione), quando c'è un allarme con un punto (uomo a mare, rischio di collisione AIS/LoRa,
+  ancora che ara) il core gira la telecamera che ci arriva verso quel punto (rilevamento vero − prua,
+  o rotta se manca la prua) e pubblica `alarm.camera`. Ogni schermo mostra un riquadro col video e
+  "Tacita" (`POST /api/v1/camalarm/silence`): la telecamera torna dov'era, come a fine allarme. Fuori
+  escursione: riquadro con "fuori campo". Girata a mano durante l'allarme: vince la mano. Puntamento
+  con ONVIF AbsoluteMove, o a piccoli passi guardando la posizione se la telecamera non lo accetta.
 - Snapshot periodici salvati nel logbook (opzionale), registrazione su evento allarme.
 - Qui prenderemo spunto da NavPlotter Linux per layout e interazioni.
 
@@ -303,18 +415,27 @@ più flussi video e decodifica hardware delle telecamere. Stesso software, stess
 
 ### 7.3 Attuazione: luci e utenze (pannello elettrico)
 
-Le uscite del pannello elettrico saranno comandate da **due schede KinCony KC868-A16**
-(ESP32 con Ethernet e Wi-Fi, 16 uscite e 16 ingressi ciascuna), una per lato del pannello:
+Aggiornato il 2 dicembre 2026. A bordo ci sono due schede, entrambe ESP32 con Ethernet:
 
-| Lato del pannello | Scheda | Canali | Percorsi |
+| Scheda | Ruolo | Canali | Percorsi |
 |---|---|---|---|
-| Sinistro | KC868-A16 n. 1 (scheda A) | 16 | `elec.circuit.A1` … `elec.circuit.A16` |
-| Destro | KC868-A16 n. 2 (scheda B) | 16 | `elec.circuit.B1` … `elec.circuit.B16` |
+| **Waveshare ESP32-S3-POE-ETH-8DI-8DO** ("8DI8DO") | master, sempre presente: le sue uscite M1…M8 le comanda l'amministratore dal Setup e può metterle nel pannello di guida | 8 uscite Darlington (assorbono fino a 500 mA), 8 ingressi optoisolati, CAN, RS485 | `io.master.do1…8`, `io.master.di1…8` |
+| **Waveshare Modbus POE ETH Relay 16CH** ("modbus16relays") | estensione servizi: gli interruttori A1…A16 del pannello. Sorgente `servizi`, `kind = "modbus"` | 16 relè 10 A (NA e NC), nessun ingresso, 2 porte LAN, PoE o 7…36 V | `io.servizi.do1…16` |
+| KinCony KC868-A16 | estensione alternativa, non collegata al core (le sue uscite restano simulate) | 16 uscite, 16 ingressi | — |
 
-- **Collegamento:** cavo Ethernet sulla LAN di bordo (più affidabile del Wi-Fi). Le schede si
-  programmano con **ESPHome** (supportato dalla comunità per la KC868-A16) e parlano con il core via
-  MQTT; il core traduce i comandi `{ "type": "command", "path": "elec.circuit.A1.on" }` nell'uscita
-  della scheda giusta e ripubblica lo stato confermato dalla scheda.
+La modbus16relays parla Modbus TCP (porta 502, unità 1): il core legge le 16 bobine ogni mezzo
+secondo (funzione 01) e scrive una bobina quando si comanda un relè (funzione 05). Sulla scheda va
+scelto il protocollo "Modbus TCP" nelle impostazioni avanzate. Le uscite A1…A16 nel pannello
+diventano vere solo quando il core ha la sorgente `servizi` nel core.toml; prima restano simulate.
+Da verificare sulla scheda vera: se dopo un'interruzione di corrente i relè tornano allo stato di prima.
+
+- **Collegamento:** cavo Ethernet (più affidabile del Wi-Fi). Finché a bordo non c'è uno switch,
+  si collega al Raspberry una scheda alla volta, con un cavo diretto.
+- **Firmware:** un firmware nostro per ogni scheda (come quello della Heltec), senza ESPHome né
+  broker MQTT: il core apre una connessione TCP verso la scheda e si scambiano righe JSON
+  (stato degli ingressi e delle uscite dalla scheda, comandi dal core). Niente servizi in più sul Pi.
+- **CAN della 8DI8DO:** la scheda ha un'interfaccia CAN isolata, quindi in futuro potrà leggere la
+  rete NMEA 2000 al posto della HAT sul Raspberry (sempre solo in lettura).
 - **Stato reale:** lo stato mostrato a schermo è quello confermato dalla scheda, non il comando
   inviato. Se una scheda non risponde, i suoi 16 canali appaiono "non disponibili".
 - **Ingressi:** i 16 ingressi di ogni scheda possono leggere la conferma dei carichi (per esempio
@@ -328,6 +449,21 @@ Le uscite del pannello elettrico saranno comandate da **due schede KinCony KC868
   della scheda che mantiene l'ultimo stato).
 - **Nomi:** la pagina **Setup** del pannello assegna nome, descrizione, simbolo, ruolo (luci di
   navigazione, fanale di via, fonda) e assorbimento a ogni canale.
+
+### 7.3.1 Impianto elettrico e Bluetooth
+
+Nel Setup → Impianto elettrico l'amministratore descrive batterie e apparecchi di carica. I Victron
+con "Dati istantanei" (Blue Smart IP22, Orion-Tr Smart, SmartSolar) si leggono senza collegarsi:
+il core ascolta i loro annunci Bluetooth tramite BlueZ (D-Bus di sistema, gruppo `bluetooth`),
+li decifra (AES-128 CTR) con la chiave copiata da VictronConnect e pubblica `elec.ble.<mac>.*`.
+Le chiavi stanno in `setup.json` sotto `victronKeys`, si scrivono con
+`PUT /api/v1/setup/victron-key` (solo amministratore) e non escono mai dal core;
+`GET /api/v1/ble` dà gli apparecchi visti e i valori. L'ascolto è acceso solo se c'è almeno una
+chiave o durante una ricerca dal Setup (3 minuti): la radio è la stessa del Wi-Fi del tablet.
+Da verificare a bordo: permessi D-Bus del servizio, convivenza con il Wi-Fi, portata dalla
+posizione del Raspberry. Tester BM6 e BMS LiTime/Redodo (protocolli non ufficiali, da progetti
+open source) non trasmettono da soli: il core si collega ogni 20 secondi (GATT), chiede i dati e si
+scollega, così l'app del telefono può ancora collegarsi. L'indirizzo sta nella batteria (`mac`).
 
 ### 7.4 Opzionali
 
@@ -389,11 +525,25 @@ navigate-core/
 |---|---|---|
 | **0** | Architettura + starter UI con dati simulati | Questo documento; UI navigabile nel browser |
 | **1** | Core minimo: GPS + NMEA 0183 (seriale, UDP, TCP), bus dati, WebSocket, UI collegata, simulatore NMEA; Heltec modem con rete LoRa e API NavPlotter (waypoint, rotte, traccia, meteo) | Posizione, COG/SOG, prua e profondità reali sullo schermo (core e simulatore pronti; manca la prova con i sensori di bordo) |
-| **2** | NMEA 2000 via SocketCAN, priorità sorgenti, vento reale calcolato, energia | Strumenti N2K di bordo visibili; vento reale corretto |
-| **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, logbook SQLite | Navigazione su rotta con DTW/BTW/ETA/XTE |
-| **4** | Telecamere RTSP → WebRTC, vista griglia e singola | Video a bassa latenza sullo schermo touch |
-| **5** | Allarmi (fondale, ancora, AIS CPA/TCPA, batteria), AIS su carta | Allarme ancora funzionante in rada |
-| **6** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout |
-| **7** | Integrazioni: autopilota (con conferma), meteo GRIB, polari e laylines | Da definire |
+| **2** | NMEA 2000 via SocketCAN, priorità sorgenti, vento reale calcolato, energia | Strumenti N2K di bordo visibili; vento reale corretto (**chiusa a banco il 4 dic 2026**: simulatore N2K 0.2.0 senza errori; prova in barca nella fase 6) |
+| **3** | Carte offline (PMTiles + MapLibre), waypoint e rotte, giornale di bordo | Navigazione su rotta con DTW/BTW/ETA/XTE (**chiusa a banco il 4 dic 2026**; prova in mare nella fase 6) |
+| **4** | Telecamere: video diretto H.264 (MP4 a frammenti, ripiego MJPEG), vista griglia e singola | Video a bassa latenza sullo schermo touch (**chiusa a banco il 4 dic 2026**; telecamere montate in barca nella fase 6) |
+| **5** | Allarmi (fondale, ancora, AIS CPA/TCPA, batteria, GPS perso, arrivo al waypoint), AIS su carta con scheda al tocco; soglie in Setup → Allarmi (`core/src/alarms.rs`) | Allarme ancora funzionante in rada (**chiusa a banco il 4 dic 2026**: campanella e pagina Allarmi con Visto/Tacita/Standby/Elimina, voci nel giornale, AIS e LoRa separati nel dock; prova in rada nella fase 6; vento forte, temperatura motore e sentina rimandati) |
+| **6** | **Prove a bordo e in mare** di tutto quanto fatto nelle fasi 1–5 (decisione di Gianni, 4 dic 2026) | Elenco qui sotto, spuntato in barca |
+| **7** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout |
+| **8** | Integrazioni: autopilota (con conferma), meteo GRIB, polari e laylines | Da definire |
 
-Ogni fase si chiude con una prova a bordo (o con un simulatore NMEA che riproduce log reali).
+Le fasi 1–5 si chiudono a banco: con simulatori (NMEA 0183, NMEA 2000, AIS, schede finte) e con
+l'hardware disponibile in casa. Tutte le prove in barca e in mare sono raccolte nella fase 6:
+
+- Sensori di bordo NMEA 0183 e GPS reale (fase 1).
+- Rete NMEA 2000 vera con il convertitore Raymarine SeaTalk 1 → SeaTalk ng: vento, velocità,
+  profondità (fase 2); AIS QK-A026+ sulla dorsale.
+- Bluetooth vero: Victron (chiavi da VictronConnect), BM6, LiTime.
+- Giroscopio montato a bordo: Setup → Giroscopio → prova, poi "Verificato".
+- Estensione modbus16relays e uscite 8DI8DO collegate alle utenze vere.
+- Navigazione su rotta con DTW/BTW/ETA/XTE (fase 3).
+- Telecamere montate in barca, anche più di una insieme (fase 4).
+- Allarme ancora in rada e allarmi di fondale, batteria, GPS perso, arrivo al waypoint e AIS (fase 5).
+- Avvio del Raspberry con l'impianto di bordo (accensione, spegnimento, blackout); la versione
+  definitiva del kiosk si riprova in barca alla fine della fase 7.

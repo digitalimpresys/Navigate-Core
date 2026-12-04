@@ -89,10 +89,40 @@ else
 fi
 
 say "Servizio $SERVICE (porta $PORT)"
-sed "s/@PORT@/$PORT/g" "$HERE/$SERVICE.service" | sudo tee "/etc/systemd/system/$SERVICE.service" >/dev/null
+# Rete NMEA 2000: se il modulo CAN è attivo (can0 esiste), lo si accende a 250 kbit/s a ogni avvio.
+if [ -e /sys/class/net/can0 ]; then
+  sudo install -m 644 "$HERE/navigate-can0.service" /etc/systemd/system/navigate-can0.service
+  sudo systemctl daemon-reload
+  sudo systemctl enable navigate-can0.service
+  sudo systemctl start navigate-can0.service || echo "can0 non si accende: controlla con  ip -details link show can0" >&2
+fi
+
+SUPP_GROUPS="dialout"
+getent group bluetooth >/dev/null && SUPP_GROUPS="dialout bluetooth"
+sed -e "s/@PORT@/$PORT/g" -e "s/@GROUPS@/$SUPP_GROUPS/g" "$HERE/$SERVICE.service" | sudo tee "/etc/systemd/system/$SERVICE.service" >/dev/null
 sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE.service"
 sudo systemctl restart "$SERVICE.service"
+
+# --- 2c. Riconoscimento oggetti delle telecamere (acceleratore Hailo) -------
+# Solo dove c'è un Hailo (/dev/hailo0) o se chiesto con NAVIGATE_VISION=1. Il software dell'Hailo
+# (sudo apt install hailo-all) si installa a parte: senza, il servizio resta acceso e lo dice.
+if [ "$SERVICE" = navigate-core ] && { [ "${NAVIGATE_VISION:-}" = 1 ] || [ -e /dev/hailo0 ]; }; then
+  say "Riconoscimento oggetti (navigate-vision)"
+  python3 -c 'import cv2, numpy' 2>/dev/null || sudo apt-get install -y python3-opencv python3-numpy
+  sudo install -D -m 644 "$REPO/vision/navigate_vision.py" "$PREFIX/vision/navigate_vision.py"
+  getent passwd navigate-vision >/dev/null || sudo useradd --system --no-create-home --home-dir /var/lib/navigate-vision --shell /usr/sbin/nologin navigate-vision
+  # la cartella deve essere sua: HailoRT ci scrive .hailo e il suo registro
+  sudo mkdir -p /var/lib/navigate-vision/models
+  [ -L /var/lib/navigate-vision ] || sudo chown -R navigate-vision:navigate-vision /var/lib/navigate-vision
+  sed -e "s/@PORT@/$PORT/g" "$HERE/navigate-vision.service" | sudo tee /etc/systemd/system/navigate-vision.service >/dev/null
+  sudo systemctl daemon-reload
+  sudo systemctl enable navigate-vision.service
+  sudo systemctl restart navigate-vision.service
+  [ -e /dev/hailo0 ] || echo "Nessun Hailo trovato (/dev/hailo0): il riconoscimento partirà quando ci sarà."
+  python3 -c 'import hailo_platform' 2>/dev/null || echo "Manca il software dell'Hailo: sudo apt install hailo-all"
+  echo "Modelli nostri (.hef + .json): /var/lib/navigate-vision/models"
+fi
 
 # --- 3. Accesso automatico e schermo sempre acceso ------------------------
 if command -v raspi-config >/dev/null; then

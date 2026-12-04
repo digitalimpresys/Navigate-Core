@@ -1,11 +1,11 @@
-// Pannello elettrico: strumenti (amperometro, voltmetro), selettore batterie e 32 circuiti.
+// Pannello elettrico: strumenti (amperometro, voltmetro), selettore batterie e 16 circuiti.
 
 import { LOCALE, lang, setLang, t, T } from './i18n.js';
 import * as store from './store.js';
 import { initKioskExit } from './kiosk.js';
 import { initSafety } from './safety.js';
 import { initTheme } from './theme.js';
-import { BOARDS, ICONS, displayName, displaySub } from './circuits.js';
+import { SIDES, ICONS, displayName, displaySub, loadCircuits, cacheSetup, cachedSetup, boardOfOutput, DEFAULT_ARCH } from './circuits.js';
 const escH = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 import { startElectricalMock } from './electrical-source.js';
 
@@ -53,32 +53,98 @@ const voltGauge = gauge($('#volt-gauge'), { min: 0, max: 15, step: 1, major: 5, 
 const SEL_LABEL = { engine: 'Batteria motore', off: 'Spento: nessuna alimentazione', house: 'Batteria servizi' };
 const SEL_ANGLE = { engine: -90, off: 0, house: 90 };
 store.onUpdate(render);
-const panel = startElectricalMock(store.apply);
+// Uscite vere: quelle delle schede collegate al core (8DI8DO M1…M8, modbus16relays A1…A16),
+// comandate quando la pagina arriva dal Raspberry. Le altre (KC868-A16) restano simulate.
+const LIVE = location.protocol.startsWith('http') && new URLSearchParams(location.search).get('mock') !== '1';
+// Un'uscita è vera solo se il core ha la sua scheda nel core.toml (finché la modbus16relays non
+// è configurata, A1…A16 restano simulate come prima).
+let coreSources = new Set(['master']);
+const sourceOf = (id) => boardOfOutput(id, cachedSetup()?.arch || DEFAULT_ARCH)?.source ?? null;
+const isReal = (id) => LIVE && coreSources.has(sourceOf(id));
+const panel = startElectricalMock(store.apply, isReal);
+const outErr = new Map(); // uscita → [messaggio, scadenza]
 
+// Stato vero delle schede, letto ogni secondo.
+async function pollIo() {
+  if (!LIVE || !loadCircuits().some((c) => sourceOf(c.id))) return;
+  let boards = null;
+  try { boards = await (await fetch('/api/v1/io', { cache: 'no-store', signal: AbortSignal.timeout(2500) })).json(); } catch { /* sotto */ }
+  if (boards && typeof boards === 'object') coreSources = new Set(Object.keys(boards));
+  const ids = loadCircuits().map((c) => c.id).filter(isReal);
+  const v = {};
+  for (const id of ids) {
+    const b = boards?.[sourceOf(id)];
+    const ok = !!b?.connected;
+    const on = ok && b.do?.[+id.slice(1) - 1] === '1';
+    v[`elec.circuit.${id}.on`] = on;
+    v[`elec.circuit.${id}.powered`] = on;
+    v[`elec.circuit.${id}.offline`] = !ok;
+  }
+  store.apply({ type: 'delta', values: v });
+}
+if (LIVE) { pollIo(); setInterval(pollIo, 1000); }
+
+async function setReal(id, on) {
+  let msg = '';
+  try {
+    const r = await fetch('/api/v1/io/out', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, on }), signal: AbortSignal.timeout(4000) });
+    if (!r.ok) msg = (await r.json().catch(() => ({}))).error || 'comando rifiutato';
+  } catch { msg = 'il core non risponde'; }
+  if (msg) outErr.set(id, [msg, Date.now() + 5000]);
+  pollIo(); setTimeout(pollIo, 300);
+  render();
+}
+
+// Il pannello di guida mostra solo gli interruttori che l'amministratore ha messo nei 16 posti
+// del Setup; qui si accendono e si spengono e basta.
 function build() {
-  const circuits = panel.circuits();
-  for (const b of BOARDS) {
-    const list = circuits.filter((c) => c.board === b.id);
-    $(`#side-${b.id}`).innerHTML = `
-      <div class="side-head"><span>${b.name}</span><span>Scheda ${b.id} · ${b.hw}</span></div>
-      <div class="side-grid">${list.map((c) => `
+  const placed = loadCircuits();
+  const bySlot = new Map(placed.map((c) => [c.pos, c]));
+  for (const sd of SIDES) {
+    let rows = '';
+    for (let pos = sd.from; pos < sd.to; pos++) {
+      const c = bySlot.get(pos);
+      rows += c ? `
         <button class="circuit${c.name ? '' : ' free'}" data-id="${c.id}" aria-pressed="false" data-i18n-noattr title="${escH(displayName(c) + (c.sub ? ' · ' + displaySub(c) : ''))}">
           <span class="c-icon"><svg viewBox="0 0 24 24">${ICONS[c.icon] || ICONS.power}</svg></span>
           <span style="min-width:0"><div class="c-name" data-i18n-skip>${escH(displayName(c))}</div><div class="c-sub"><b>${c.id}</b> · <span class="c-amp">—</span></div></span>
           <span class="led" aria-hidden="true"></span>
           <span class="sw" aria-hidden="true"></span>
-        </button>`).join('')}</div>`;
+        </button>` : '<div class="circuit empty" aria-hidden="true"></div>';
+    }
+    $(`#side-${sd.id}`).innerHTML = `<div class="side-head"><span>${sd.name}</span></div><div class="side-grid">${rows}</div>`;
   }
-  document.querySelectorAll('.circuit').forEach((row) => row.addEventListener('click', () => {
+  document.querySelectorAll('.circuit[data-id]').forEach((row) => row.addEventListener('click', () => {
     const id = row.dataset.id;
-    panel.setCircuit(id, g(`elec.circuit.${id}.on`) !== true);
+    const on = g(`elec.circuit.${id}.on`) !== true;
+    if (isReal(id)) setReal(id, on); else panel.setCircuit(id, on);
   }));
+  render();
 }
 build();
-window.addEventListener('storage', (e) => { if (e.key === 'nc.circuits') build(); });
+window.addEventListener('storage', (e) => { if (e.key === 'nc.setup.cache' || e.key === 'nc.circuits') { panel.reload(); build(); } });
+
+// Composizione decisa nel Setup: si rilegge dal core ogni tanto (un altro schermo può cambiarla).
+let lastCfg = '';
+async function syncSetup() {
+  if (!location.protocol.startsWith('http') || new URLSearchParams(location.search).get('mock') === '1') return;
+  try {
+    const r = await fetch('/api/v1/setup', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return;
+    const cfg = await r.json();
+    const key = JSON.stringify([cfg.arch, cfg.panel]);
+    if (key === lastCfg) return;
+    lastCfg = key;
+    cacheSetup(cfg);
+    panel.reload();
+    build();
+  } catch { /* core non raggiungibile: resta la copia nel browser */ }
+}
+syncSetup();
+setInterval(syncSetup, 10000);
 
 function render() {
-  for (const row of document.querySelectorAll('.circuit')) {
+  for (const row of document.querySelectorAll('.circuit[data-id]')) {
     const id = row.dataset.id;
     const on = g(`elec.circuit.${id}.on`) === true;
     const powered = g(`elec.circuit.${id}.powered`) === true;
@@ -86,6 +152,13 @@ function render() {
     row.classList.toggle('on', on);
     row.classList.toggle('powered', powered);
     row.setAttribute('aria-pressed', String(on));
+    if (isReal(id)) {
+      const e = outErr.get(id);
+      const offline = g(`elec.circuit.${id}.offline`) !== false;
+      row.classList.toggle('offline', offline);
+      row.querySelector('.c-amp').textContent = e && e[1] > Date.now() ? `⚠ ${e[0]}` : offline ? 'scheda non collegata' : on ? 'acceso' : 'spento';
+      continue;
+    }
     row.querySelector('.c-amp').textContent = powered && Number.isFinite(amps) ? `${amps.toFixed(1)} A` : on ? 'senza alimentazione' : 'spento';
   }
   const sel = g('elec.selector') ?? 'off';

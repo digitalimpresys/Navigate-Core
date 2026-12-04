@@ -4,6 +4,7 @@ use crate::bus::{Bus, Source, now_ms};
 use crate::config::{SourceCfg, SourceKind};
 use crate::lora::node::{ModemLink, Node};
 use crate::nmea0183;
+use crate::nmea2000;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -62,6 +63,28 @@ pub struct Input {
     bus: Arc<Bus>,
     /// Solo per il modem Heltec: il nodo LoRa e il collegamento per trasmettere.
     lora: Option<(Arc<Mutex<Node>>, Arc<ModemLink>)>,
+    /// Frame NMEA 2000 che arrivano da una scheda I/O (ponte CAN → Ethernet).
+    n2k_asm: Mutex<nmea2000::Assembler>,
+    /// Scheda I/O collegata: righe di comando da mandarle (uscite).
+    io_tx: Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>,
+    /// Scheda I/O: ultimo stato ricevuto (ingressi, uscite), "" finché non arriva.
+    io_bits: Mutex<(String, String)>,
+}
+
+/// Le schede I/O configurate, per nome (es. "master" = 8DI8DO).
+static IO_BOARDS: Mutex<Vec<Arc<Input>>> = Mutex::new(Vec::new());
+
+pub fn io_board(name: &str) -> Option<Arc<Input>> {
+    IO_BOARDS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|i| *i.source.name == *name)
+        .cloned()
+}
+
+pub fn io_boards() -> Vec<Arc<Input>> {
+    IO_BOARDS.lock().unwrap().clone()
 }
 
 impl Input {
@@ -72,7 +95,52 @@ impl Input {
             stats: Arc::default(),
             bus,
             lora: None,
+            n2k_asm: Mutex::default(),
+            io_tx: Mutex::default(),
+            io_bits: Mutex::default(),
         })
+    }
+
+    /// Manda una riga alla scheda I/O; false se la scheda non è collegata.
+    pub fn io_send(&self, line: String) -> bool {
+        self.io_tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|tx| tx.send(line).is_ok())
+    }
+
+    /// Apre il canale dei comandi verso la scheda (chiamato a ogni nuovo collegamento).
+    pub(crate) fn open_commands(&self) -> mpsc::UnboundedReceiver<String> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        *self.io_tx.lock().unwrap() = Some(tx);
+        rx
+    }
+
+    /// Scheda persa: niente comandi e stato sconosciuto.
+    pub(crate) fn close_commands(&self) {
+        *self.io_tx.lock().unwrap() = None;
+        *self.io_bits.lock().unwrap() = Default::default();
+    }
+
+    /// Stato letto da una scheda (ingressi, uscite): lo ricorda e lo pubblica sul bus.
+    pub(crate) fn io_state(&self, di: &str, dout: &str) {
+        *self.io_bits.lock().unwrap() = (di.to_string(), dout.to_string());
+        let base = format!("io.{}", self.source.name);
+        let mut updates: Vec<(String, serde_json::Value)> = Vec::new();
+        for (key, bits) in [("di", di), ("do", dout)] {
+            for (i, c) in bits.chars().take(16).enumerate() {
+                updates.push((format!("{base}.{key}{}", i + 1), (c == '1').into()));
+            }
+        }
+        self.stats.sentences.fetch_add(1, Ordering::Relaxed);
+        self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
+        self.bus.publish(&self.source, updates);
+    }
+
+    /// Ultimo stato della scheda I/O: (ingressi, uscite) come stringhe di 0 e 1.
+    pub fn io_bits(&self) -> (String, String) {
+        self.io_bits.lock().unwrap().clone()
     }
 
     /// Riga dal modem Heltec (Navplotter-Linux docs/PROTOCOL.md §10): `GPS <frase>` e
@@ -153,6 +221,11 @@ impl Input {
         if text.trim().is_empty() {
             return;
         }
+        if text.starts_with('!') && crate::ais::feed_0183(text) {
+            self.stats.sentences.fetch_add(1, Ordering::Relaxed);
+            self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
+            return;
+        }
         match nmea0183::parse(text) {
             Ok(mut updates) => {
                 if imu {
@@ -176,6 +249,112 @@ impl Input {
             }
             Err(_) => {
                 self.stats.errors.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Riga JSON da una scheda I/O (firmware `firmware/io-8di8do`): `hello` la identifica,
+    /// `state` porta ingressi e uscite come stringhe di 8 caratteri '0'/'1' (primo = canale 1).
+    pub fn io_line(&self, raw: &[u8]) {
+        // `C <id> <dati>`: un frame CAN della rete NMEA 2000, ricevuto dalla scheda.
+        if let Some(rest) = raw.strip_prefix(b"C ") {
+            let text = std::str::from_utf8(rest).unwrap_or("");
+            let mut parts = text.split_whitespace();
+            let id = parts.next().and_then(|h| u32::from_str_radix(h, 16).ok());
+            let data = parts.next().map_or(Some(Vec::new()), hex_bytes);
+            match (id, data) {
+                (Some(id), Some(data)) if data.len() <= 8 => {
+                    let done = self.n2k_asm.lock().unwrap().push(id, &data, now_ms());
+                    if let Some((pgn, _src, msg)) = done {
+                        self.n2k_message(pgn, &msg);
+                    }
+                }
+                _ => {
+                    self.stats.errors.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            return;
+        }
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(raw) else {
+            self.stats.errors.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        match v["t"].as_str() {
+            Some("hello") => {
+                let info = format!(
+                    "{} fw {} mac {}",
+                    v["board"].as_str().unwrap_or("?"),
+                    v["fw"].as_str().unwrap_or("?"),
+                    v["mac"].as_str().unwrap_or("?")
+                );
+                info!("{}: {info}", self.source.name);
+                *self.stats.device_info.lock().unwrap() = Some(info);
+            }
+            Some("state") => {
+                let base = format!("io.{}", self.source.name);
+                let mut updates: Vec<(String, serde_json::Value)> = Vec::new();
+                for key in ["di", "do"] {
+                    let Some(bits) = v[key].as_str() else {
+                        continue;
+                    };
+                    for (i, c) in bits.chars().take(16).enumerate() {
+                        updates.push((format!("{base}.{key}{}", i + 1), (c == '1').into()));
+                    }
+                }
+                if updates.is_empty() {
+                    self.stats.errors.fetch_add(1, Ordering::Relaxed);
+                    return;
+                }
+                *self.io_bits.lock().unwrap() = (
+                    v["di"].as_str().unwrap_or("").to_string(),
+                    v["do"].as_str().unwrap_or("").to_string(),
+                );
+                if v["expander"] == serde_json::Value::Bool(false) {
+                    self.set_connected(true, Some("uscite: l'expander I2C non risponde".into()));
+                }
+                if let Some(can) = v["can"].as_str() {
+                    updates.push((format!("{base}.can"), can.into()));
+                }
+                self.stats.sentences.fetch_add(1, Ordering::Relaxed);
+                self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
+                self.bus.publish(&self.source, updates);
+            }
+            Some("err") => {
+                self.stats.errors.fetch_add(1, Ordering::Relaxed);
+                let msg = v["msg"].as_str().unwrap_or("errore").to_string();
+                self.set_connected(true, Some(msg));
+            }
+            _ => {
+                self.stats.unsupported.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Messaggio NMEA 2000 completo: decodifica e pubblicazione sul bus.
+    pub fn n2k_message(&self, pgn: u32, data: &[u8]) {
+        // Un simulatore sulla rete si dichiara ogni pochi secondi: gli schermi lo scrivono.
+        if nmea2000::is_simulator(pgn, data) {
+            self.bus.publish(
+                &self.source,
+                [("sys.n2k.simulator", serde_json::json!(now_ms()))],
+            );
+            return;
+        }
+        if crate::ais::feed_n2k(pgn, data) {
+            self.stats.sentences.fetch_add(1, Ordering::Relaxed);
+            self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
+            return;
+        }
+        match nmea2000::decode(pgn, data) {
+            Some(updates) => {
+                self.stats.sentences.fetch_add(1, Ordering::Relaxed);
+                self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
+                if !updates.is_empty() {
+                    self.bus.publish(&self.source, updates);
+                }
+            }
+            None => {
+                self.stats.unsupported.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
@@ -232,11 +411,17 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
             stats: Arc::default(),
             bus,
             lora: Some((node.clone(), link)),
+            n2k_asm: Mutex::default(),
+            io_tx: Mutex::default(),
+            io_bits: Mutex::default(),
         });
         tokio::spawn(run_modem(input.clone(), device.clone(), tx_queue));
         return input;
     }
     let input = Input::new(bus, source, cfg.kind.label());
+    if matches!(cfg.kind, SourceKind::Io { .. } | SourceKind::Modbus { .. }) {
+        IO_BOARDS.lock().unwrap().push(input.clone());
+    }
     let task = input.clone();
     let kind = cfg.kind.clone();
     tokio::spawn(async move {
@@ -244,6 +429,9 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
             SourceKind::Serial { device, baud } => run_serial(task, device, baud).await,
             SourceKind::Udp { listen } => run_udp(task, listen).await,
             SourceKind::Tcp { connect } => run_tcp(task, connect).await,
+            SourceKind::Can { interface } => run_can(task, interface).await,
+            SourceKind::Io { connect } => run_io(task, connect).await,
+            SourceKind::Modbus { connect } => crate::modbus::run(task, connect).await,
             SourceKind::Modem { .. } => unreachable!(),
         }
     });
@@ -405,6 +593,128 @@ async fn write_modem<W: AsyncWrite + Unpin>(writer: &mut W, data: &[u8]) -> Resu
     }
 }
 
+/// Messo a vero quando il core si ferma: i thread di lettura bloccanti escono entro un secondo,
+/// altrimenti il runtime li aspetta all'infinito e systemd deve chiudere il core a forza.
+pub static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Rete NMEA 2000 da un'interfaccia SocketCAN. La lettura è bloccante, quindi sta in un thread
+/// suo; il core non scrive mai sulla rete.
+async fn run_can(input: Arc<Input>, interface: String) {
+    loop {
+        let task = input.clone();
+        let name = interface.clone();
+        let res = tokio::task::spawn_blocking(move || can::read_loop(&task, &name)).await;
+        let err = match res {
+            Ok(Err(e)) => e,
+            Ok(Ok(())) => "interfaccia chiusa".into(),
+            Err(e) => format!("lettura interrotta: {e}"),
+        };
+        input.set_connected(false, Some(err));
+        tokio::time::sleep(RETRY).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod can {
+    use super::{Input, STOPPING, nmea2000};
+    use crate::bus::now_ms;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::sync::atomic::Ordering;
+
+    fn last_err(what: &str, interface: &str) -> String {
+        format!("{what} {interface}: {}", std::io::Error::last_os_error())
+    }
+
+    pub fn read_loop(input: &Input, interface: &str) -> Result<(), String> {
+        let name = std::ffi::CString::new(interface).map_err(|_| "nome non valido".to_string())?;
+        // SAFETY: chiamate di sistema con argomenti validi; il descrittore passa a OwnedFd,
+        // che lo chiude all'uscita.
+        let fd = unsafe {
+            let index = libc::if_nametoindex(name.as_ptr());
+            if index == 0 {
+                return Err(format!(
+                    "interfaccia {interface} non trovata (modulo CAN non attivato?)"
+                ));
+            }
+            let raw = libc::socket(libc::PF_CAN, libc::SOCK_RAW, libc::CAN_RAW);
+            if raw < 0 {
+                return Err(last_err("socket CAN", interface));
+            }
+            let fd = OwnedFd::from_raw_fd(raw);
+            let mut addr: libc::sockaddr_can = std::mem::zeroed();
+            addr.can_family = libc::AF_CAN as libc::sa_family_t;
+            addr.can_ifindex = index as libc::c_int;
+            if libc::bind(
+                fd.as_raw_fd(),
+                (&raw const addr).cast(),
+                std::mem::size_of::<libc::sockaddr_can>() as libc::socklen_t,
+            ) < 0
+            {
+                return Err(last_err("bind", interface));
+            }
+            // Un secondo di attesa al massimo, per accorgersi se la rete tace.
+            let tv = libc::timeval {
+                tv_sec: 1,
+                tv_usec: 0,
+            };
+            libc::setsockopt(
+                fd.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_RCVTIMEO,
+                (&raw const tv).cast(),
+                std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+            );
+            fd
+        };
+        input.set_connected(true, None);
+        let mut asm = nmea2000::Assembler::default();
+        loop {
+            if STOPPING.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            // SAFETY: il buffer è un can_frame intero e read ne scrive al massimo la dimensione.
+            let mut frame: libc::can_frame = unsafe { std::mem::zeroed() };
+            let n = unsafe {
+                libc::read(
+                    fd.as_raw_fd(),
+                    (&raw mut frame).cast(),
+                    std::mem::size_of::<libc::can_frame>(),
+                )
+            };
+            if n < 0 {
+                let e = std::io::Error::last_os_error();
+                match e.kind() {
+                    std::io::ErrorKind::WouldBlock
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::Interrupted => continue,
+                    _ => return Err(format!("lettura {interface}: {e}")),
+                }
+            }
+            if n as usize != std::mem::size_of::<libc::can_frame>() {
+                continue;
+            }
+            // NMEA 2000 usa solo identificatori estesi; frame di errore e RTR non servono.
+            if frame.can_id & libc::CAN_EFF_FLAG == 0
+                || frame.can_id & (libc::CAN_ERR_FLAG | libc::CAN_RTR_FLAG) != 0
+            {
+                continue;
+            }
+            let len = (frame.can_dlc as usize).min(8);
+            let id = frame.can_id & libc::CAN_EFF_MASK;
+            if let Some((pgn, _src, data)) = asm.push(id, &frame.data[..len], now_ms()) {
+                input.n2k_message(pgn, &data);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod can {
+    pub fn read_loop(_input: &super::Input, _interface: &str) -> Result<(), String> {
+        Err("NMEA 2000 via SocketCAN funziona solo su Linux".into())
+    }
+}
+
 async fn run_tcp(input: Arc<Input>, addr: String) {
     loop {
         match TcpStream::connect(&addr).await {
@@ -415,6 +725,39 @@ async fn run_tcp(input: Arc<Input>, addr: String) {
                 input.set_connected(false, Some(format!("{addr}: {err}")));
             }
             Err(e) => input.set_connected(false, Some(format!("{addr}: {e}"))),
+        }
+        tokio::time::sleep(RETRY).await;
+    }
+}
+
+/// Scheda I/O via TCP. Per ora solo lettura: il core non comanda ancora le uscite.
+async fn run_io(input: Arc<Input>, addr: String) {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&addr)).await {
+            Ok(Ok(stream)) => {
+                let _ = stream.set_nodelay(true);
+                input.set_connected(true, None);
+                let (rd, mut wr) = stream.into_split();
+                // Comandi verso la scheda (uscite): una riga alla volta.
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                *input.io_tx.lock().unwrap() = Some(tx);
+                let writer = tokio::spawn(async move {
+                    while let Some(line) = rx.recv().await {
+                        if wr.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+                // La scheda manda lo stato ogni secondo: 5 s di silenzio vuol dire scheda persa.
+                let err =
+                    read_lines_with(rd, Some(Duration::from_secs(5)), |l| input.io_line(l)).await;
+                *input.io_tx.lock().unwrap() = None;
+                *input.io_bits.lock().unwrap() = Default::default();
+                writer.abort();
+                input.set_connected(false, Some(format!("{addr}: {err}")));
+            }
+            Ok(Err(e)) => input.set_connected(false, Some(format!("{addr}: {e}"))),
+            Err(_) => input.set_connected(false, Some(format!("{addr}: nessuna risposta"))),
         }
         tokio::time::sleep(RETRY).await;
     }
@@ -489,6 +832,29 @@ async fn read_lines_with<R: AsyncRead + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn io_lines() {
+        let bus = Arc::new(Bus::new(Default::default()));
+        let input = Input::new(bus.clone(), Source::new("master", 3), "io".into());
+        input.io_line(br#"{"t":"hello","board":"8di8do","fw":"0.1.0","mac":"aa:bb","ip":"x"}"#);
+        input.io_line(br#"{"t":"state","di":"10000001","do":"01000000","up":5}"#);
+        input.io_line(b"non json");
+        // vento apparente 130306, come nel test di nmea2000.rs
+        input.io_line(b"C 09FD0223 018A02FCE002FFFF");
+        let v = input.view();
+        assert_eq!(v.sentences, 2);
+        assert_eq!(v.errors, 1);
+        assert!(v.device_info.unwrap().contains("8di8do"));
+        let wind = bus.snapshot(|p| p.starts_with("wind."));
+        assert!(wind.contains_key("wind.aws"), "{wind:?}");
+        let snap = bus.snapshot(|p| p.starts_with("io.master."));
+        assert_eq!(snap.len(), 16);
+        assert_eq!(snap["io.master.di1"], serde_json::json!(true));
+        assert_eq!(snap["io.master.di2"], serde_json::json!(false));
+        assert_eq!(snap["io.master.di8"], serde_json::json!(true));
+        assert_eq!(snap["io.master.do2"], serde_json::json!(true));
+    }
 
     #[test]
     fn modem_lines() {

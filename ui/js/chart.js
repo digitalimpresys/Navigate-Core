@@ -91,15 +91,17 @@ export function createChart(container, { onFollowChange } = {}) {
       s += `<text class="wp-label" data-i18n-skip x="${px + 12}" y="${py - 10}">${esc(nextWpReal.name ?? '')}</text>`;
     }
 
-    // Bersagli AIS.
+    // Barche LoRa (verdi) e navi AIS (azzurre), in rosso con rischio di collisione.
     for (const a of ais) {
+      if (!Number.isFinite(a.lat)) continue;
       const p = toXY(a.lat, a.lon);
       const [px, py] = toScreen(p.x, p.y);
       const len = (a.sog * 1.943844 / 6) * view.scale; // vettore 10 minuti
-      s += `<g transform="translate(${px} ${py}) rotate(${deg(a.cog)})">
+      const cls = a.alarm ? ' t-alarm' : a.src === 'ais' ? ' t-ais' : '';
+      s += `<g class="tgt${cls}" transform="translate(${px} ${py}) rotate(${deg(a.cog)})">
         <line class="ais-vec" x1="0" y1="0" x2="0" y2="${-len}"/>
         <path class="ais" d="M0,-10 L6,8 L0,4 L-6,8 Z"/></g>
-        <text class="ais-label" data-i18n-skip x="${px + 10}" y="${py + 16}">${esc(a.name ?? '')}</text>`;
+        <text class="ais-label${cls}" data-i18n-skip x="${px + 10}" y="${py + 16}">${esc(a.name || (a.src === 'ais' ? `MMSI ${a.mmsi}` : ''))}</text>`;
     }
 
     // Barca: vettore COG 10 minuti (solo con COG e SOG validi), sagoma orientata secondo la prua

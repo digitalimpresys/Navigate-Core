@@ -1,7 +1,7 @@
 // Quadro elettrico simulato. Pubblica lo stato dei circuiti e, di conseguenza,
 // quello delle luci di navigazione, nello stesso formato snapshot/delta del core:
 //   elec.selector                 'engine' | 'off' | 'house'
-//   elec.circuit.<id>.on          interruttore acceso/spento (id = A1…A16, B1…B16)
+//   elec.circuit.<id>.on          interruttore acceso/spento (id = M1…M8 della 8DI8DO, A1…A16 della KC868-A16)
 //   elec.circuit.<id>.powered     alimentato (acceso e selettore non su OFF)
 //   elec.circuit.<id>.current     corrente assorbita [A]
 //   elec.battery.engine.voltage   elec.battery.house.voltage [V]
@@ -11,16 +11,16 @@
 // In fase 1 i comandi diventeranno messaggi { type: "command", path, value } verso il core,
 // che li tradurrà in uscite delle schede KC868-A16.
 
-import { loadCircuits, ROLES } from './circuits.js';
+import { loadCircuits, migrateIds, ROLES } from './circuits.js';
 
 const KEY = 'nc.panel.v2';
 const LIGHT_IDS = ['starboard', 'port', 'stern', 'steaming', 'anchor'];
-const DEFAULT = { selector: 'house', on: { A1: true, A4: true, A6: true, B2: true, B4: true } };
+const DEFAULT = { selector: 'house', on: { A1: true, A4: true, A6: true, A10: true, A12: true } };
 
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (s && s.on && ['engine', 'off', 'house'].includes(s.selector)) return s;
+    if (s && s.on && ['engine', 'off', 'house'].includes(s.selector)) return { ...s, on: migrateIds(s.on) };
   } catch { /* storage non disponibile */ }
   return structuredClone(DEFAULT);
 }
@@ -32,7 +32,8 @@ export function savedLights() {
   return new Set(circuits.filter((c) => c.role && state.on[c.id]).flatMap((c) => ROLES[c.role]?.lights ?? []));
 }
 
-export function startElectricalMock(onMessage) {
+// `isReal(id)`: uscite comandate davvero da una scheda (lo stato arriva dal core, non da qui).
+export function startElectricalMock(onMessage, isReal = () => false) {
   let state = load();
   let circuits = loadCircuits();
   let t = 0;
@@ -42,6 +43,7 @@ export function startElectricalMock(onMessage) {
     const v = {};
     let total = 0;
     for (const c of circuits) {
+      if (isReal(c.id)) continue;
       const on = !!state.on[c.id];
       const powered = on && live;
       let amps = 0;
@@ -54,7 +56,7 @@ export function startElectricalMock(onMessage) {
       v[`elec.circuit.${c.id}.powered`] = powered;
       v[`elec.circuit.${c.id}.current`] = +amps.toFixed(2);
     }
-    const lit = new Set(circuits.filter((c) => c.role && state.on[c.id] && live).flatMap((c) => ROLES[c.role]?.lights ?? []));
+    const lit = new Set(circuits.filter((c) => !isReal(c.id) && c.role && state.on[c.id] && live).flatMap((c) => ROLES[c.role]?.lights ?? []));
     for (const id of LIGHT_IDS) v[`lights.nav.${id}`] = lit.has(id);
     const sag = total * 0.018;
     v['elec.selector'] = state.selector;
@@ -71,7 +73,7 @@ export function startElectricalMock(onMessage) {
   // Allinea più finestre aperte (es. Home e Pannello su due schede).
   window.addEventListener('storage', (e) => {
     if (e.key === KEY) state = load();
-    else if (e.key === 'nc.circuits') circuits = loadCircuits();
+    else if (e.key === 'nc.circuits' || e.key === 'nc.setup.cache') circuits = loadCircuits();
     else return;
     onMessage({ type: 'delta', ts: Date.now(), values: values() });
   });
@@ -83,6 +85,8 @@ export function startElectricalMock(onMessage) {
 
   return {
     circuits: () => circuits,
+    // Composizione del pannello cambiata nel Setup.
+    reload() { circuits = loadCircuits(); onMessage({ type: 'delta', ts: Date.now(), values: values() }); },
     // Comandi: gli stessi che in seguito verranno inviati al core.
     setCircuit(id, on) { state.on[id] = !!on; save(); },
     setSelector(sel) { state.selector = sel; save(); },

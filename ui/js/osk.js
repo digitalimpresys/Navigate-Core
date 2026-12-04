@@ -8,7 +8,15 @@ const ROWS = {
     ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', 'è', 'é'],
     ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'ò', 'à', 'ù'],
     ['⇧', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '-', '⌫'],
-    ['°', '/', 'SPACE', '+', 'FATTO'],
+    ['SYM', '/', '@', 'SPACE', '?', '!', 'FATTO'],
+  ],
+  // Numeri e simboli (tasto "#+=" della tastiera di testo; "abc" torna alle lettere).
+  sym: [
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '°', '€'],
+    ['!', '"', '#', '$', '%', '&', '/', '(', ')', '=', '?', '^'],
+    ['@', '*', '+', '-', '_', ':', ';', '<', '>', '[', ']', '⌫'],
+    ['{', '}', '|', '\\', '~', '`', '§', '£', ',', '.', "'", '´'],
+    ['ABC', '@', 'SPACE', '.', 'FATTO'],
   ],
   number: [
     ['7', '8', '9'],
@@ -34,17 +42,18 @@ export function initOnScreenKeyboard() {
 
   function render() {
     kb.classList.toggle('osk-num', mode === 'number');
+    const esc = (x) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     kb.innerHTML = ROWS[mode].map((row) => `<div class="osk-row">${row.map((k) => {
-      const label = k === 'SPACE' ? 'spazio' : k === 'FATTO' ? 'Fatto' : shift && k.length === 1 ? k.toUpperCase() : k;
-      const cls = { SPACE: 'osk-space', FATTO: 'osk-done', '⇧': `osk-mod${shift ? ' on' : ''}`, '⌫': 'osk-mod' }[k] || '';
-      return `<button type="button" class="osk-key ${cls}" data-k="${k}">${label}</button>`;
+      const label = { SPACE: 'spazio', FATTO: 'Fatto', SYM: '#+=', ABC: 'abc' }[k] ?? (shift && k.length === 1 ? k.toUpperCase() : k);
+      const cls = { SPACE: 'osk-space', FATTO: 'osk-done', '⇧': `osk-mod${shift ? ' on' : ''}`, '⌫': 'osk-mod', SYM: 'osk-mod', ABC: 'osk-mod' }[k] || '';
+      return `<button type="button" class="osk-key ${cls}" data-k="${esc(k)}">${esc(label)}</button>`;
     }).join('')}</div>`).join('');
   }
 
   function open(el) {
     target = el;
     const m = el.type === 'number' ? 'number' : 'text';
-    if (m !== mode || !kb.innerHTML) { mode = m; render(); }
+    if (m === 'number' ? mode !== 'number' : mode === 'number' || !kb.innerHTML) { mode = m; render(); }
     kb.classList.add('open');
     document.body.classList.add('osk-open');
     setTimeout(() => el.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
@@ -92,11 +101,12 @@ export function initOnScreenKeyboard() {
     if (k === 'FATTO') return close();
     if (k === '⌫') return backspace();
     if (k === '⇧') { shift = !shift; return render(); }
-    insert(k === 'SPACE' ? ' ' : shift ? k.toUpperCase() : k);
+    if (k === 'SYM' || k === 'ABC') { mode = k === 'SYM' ? 'sym' : 'text'; shift = false; return render(); }
+    insert(k === 'SPACE' ? ' ' : shift && mode === 'text' ? k.toUpperCase() : k);
     if (shift) { shift = false; render(); }
   });
 
-  const isField = (el) => el instanceof HTMLInputElement && ['text', 'number', 'search', ''].includes(el.type);
+  const isField = (el) => el instanceof HTMLInputElement && ['text', 'number', 'search', 'password', ''].includes(el.type);
 
   document.addEventListener('focusin', (ev) => {
     if (!isField(ev.target)) return;

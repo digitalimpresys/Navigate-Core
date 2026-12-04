@@ -3,18 +3,34 @@
 //! Legge i sensori (NMEA 0183 da seriale/USB, UDP, TCP), mantiene il bus dati e
 //! lo trasmette all'interfaccia touch via WebSocket. Serve anche i file della UI.
 
+mod ais;
+mod alarms;
 mod api;
 mod bgwrite;
+mod ble;
 mod bus;
+mod camalarm;
+mod cameras;
+mod camptz;
+mod camvideo;
+mod camvision;
 mod config;
 mod derived;
 mod imu;
 mod imupair;
+mod io;
+mod logbook;
 mod lora;
+mod maps;
+mod modbus;
 mod navplotter_api;
 mod nmea0183;
+mod nmea2000;
 mod onboard;
+mod pmtiles;
 mod routesim;
+mod rtspauth;
+mod setup;
 mod sim;
 mod sources;
 mod waypoints;
@@ -35,6 +51,7 @@ Uso: navigate-core [opzioni]
   --sim           attiva il simulatore NMEA
   --no-sim        disattiva il simulatore
   parse           legge frasi NMEA da stdin e stampa i valori (prova di un log)
+  n2k             legge l'uscita di candump da stdin e stampa i valori NMEA 2000
 ";
 
 #[tokio::main]
@@ -59,6 +76,23 @@ async fn main() {
             "--sim" => sim = Some(true),
             "--no-sim" => sim = Some(false),
             "parse" => return parse_stdin(),
+            "n2k" => return n2k_stdin(),
+            "account-reset" => {
+                let dir = args
+                    .next()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("/var/lib/navigate"));
+                match setup::reset_account(&dir) {
+                    Ok(()) => println!(
+                        "Account del Setup cancellato: al prossimo accesso se ne crea uno nuovo."
+                    ),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
             "-h" | "--help" => {
                 print!("{USAGE}");
                 return;
@@ -128,8 +162,12 @@ async fn main() {
     )));
     lora::spawn_node_task(bus.clone(), node.clone());
     imu::init(data_dir.as_ref());
+    setup::init(data_dir.as_ref());
+    camvision::init(data_dir.as_ref());
     imupair::init(data_dir.as_ref());
     imupair::spawn();
+    ble::spawn(bus.clone());
+    ble::spawn_poller(bus.clone());
     let userdata = waypoints::UserStore::new(data_dir.as_ref());
     waypoints::spawn(bus.clone(), userdata.clone());
     let onboard_app = onboard::Onboard {
@@ -141,6 +179,10 @@ async fn main() {
         simulated: cfg.simulator.enabled,
     };
     onboard::spawn(onboard_app.clone());
+    let logbook = logbook::Logbook::new(data_dir.as_ref(), bus.clone());
+    logbook::spawn(logbook.clone());
+    alarms::spawn(bus.clone(), logbook.clone());
+    camalarm::spawn(bus.clone());
     // Simulazione lungo la rotta per le prove al tavolo: sempre spenta all'avvio.
     routesim::spawn(onboard_app.clone());
 
@@ -192,15 +234,29 @@ async fn main() {
         .tiles_dir
         .clone()
         .or_else(|| data_dir.as_ref().map(|d| d.join("tiles")));
+    // Mappe offline: cartelle predefinite, il Setup → Mappe può sceglierne altre.
+    maps::init(
+        tiles_dir,
+        data_dir.as_ref().map(|d| d.join("layers")),
+        data_dir.as_ref().map(|d| d.join("mappa.pmtiles")),
+    );
     let nav = navplotter_api::NavApp {
         node,
         userdata,
         host,
     };
     let router = api::router(app, cfg.server.ui_dir.clone())
-        .merge(navplotter_api::router(nav, tiles_dir))
+        .merge(navplotter_api::router(nav))
+        .merge(maps::router())
+        .merge(cameras::router())
+        .merge(camvision::router())
+        .merge(camalarm::router())
+        .merge(logbook::router(logbook))
+        .merge(ais::router())
         .merge(routesim::router(onboard_app.clone()))
         .merge(imu::router())
+        .merge(io::router())
+        .merge(setup::router())
         .merge(imupair::router())
         .merge(onboard::router(onboard_app));
 
@@ -221,6 +277,16 @@ async fn main() {
             .expect("SIGTERM");
         tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
         info!("arresto");
+        sources::STOPPING.store(true, std::sync::atomic::Ordering::Relaxed);
+        // Video, immagini dal vivo e aggiornamenti restano aperti finché il browser non li chiude:
+        // l'arresto "gentile" li aspetterebbe per sempre (e systemd ucciderebbe dopo 90 s).
+        // Si lascia un attimo per finire le richieste brevi, poi si esce; i figli (ffmpeg) li
+        // chiude systemd con il resto del servizio.
+        tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            info!("arresto: connessioni ancora aperte, esco lo stesso");
+            std::process::exit(0);
+        });
     };
     if let Err(e) = axum::serve(
         listener,
@@ -232,6 +298,49 @@ async fn main() {
         error!("server: {e}");
         std::process::exit(1);
     }
+}
+
+/// `candump can0 | navigate-core n2k`: mostra cosa capisce il core della rete NMEA 2000.
+/// Accetta i due formati di candump: `can0  09FD0223   [8]  01 8A ...` e `can0 09FD0223#018A...`.
+fn n2k_stdin() {
+    use std::io::BufRead;
+    let mut asm = nmea2000::Assembler::default();
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        let Some((id, data)) = candump_line(&line) else {
+            continue;
+        };
+        let Some((pgn, src, msg)) = asm.push(id, &data, bus::now_ms()) else {
+            continue;
+        };
+        if nmea2000::is_simulator(pgn, &msg) {
+            println!("{pgn} da {src}: SIMULATORE");
+            continue;
+        }
+        match nmea2000::decode(pgn, &msg) {
+            Some(u) => {
+                let values: serde_json::Map<_, _> =
+                    u.into_iter().map(|(p, v)| (p.to_string(), v)).collect();
+                println!("{pgn} da {src}: {}", serde_json::Value::Object(values));
+            }
+            None => println!("{pgn} da {src}: non gestito"),
+        }
+    }
+}
+
+fn candump_line(line: &str) -> Option<(u32, Vec<u8>)> {
+    let hex = |s: &str| u8::from_str_radix(s, 16).ok();
+    let mut words = line.split_whitespace().filter(|w| !w.starts_with('('));
+    words.next()?; // interfaccia
+    let second = words.next()?;
+    if let Some((id, payload)) = second.split_once('#') {
+        let data = (0..payload.len() / 2)
+            .map(|i| hex(payload.get(i * 2..i * 2 + 2)?))
+            .collect::<Option<Vec<u8>>>()?;
+        return Some((u32::from_str_radix(id, 16).ok()?, data));
+    }
+    let id = u32::from_str_radix(second, 16).ok()?;
+    words.next()?; // [8]
+    Some((id, words.map(hex).collect::<Option<Vec<u8>>>()?))
 }
 
 /// `navigate-core parse < log.nmea`: mostra cosa capisce il core di ogni frase.

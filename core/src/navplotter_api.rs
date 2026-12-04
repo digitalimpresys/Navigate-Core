@@ -13,10 +13,8 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tower_http::cors::CorsLayer;
-use tower_http::services::ServeDir;
 
 const USERDATA_MAX: usize = 32 * 1024;
 /// /meteo chiede le previsioni solo a questi server (web app: navplotter-meteo.js).
@@ -33,8 +31,8 @@ pub struct NavApp {
     pub host: String,
 }
 
-pub fn router(app: NavApp, tiles_dir: Option<PathBuf>) -> Router {
-    let mut r = Router::new()
+pub fn router(app: NavApp) -> Router {
+    Router::new()
         .route("/api/state", get(state))
         .route("/api/config", get(config_get).post(config_post))
         .route("/api/userdata", get(userdata_get).post(userdata_post))
@@ -46,11 +44,8 @@ pub fn router(app: NavApp, tiles_dir: Option<PathBuf>) -> Router {
         .route("/api/track.gpx", get(track_gpx))
         .route("/api/track/new", post(track_new))
         .route("/meteo", get(meteo))
-        .with_state(app);
-    if let Some(dir) = tiles_dir {
-        r = r.nest_service("/tiles", ServeDir::new(dir));
-    }
-    r.layer(CorsLayer::permissive())
+        .with_state(app)
+        .layer(CorsLayer::permissive())
 }
 
 fn no_store(v: Value) -> Response {
@@ -83,7 +78,16 @@ async fn config_get(State(app): State<NavApp>) -> Response {
     no_store(app.node.lock().unwrap().config_json(&app.host))
 }
 
-async fn config_post(State(app): State<NavApp>, RawQuery(q): RawQuery, body: Bytes) -> Response {
+async fn config_post(
+    State(app): State<NavApp>,
+    RawQuery(q): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    // nome e condivisione LoRa: impostazioni del Setup, con un account serve l'accesso
+    if !crate::setup::allowed(&headers) {
+        return crate::setup::denied();
+    }
     let mut n = app.node.lock().unwrap();
     n.apply_config(&form(q, &body));
     let mut reply = n.config_json(&app.host);

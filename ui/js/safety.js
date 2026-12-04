@@ -1,6 +1,7 @@
 // Sicurezza su ogni pagina (plancia, pagina iniziale, pannello): pulsante MOB sempre visibile e
 // barra degli allarmi con suono. Ha un suo collegamento al core, separato dal resto della pagina,
-// così funziona ovunque. Gli allarmi li decide il core (alarm.mob, alarm.anchor, lora.alarm).
+// così funziona ovunque. Gli allarmi li decide il core (alarm.mob, alarm.anchor, lora.alarm,
+// alarm.depth, alarm.battery, alarm.gps, alarm.arrival).
 //
 // - Se il core non risponde più, l'ultimo stato resta sullo schermo con "CORE SCOLLEGATO" e un
 //   suono: un allarme non sparisce solo perché manca il collegamento.
@@ -12,6 +13,9 @@ import { choose, confirmBox, notice } from './dialogs.js';
 
 const D2R = Math.PI / 180;
 const SILENCE_MS = 120000;
+const STANDBY_MS = 10 * 60000;
+const FOREVER = 8.64e15;           // "tacitato finché dura" (numero, così si salva nel browser)
+const UI_KEY = 'nc.alarmUi';
 const STALE_MS = 5000;       // senza notizie dal core per più di così: scollegato
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const PATHS = ['alarm.*', 'lora.alarm', 'nav.position', 'nav.fix', 'anchor.state', 'sim.route'];
@@ -48,6 +52,10 @@ const SOUNDS = {
   mob: { every: 2500, seq: [[1300, 0.18], [850, 0.18], [1300, 0.18], [850, 0.18], [1300, 0.18], [850, 0.18]] },
   anchor: { every: 3000, seq: [[1000, 0.3], [0, 0.15], [1000, 0.3], [0, 0.15], [1000, 0.3]] },
   collision: { every: 4000, seq: [[1600, 0.12], [0, 0.08], [1600, 0.12], [0, 0.08], [1600, 0.12]] },
+  depth: { every: 3000, seq: [[1200, 0.15], [0, 0.1], [1200, 0.15], [0, 0.1], [1200, 0.15], [0, 0.1], [1200, 0.15]] },
+  battery: { every: 20000, seq: [[700, 0.4], [0, 0.2], [700, 0.4]] },
+  gps: { every: 10000, seq: [[900, 0.25], [0, 0.15], [600, 0.4]] },
+  arrival: { every: 1e9, seq: [[660, 0.15], [880, 0.15], [1100, 0.3]] },
   offline: { every: 6000, seq: [[600, 0.4], [0, 0.2], [450, 0.6]] },
 };
 
@@ -89,6 +97,28 @@ export function initSafety(opts = {}) {
     btn.setAttribute('aria-label', 'Uomo a mare: salva la posizione');
     header.querySelector('.sb-right')?.prepend(btn);
   }
+  // Campanella degli allarmi accanto a MOB: apre la pagina Allarmi.
+  let bell = document.getElementById('alarm-bell');
+  if (!bell) {
+    bell = document.createElement('button');
+    bell.id = 'alarm-bell'; bell.className = 'alarm-bell'; bell.type = 'button';
+    bell.innerHTML = '<svg viewBox="0 0 24 24" class="ic"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><b class="ab-n"></b>';
+    btn.after(bell);
+  }
+  const panel = document.createElement('div');
+  panel.className = 'alarm-panel'; panel.hidden = true;
+  panel.setAttribute('role', 'dialog');
+  panel.innerHTML = `<div class="ap-sheet">
+      <div class="ap-head"><b>Allarmi</b><span class="muted-s">ogni allarme è già scritto nel giornale di bordo quando parte e quando finisce</span>
+        <button class="set-btn" data-alarm="mute-all">Tacita tutti</button><button class="set-btn primary" data-alarm="close">Chiudi</button></div>
+      <div class="ap-list"></div>
+      <p class="ap-empty muted">Nessun allarme in corso.</p>
+      <p class="muted-s ap-note">Tacita: niente suono finché l'allarme dura. Standby: niente suono per 10 minuti, poi torna nella barra e suona. Elimina: lo toglie anche da qui finché la causa non finisce (se ritorna, suona di nuovo). L'uomo a mare ha i suoi pulsanti. Valgono solo su questo schermo.</p>
+    </div>`;
+  document.body.appendChild(panel);
+  const openPanel = (on) => { panel.hidden = !on; render(); };
+  bell.addEventListener('click', () => openPanel(panel.hidden));
+  panel.addEventListener('click', (e) => { if (e.target === panel) openPanel(false); });
   let bar = document.getElementById('alarm-bar');
   if (!bar) {
     bar = document.createElement('div');
@@ -106,15 +136,16 @@ export function initSafety(opts = {}) {
   // indietro rende il dato vecchio.
   const mono = () => performance.now();
   const vals = {}, at = {}, atWall = {};
-  let lastMsg = -Infinity, lastMsgWall = 0, connected = false, everConnected = false;
-  const ageOf = (m, w) => { const dw = Date.now() - w; return dw < -1000 ? Infinity : Math.max(mono() - m, dw); };
-  const ageMs = (k) => (k in at ? ageOf(at[k], atWall[k]) : Infinity);
+  let lastMsg = -FOREVER, lastMsgWall = 0, connected = false, everConnected = false;
+  const ageOf = (m, w) => { const dw = Date.now() - w; return dw < -1000 ? FOREVER : Math.max(mono() - m, dw); };
+  const ageMs = (k) => (k in at ? ageOf(at[k], atWall[k]) : FOREVER);
   function apply(msg) {
-    if (msg.type === 'snapshot') for (const k of Object.keys(vals)) delete vals[k];
+    if (msg.type === 'snapshot') { for (const k of Object.keys(vals)) delete vals[k]; ready = true; }
     const now = mono(), wall = Date.now();
     for (const [k, v] of Object.entries(msg.values || {})) { vals[k] = v; at[k] = now; atWall[k] = wall; }
     lastMsg = now; lastMsgWall = wall;
     render();
+    try { camPop(); } catch (e) { console.error(e); }
   }
   // Posizione della barca solo se aggiornata (e con il core collegato).
   const boatPos = () => {
@@ -141,6 +172,31 @@ export function initSafety(opts = {}) {
 
   // ---------- Allarmi ----------
   const silenced = {}, lastSound = {}, seen = {};
+  const arrivalSeen = new Set();   // avvisi di arrivo chiusi su questo schermo
+  const acked = new Set();         // allarmi "eliminati" su questo schermo (finché durano)
+  const visto = new Set();         // "Visto": fuori dalla barra, restano nella pagina Allarmi
+  const standby = {};              // id → fino a quando (poi tornano nella barra)
+  // Tacita, Visto, Standby ed Elimina restano anche cambiando pagina (stesso schermo): si
+  // salvano nel browser e si dimenticano solo quando il core dice che l'allarme è finito.
+  let uiSaved = '';
+  try {
+    const u = JSON.parse(localStorage.getItem(UI_KEY) || '{}');
+    Object.assign(silenced, u.silenced || {}); Object.assign(standby, u.standby || {});
+    for (const id of u.acked || []) acked.add(id);
+    for (const id of u.visto || []) visto.add(id);
+    uiSaved = JSON.stringify(u);
+  } catch { /* niente di salvato */ }
+  function saveUi() {
+    const now = Date.now();
+    const sil = Object.fromEntries(Object.entries(silenced).filter(([, t]) => t > now));
+    const txt = JSON.stringify({ silenced: sil, standby, acked: [...acked], visto: [...visto] });
+    if (txt === uiSaved) return;
+    uiSaved = txt;
+    try { localStorage.setItem(UI_KEY, txt); } catch { /* il browser non salva: vale solo per questa pagina */ }
+  }
+  let ready = false;               // arrivato lo stato completo dal core
+  const NO_ACK = /^(mob|offline$|sound$)/;
+  let lastList = [];
 
   function active() {
     const out = [];
@@ -246,6 +302,32 @@ export function initSafety(opts = {}) {
     }
     const col = vals['lora.alarm'];
     if (col) out.push({ id: 'collision', level: 'bad', title: 'RISCHIO COLLISIONE', text: keepText(col), btns: [['mute', 'Silenzia']] });
+    // Fondale, batterie, GPS, arrivo: li decide il core (core/src/alarms.rs, soglie in Setup → Allarmi).
+    const num = (v, d = 1) => Number(v).toLocaleString(LOCALE, { minimumFractionDigits: d, maximumFractionDigits: d });
+    const old = (a) => (a?.stale ? ' · <b>dato non più aggiornato</b>' : '');
+    const dp = vals['alarm.depth'];
+    if (dp) {
+      out.push({ id: 'depth', level: 'bad', title: 'FONDALE BASSO',
+        text: `${Number.isFinite(dp.depth) ? `<b>${num(dp.depth)} m</b>` : 'profondità non nota'} (soglia ${num(dp.min)} m)${old(dp)}`, btns: [['mute', 'Silenzia']] });
+    }
+    const bt = vals['alarm.battery'];
+    if (bt && Array.isArray(bt.list) && bt.list.length) {
+      out.push({ id: 'battery', level: 'bad', title: bt.list.length > 1 ? 'BATTERIE SCARICHE' : 'BATTERIA SCARICA',
+        text: bt.list.map((b) => `${esc(b.name)} <b>${Number.isFinite(b.v) ? `${num(b.v, 2)} V` : '?'}</b> (soglia ${num(b.min)} V)`).join(' · ') + old(bt),
+        btns: [['mute', 'Silenzia']] });
+    }
+    const gp = vals['alarm.gps'];
+    if (gp) {
+      out.push({ id: 'gps', level: 'bad', title: 'GPS PERSO',
+        text: `nessuna posizione ${Number.isFinite(gp.ageS) ? `da <b>${fmtAge(gp.ageS * 1000)}</b>` : 'dal GPS'}: controlla il ricevitore; carta, rotta, ancora e collisioni non sono aggiornate`,
+        btns: [['mute', 'Silenzia']] });
+    }
+    const ar = vals['alarm.arrival'];
+    if (ar && !arrivalSeen.has(`${ar.name}|${ar.since}`)) {
+      out.push({ id: 'arrival', level: 'info', title: 'ARRIVO AL WAYPOINT',
+        text: `<b>${esc(ar.name)}</b>${ar.next ? ` · ora verso <b>${esc(ar.next)}</b>` : ' · ultimo waypoint'}`, key: `${ar.name}|${ar.since}`,
+        btns: [['arrival-ok', 'OK']] });
+    }
     // Simulazione di rotta accesa: su ogni schermo, finché il core la pubblica.
     const sr = vals['sim.route'];
     // Anche dalla sola posizione segnata dalla prova (lo stato può arrivare un attimo dopo).
@@ -376,25 +458,82 @@ export function initSafety(opts = {}) {
     }
     if (off) {
       list.unshift({ id: 'offline', level: 'offline', title: 'CORE SCOLLEGATO',
-        text: shown.length ? 'gli allarmi qui sotto sono l\'ultimo stato noto, non aggiornato' : 'stato di MOB, ancora e collisione non aggiornato', btns: [['mute', 'Silenzia']] });
+        text: shown.length ? 'gli allarmi qui sotto sono l\'ultimo stato noto, non aggiornato' : 'stato di MOB, ancora, collisione, fondale, batterie e GPS non aggiornato', btns: [['mute', 'Silenzia']] });
     }
     if (list.length && audioBlocked()) {
       list.push({ id: 'sound', level: 'info', title: 'SUONO BLOCCATO', text: 'tocca lo schermo per attivare il suono degli allarmi', btns: [['sound', 'Attiva suono']] });
     }
-    bar.hidden = !list.length;
-    // Righe aggiornate al loro posto, senza ricrearle: un pulsante che si sta toccando resta lo
-    // stesso elemento (il tocco non si perde) e lo scorrimento della barra non salta.
-    const rows = new Map([...bar.children].map((el) => [el.dataset.id, el]));
-    // Prima si tolgono le righe sparite: quelle che restano non si spostano (un tocco in corso
-    // su una di loro non si perde).
+    // Allarmi normali (non MOB): nella barra solo "Visto"; nella pagina Allarmi Tacita (niente
+    // suono finché dura), Standby (10 minuti, poi torna nella barra e suona) ed Elimina (fuori
+    // anche dalla pagina finché la causa non finisce). Valgono su questo schermo.
+    for (const id of Object.keys(standby)) if (standby[id] <= now) { delete standby[id]; delete silenced[id]; visto.delete(id); }
+    for (const a of list) {
+      a.ackable = !NO_ACK.test(a.id);
+      if (!a.ackable) continue;
+      const extra = a.btns.filter(([k]) => k !== 'mute');
+      a.pageBtns = [...extra,
+        silenced[a.id] === FOREVER ? ['unmute', 'Riattiva suono'] : ['tacita', 'Tacita'],
+        standby[a.id] ? ['unstandby', 'Togli standby'] : ['standby', 'Standby 10 min'],
+        ['ack', 'Elimina']];
+      a.barBtns = [...extra.slice(0, 1), ['seen', 'Visto']];
+    }
+    const vis = list.filter((a) => a.id !== 'sound' && !acked.has(a.id));
+    lastList = vis;
+    // Nella pagina una riga sola, la più urgente. MOB resta sempre; le altre finché non si tocca
+    // "Visto" (o sono tacitate o in standby).
+    const inBar = (a) => a.id !== 'sound' && !acked.has(a.id) && (a.level === 'mob' || (!visto.has(a.id) && !(silenced[a.id] > now)));
+    const top = list.find(inBar);
+    const n = vis.length;
+    const more = n > 1 ? ` <span class="alarm-muted">· altri ${n - 1} nella pagina Allarmi</span>` : '';
+    const barList = top ? [{ ...top, bar: true, text: `${top.text}${more}`,
+      btns: top.barBtns || [...top.btns.slice(0, 3), ['open', n > 1 ? `Allarmi (${n})` : 'Apri']] }] : [];
+    bar.hidden = !barList.length;
+    paint(bar, barList, now, off);
+    // Campanella accanto a MOB: rossa se un allarme suona, gialla se tutti tacitati o in
+    // standby, grigia se non c'è niente.
+    const ringing = vis.some((a) => a.level !== 'info' && !(silenced[a.id] > now));
+    bell.className = `alarm-bell${n ? (ringing ? ' ring' : ' quiet') : ''}`;
+    bell.querySelector('.ab-n').textContent = n ? String(n) : '';
+    bell.setAttribute('aria-label', n ? `Allarmi: ${n}` : 'Allarmi: nessuno');
+    if (!panel.hidden) {
+      panel.querySelector('.ap-empty').hidden = n > 0;
+      panel.querySelector('[data-alarm="mute-all"]').hidden = !vis.some((a) => SOUNDS[a.sound || a.id] && !(silenced[a.id] > now));
+      const sound = list.find((a) => a.id === 'sound');
+      paint(panel.querySelector('.ap-list'), [...vis.map((a) => ({ ...a, btns: a.pageBtns || a.btns })), ...(sound ? [sound] : [])], now, off);
+    }
+    document.body.classList.toggle('mob-active', list.some((a) => a.id.startsWith('mobx-')));
+    for (const a of list) {
+      const s = SOUNDS[a.sound || a.id];
+      if (!s || acked.has(a.id)) continue;
+      if (!seen[a.id]) { seen[a.id] = true; lastSound[a.id] = 0; }
+      if (silenced[a.id] > now || now - (lastSound[a.id] || 0) < s.every) continue;
+      lastSound[a.id] = now;
+      try { tones(s.seq); } catch { /* il suono non deve fermare il resto */ }
+    }
+    // Allarmi finiti: si dimentica cosa si era scelto, ma solo con lo stato vero dal core
+    // (appena aperta la pagina gli allarmi non sono ancora arrivati).
+    const known = ready && !off;
+    for (const id of Object.keys(seen)) if (!list.some((a) => a.id === id)) { delete seen[id]; if (known) delete silenced[id]; }
+    if (known) for (const id of Object.keys(silenced)) if (!list.some((a) => a.id === id)) delete silenced[id];
+    if (known) {
+      for (const set of [acked, visto]) for (const id of set) if (!list.some((a) => a.id === id)) set.delete(id);
+      for (const id of Object.keys(standby)) if (!list.some((a) => a.id === id)) delete standby[id];
+    }
+    saveUi();
+  }
+
+  // Righe aggiornate al loro posto, senza ricrearle: un pulsante che si sta toccando resta lo
+  // stesso elemento (il tocco non si perde) e lo scorrimento non salta.
+  function paint(box, list, now, off) {
+    const rows = new Map([...box.children].map((el) => [el.dataset.id, el]));
     const keep = new Set(list.map((a) => a.id));
     for (const [id, el] of rows) if (!keep.has(id)) { el.remove(); rows.delete(id); }
     let prev = null;
     for (const a of list) {
       const muted = silenced[a.id] > now;
       const stale = off && a.id !== 'offline' && a.id !== 'sound' && !a.id.startsWith('mobp-') && a.id !== 'mob-bad';
-      const cls = `alarm alarm-${a.level}${stale ? ' alarm-stale' : ''}`;
-      const text = `<span class="alarm-title">${a.title}</span> ${a.text}${stale ? ' <span class="alarm-muted">· non aggiornato</span>' : ''}${muted ? ' <span class="alarm-muted">· suono silenziato</span>' : ''}`;
+      const cls = `alarm alarm-${a.level}${stale ? ' alarm-stale' : ''}${a.bar ? ' alarm-one' : ''}${muted && a.level !== 'mob' ? ' alarm-silenced' : ''}`;
+      const text = `<span class="alarm-title">${a.title}</span> ${a.text}${stale ? ' <span class="alarm-muted">· non aggiornato</span>' : ''}${standby[a.id] ? ` <span class="alarm-muted">· in standby fino alle ${hms(standby[a.id]).slice(0, 5)}</span>` : silenced[a.id] === FOREVER ? ' <span class="alarm-muted">· tacitato</span>' : muted ? ' <span class="alarm-muted">· suono silenziato</span>' : ''}`;
       const btns = a.btns.filter(([k]) => !(k === 'mute' && muted)).map(([k, l]) => `<button class="set-btn" data-alarm="${k}">${l}</button>`).join('');
       let el = rows.get(a.id);
       rows.delete(a.id);
@@ -407,30 +546,70 @@ export function initSafety(opts = {}) {
       if ((el.dataset.pid || '') !== (a.pid || '')) el.dataset.pid = a.pid || '';
       if (el._text !== text) { el.firstElementChild.innerHTML = text; el._text = text; }
       if (el._btns !== btns) { el.lastElementChild.innerHTML = btns; el._btns = btns; }
-      const want = prev ? prev.nextElementSibling : bar.firstElementChild;
-      if (want !== el) bar.insertBefore(el, want);
+      const want = prev ? prev.nextElementSibling : box.firstElementChild;
+      if (want !== el) box.insertBefore(el, want);
       prev = el;
     }
-    document.body.classList.toggle('mob-active', list.some((a) => a.id.startsWith('mobx-')));
-    for (const a of list) {
-      const s = SOUNDS[a.sound || a.id];
-      if (!s) continue;
-      if (!seen[a.id]) { seen[a.id] = true; lastSound[a.id] = 0; }
-      if (silenced[a.id] > now || now - (lastSound[a.id] || 0) < s.every) continue;
-      lastSound[a.id] = now;
-      try { tones(s.seq); } catch { /* il suono non deve fermare il resto */ }
-    }
-    for (const id of Object.keys(seen)) if (!list.some((a) => a.id === id)) { delete seen[id]; delete silenced[id]; }
   }
   const safeRender = () => { try { render(); } catch (e) { console.error(e); } };
 
-  bar.addEventListener('click', async (e) => {
+  // ---------- Telecamera verso l'allarme (alarm.camera, dal core) ----------
+  // Il core ha girato una telecamera verso l'allarme: riquadro col video e "Tacita" (per tutti gli
+  // schermi: la telecamera torna dov'era). L'allarme vero resta nella barra, col suo suono.
+  let pop = null, popKey = '';
+  function camPop() {
+    const a = vals['alarm.camera'];
+    const show = a && a.cam && a.key && !offline();
+    if (!show) { if (pop) { pop.querySelector('img').src = ''; pop.remove(); pop = null; popKey = ''; } return; }
+    if (!pop) {
+      pop = document.createElement('div');
+      pop.className = 'cam-alarm-pop';
+      pop.setAttribute('role', 'alertdialog');
+      pop.innerHTML = `<div class="cap-head"><b class="cap-title"></b><span class="cap-sub"></span></div>
+        <div class="cap-video"><img alt=""></div>
+        <div class="cap-btns"><button class="set-btn" data-cap="open">Telecamere</button><button class="set-btn primary" data-cap="silence">Tacita</button></div>`;
+      document.body.appendChild(pop);
+      pop.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-cap]'); if (!b) return;
+        const cur = vals['alarm.camera'];
+        if (b.dataset.cap === 'open') { opts.openApp?.('cameras'); return; }
+        b.disabled = true;
+        try {
+          await fetch(`${core ? core.http : ''}/api/v1/camalarm/silence`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: cur?.key }) });
+          vals['alarm.camera'] = null; camPop();
+        } catch { b.disabled = false; }
+      });
+      if (!opts.openApp) pop.querySelector('[data-cap="open"]').remove();
+    }
+    const side = (b) => (b == null ? '' : b < 5 || b > 355 ? 'a prua' : b < 175 ? 'a dritta' : b <= 185 ? 'a poppa' : 'a sinistra');
+    pop.querySelector('.cap-title').textContent = `${a.title}${a.text ? ` · ${a.text}` : ''}`;
+    pop.querySelector('.cap-sub').textContent = `${a.cam.name}: ${a.bearing == null ? 'direzione non nota (manca prua o posizione)'
+      : !a.cam.reachable ? `${String(a.bearing).padStart(3, '0')}° ${side(a.bearing)}, fuori campo della telecamera`
+      : !a.cam.auto ? 'girata a mano' : `girata a ${String(a.bearing).padStart(3, '0')}° ${side(a.bearing)}`}`;
+    if (popKey !== `${a.key}|${a.cam.id}`) {
+      popKey = `${a.key}|${a.cam.id}`;
+      pop.querySelector('img').src = `${core ? core.http : ''}/api/v1/cameras/${encodeURIComponent(a.cam.id)}/live`;
+      pop.querySelector('[data-cap="silence"]').disabled = false;
+    }
+  }
+
+  const onClick = async (e) => {
     const b = e.target.closest('[data-alarm]');
     if (!b) return;
-    const id = b.closest('[data-id]').dataset.id;
     const k = b.dataset.alarm;
+    if (k === 'close') { openPanel(false); return; }
+    if (k === 'mute-all') { for (const a of lastList) { if (a.ackable) { silenced[a.id] = FOREVER; delete standby[a.id]; visto.add(a.id); } else silenced[a.id] = Date.now() + SILENCE_MS; } render(); return; }
+    if (k === 'open') { openPanel(true); return; }
+    const id = b.closest('[data-id]').dataset.id;
+    if (k === 'ack') { acked.add(id); delete standby[id]; render(); return; }
+    if (k === 'seen') { visto.add(id); openPanel(true); return; }
+    if (k === 'tacita') { silenced[id] = FOREVER; delete standby[id]; visto.add(id); render(); return; }
+    if (k === 'unmute') { delete silenced[id]; render(); return; }
+    if (k === 'standby') { standby[id] = Date.now() + STANDBY_MS; silenced[id] = standby[id]; visto.add(id); render(); return; }
+    if (k === 'unstandby') { delete standby[id]; delete silenced[id]; render(); return; }
     if (k === 'mute') silenced[id] = Date.now() + SILENCE_MS;
     if (k === 'sound') audio();
+    if (k === 'arrival-ok') { const ar = vals['alarm.arrival']; if (ar) arrivalSeen.add(`${ar.name}|${ar.since}`); render(); return; }
     if (k === 'routesim-stop' && core) {
       await fetch(`${core.http}/api/v1/sim/route`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"stop"}', signal: AbortSignal.timeout(5000) }).catch(() => {});
     }
@@ -440,6 +619,7 @@ export function initSafety(opts = {}) {
     const pid = b.closest('[data-id]').dataset.pid || null;
     const person = pid ? mob?.persons?.find((x) => x.id === pid) : null;
     const point = person || (mob?.others || []).find((o) => o.id === pid);
+    if (k === 'show' || k === 'anchor') panel.hidden = true;
     if (k === 'show') { if (opts.showMob) opts.showMob(point || mob); else location.href = 'nav.html#mob'; }
     if (k === 'anchor') { if (opts.openApp) opts.openApp('anchor'); else location.href = 'nav.html?app=anchor'; }
     if (k === 'mob-clear' && person) await clearMob(person);
@@ -461,7 +641,9 @@ export function initSafety(opts = {}) {
       forget(which.id);
     }
     safeRender();
-  });
+  };
+  bar.addEventListener('click', onClick);
+  panel.addEventListener('click', onClick);
   setInterval(safeRender, 1000);
 
   // Con un limite di attesa: se scade l'esito non si sa (non "fallito"), lo dice lo stato del core.

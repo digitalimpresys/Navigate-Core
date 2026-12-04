@@ -13,6 +13,9 @@ import { initOnScreenKeyboard } from './osk.js';
 import { initSafety } from './safety.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
+import { createAisView } from './aisview.js';
+import { createCamerasView } from './cameras.js';
+import { createLogbookView } from './logbook.js';
 import * as userdata from './userdata.js';
 import { confirmBox, notice } from './dialogs.js';
 import { savedLights } from './electrical-source.js';
@@ -76,18 +79,34 @@ initKioskExit();
 initOnScreenKeyboard();
 
 // ---------- Dock / app ----------
-let routesView = null, anchorView = null, boatsView = null;
+let routesView = null, anchorView = null, boatsView = null, aisView = null;
+const camerasView = createCamerasView(document.querySelector('.view-cameras'));
+const logbookView = createLogbookView(document.querySelector('.view-logbook'), { coreBase: () => coreBase });
 function openApp(name) {
   document.querySelectorAll('.dock-btn').forEach((b) => b.classList.toggle('active', b.dataset.app === name));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === name));
   if (name === 'routes') routesView?.show();
   if (name === 'anchor') anchorView?.show();
   if (name === 'boats') boatsView?.show();
+  if (name === 'ais') aisView?.show();
   if (name === 'nav') realMap?.redraw();
-  if (name === 'settings') loadNodeSettings();
+  if (name === 'cameras') camerasView.show(); else camerasView.hide();
+  if (name === 'logbook') logbookView.show(); else logbookView.hide();
 }
 document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => openApp(b.dataset.app)));
 if (params.get('app')) openApp(params.get('app'));
+
+// ---------- LoRa e AIS nel dock: solo le fonti accese in Setup → Traffico ----------
+async function trafficDock() {
+  let tr = null;
+  try { tr = (await (await fetch(`${coreBase}/api/v1/setup`, { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json()).traffic || {}; } catch { return; }
+  for (const [k, id] of [['lora', '#dock-lora'], ['ais', '#dock-ais']]) {
+    const off = tr[k] === false;
+    $(id).hidden = off;
+    if (off && $(id).classList.contains('active')) openApp('nav');
+  }
+}
+setInterval(() => { if (coreBase !== null && routesView) trafficDock(); }, 30000);
 
 // ---------- Orologio ----------
 const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }); };
@@ -151,7 +170,7 @@ const bindings = {
 const bound = [...document.querySelectorAll('[data-bind]')].map((el) => [el, bindings[el.dataset.bind]]);
 
 const depthHist = [];
-const SHALLOW_ALARM_M = 5;
+const SHALLOW_MOCK_M = 5;   // solo con i dati finti: col core vale l'allarme alarm.depth (Setup → Allarmi)
 
 // Sbandamento e beccheggio in gradi (rollio > 0 = sbandata a dritta, beccheggio > 0 = prua su).
 const tilt = (rad, pos, neg) => {
@@ -220,7 +239,8 @@ function render(msg) {
     const max = Math.max(...depthHist, 10);
     $('#depth-spark').setAttribute('d', 'M' + depthHist.map((d, i) => `${(i / 119) * 100},${(d / max) * 22 + 1}`).join('L'));
   }
-  $('#tile-depth').classList.toggle('alarm', Number.isFinite(depth) && depth < SHALLOW_ALARM_M);
+  const depthAlarm = g('alarm.depth');
+  $('#tile-depth').classList.toggle('t-alarm', depthAlarm === undefined ? Number.isFinite(depth) && depth < SHALLOW_MOCK_M : !!depthAlarm);
 
   const hdgAny = g('nav.heading') ?? g('nav.headingMagnetic');
   boat.update({ heading: hdgAny, cog: g('nav.cog'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll'), wp: { btw: g('route.btw'), name: g('route.nextWp')?.name } });
@@ -312,6 +332,9 @@ store.onUpdate(render);
 let coreBase = null;
 // Stato del simulatore NMEA (dal core); la simulazione di rotta si aggiunge quando è accesa.
 let baseSim = false;
+// Scritta in alto: cambia anche quando sulla rete NMEA 2000 compare o sparisce un simulatore.
+let coreChip = () => {};
+setInterval(() => coreChip(), 2000);
 startDataSource(store.apply, (st) => {
   const chip = $('#sb-source');
   if (st.kind === 'mock') {
@@ -336,10 +359,11 @@ startDataSource(store.apply, (st) => {
       coreBase: () => coreBase,
       onUnread: (n) => { const b = $('#boats-badge'); b.hidden = !n; b.textContent = n; },
     });
+    aisView = createAisView($('.view-ais'), { onCount: (n) => { const b = $('#ais-badge'); b.hidden = !n; b.textContent = n; } });
+    trafficDock();
   }
-  chip.classList.toggle('live', st.live && real);
-  chip.classList.toggle('sim', st.live && !real);
-  chip.textContent = !st.live ? 'CORE OFFLINE' : st.simulator === true ? 'CORE · SIM' : real ? 'CORE' : 'CORE · ?';
+  coreChip = () => { const n2k = st.live && Number.isFinite(g('sys.n2k.simulator')); const txt = !st.live ? 'CORE OFFLINE' : st.simulator === true ? 'CORE · SIM' : n2k ? 'CORE · N2K SIM' : real ? 'CORE' : 'CORE · ?'; if (chip.textContent !== txt) chip.textContent = txt; chip.classList.toggle('live', st.live && real && !n2k); chip.classList.toggle('sim', st.live && (!real || n2k)); };
+  coreChip();
   $('#set-source').textContent = st.simulator === true ? 'Core di bordo (simulatore NMEA attivo)' : real ? 'Core di bordo' : 'Core di bordo (stato del simulatore non verificato)';
 });
 
@@ -398,133 +422,10 @@ document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click'
 // Aggiorna anche senza messaggi, così i dati scaduti diventano "—".
 setInterval(() => render({ values: {} }), 2000);
 
-// ---------- Impostazioni del nodo LoRa (nome, condivisione della posizione) ----------
-// `form`: aggiorna anche i campi di Impostazioni (no nel giro periodico: si starebbe scrivendo).
-async function loadImu(form = true) {
+// ---------- Giroscopio: solo lettura del montaggio (le modifiche sono nel Setup protetto) ----------
+async function loadImu() {
   if (coreBase === null) return;
-  try {
-    imuMount = await (await fetch(`${coreBase}/api/v1/imu`, { cache: 'no-store' })).json();
-    if (!form) return;
-    const m = imuMount;
-    if (document.activeElement !== $('#imu-offset')) $('#imu-offset').value = Math.round(m.headingOffsetDeg > 180 ? m.headingOffsetDeg - 360 : m.headingOffsetDeg);
-    $('#imu-pitch').checked = !!m.invertPitch; $('#imu-roll').checked = !!m.invertRoll; $('#imu-ok').checked = !!m.verified;
-    $('#imu-state').textContent = m.verified ? 'verificato' : 'da verificare: X del sensore verso prua, Y a sinistra (+90°, beccheggio invertito)';
-  } catch { /* core non raggiungibile */ }
+  try { imuMount = await (await fetch(`${coreBase}/api/v1/imu`, { cache: 'no-store' })).json(); } catch { /* core non raggiungibile */ }
 }
-// Cambiare offset o segni toglie la conferma: va rifatta la prova con i valori nuovi.
-['#imu-offset', '#imu-pitch', '#imu-roll'].forEach((s) => $(s).addEventListener('input', () => { $('#imu-ok').checked = false; }));
-// Montaggio cambiato da un altro schermo: le scritte "da verificare" si aggiornano.
-setInterval(() => loadImu(false), 60000);
-$('#imu-save').addEventListener('click', async () => {
-  if (coreBase === null) return;
-  const raw = $('#imu-offset').value.trim();
-  const off = Number(raw);
-  if (raw === '' || !Number.isFinite(off)) { $('#imu-state').textContent = 'Correzione prua non valida: scrivi i gradi (es. 90). Non salvato.'; return; }
-  const body = { headingOffsetDeg: off, invertPitch: $('#imu-pitch').checked, invertRoll: $('#imu-roll').checked, verified: $('#imu-ok').checked };
-  let ok = false;
-  try {
-    const r = await fetch(`${coreBase}/api/v1/imu`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
-    ok = r.ok;
-  } catch { /* sotto */ }
-  if (!ok) { $('#imu-state').textContent = 'NON SALVATO: il core non ha risposto, riprova'; return; }
-  loadImu();
-});
-
-// ---------- Associazione del giroscopio alla Heltec ----------
-let gp = null;
-// Errore del comando appena dato (rifiuto, nessuna risposta): resta finché non si fa altro.
-let gpErr = '';
-// Numero dell'operazione partita da questo schermo: il messaggio del core vale solo se è di quella o dopo.
-let gpOp = 0;
-async function loadPair(refresh = false) {
-  if (coreBase === null) return;
-  try {
-    const r = refresh
-      ? await fetch(`${coreBase}/api/v1/imu/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"status"}', signal: AbortSignal.timeout(5000) })
-      : await fetch(`${coreBase}/api/v1/imu/pair`, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
-    const j = await r.json();
-    const before = gp?.atMs;
-    const boot = gp?.boot;
-    gp = j.state ?? j;
-    // Core ripartito: i numeri delle operazioni ricominciano da zero.
-    if (boot && gp.boot !== boot) gpOp = 0;
-    // Giroscopio cambiato: il montaggio è tornato "da verificare".
-    if (gp.ok === true && gp.atMs !== before) loadImu();
-    if (gpErr.startsWith('Annullamento') && !gp.busy) gpErr = '';
-  } catch { gp = null; }
-  renderPair();
-  // La risposta a IMU? arriva poco dopo.
-  if (refresh) setTimeout(() => loadPair(), 700);
-}
-function renderPair() {
-  const st = gp?.status;
-  $('#gp-state').textContent = !gp ? 'core non raggiungibile'
-    : !gp.connected ? 'Heltec non collegata'
-    : !gp.supported ? `firmware Heltec ${gp.version ?? '?'}: serve 0.3.1 o più`
-    : gp.busy && gp.phase === 'waiting' ? 'nessun giroscopio associato: in attesa di quello nuovo'
-    : st ? `${st.mac ?? 'nessun giroscopio'} · ${st.on ? 'ricezione accesa' : 'ricezione SPENTA'} · frasi ${st.sentences}, perse ${st.dropped}, scartate ${st.bad}, altri trasmettitori ${st.foreign} · letto ${Math.round(st.ageMs / 1000)} s fa`
-    : 'in lettura…';
-  const busy = !!gp?.busy;
-  const can = !!gp?.connected && !!gp?.supported && !busy && !gp?.restorePending;
-  $('#gp-pair').disabled = !can; $('#gp-setmac').disabled = !can;
-  $('#gp-cancel').hidden = !(busy || gp?.restorePending);
-  $('#gp-cancel').textContent = busy ? 'Annulla' : 'Riprova a rimettere il giroscopio di prima';
-  $('#gp-undo').hidden = !gp?.undo || busy;
-  if (gp?.undo) $('#gp-undo').textContent = `Torna al giroscopio di prima (${gp.undo})`;
-  const mine = gp && gp.op >= gpOp;
-  const msg = gp?.message && mine ? (gp.ok === true ? '✓ ' : gp.ok === false ? '⚠ ' : '… ') + gp.message : '';
-  const pend = gp?.restorePending && !busy ? `⚠ Da rimettere il giroscopio di prima (${gp.restorePending}): riprovo da solo. ` : '';
-  const bad = gp?.corrupt ? '⚠ File dell\'associazione rovinato: associa a mano il MAC giusto. ' : '';
-  $('#gp-msg').textContent = gpErr ? `⚠ ${gpErr}` : `${bad}${pend}${msg}`;
-}
-async function pairCmd(body) {
-  gpErr = '';
-  try {
-    const r = await fetch(`${coreBase}/api/v1/imu/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) gpErr = j.error ?? 'il core ha rifiutato';
-    else {
-      gp = j.state ?? gp;
-      if (body.action !== 'cancel') gpOp = gp?.op ?? gpOp;
-      if (j.cancelRequested) gpErr = 'Annullamento richiesto: aspetta l\'esito qui sotto';
-    }
-  } catch { gpErr = 'Esito sconosciuto: il core non ha risposto. Guarda lo stato qui sopra fra qualche secondo'; }
-  renderPair();
-  loadPair();
-}
-$('#gp-pair').addEventListener('click', async () => {
-  const ok = await confirmBox('Associa nuovo giroscopio: spegni il giroscopio vecchio e accendi SOLO quello nuovo (la Heltec prende il primo che sente, anche di un\'altra barca). Barca ferma. Fino a 2 minuti; se non arriva, torna quello di prima.', 'Associa');
-  if (ok) pairCmd({ action: 'pair' });
-});
-$('#gp-setmac').addEventListener('click', async () => {
-  const mac = $('#gp-mac').value.trim();
-  if (!/^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$/.test(mac)) { $('#gp-msg').textContent = '⚠ MAC non valido: scrivilo come aa:bb:cc:dd:ee:ff'; return; }
-  const ok = await confirmBox(`Associare il giroscopio ${mac}? Deve essere acceso: se non manda dati entro 15 secondi torna quello di prima.`, 'Associa');
-  if (ok) pairCmd({ action: 'mac', mac });
-});
-$('#gp-cancel').addEventListener('click', () => pairCmd({ action: 'cancel' }));
-$('#gp-undo').addEventListener('click', async () => {
-  const ok = await confirmBox(`Tornare al giroscopio di prima (${gp?.undo})? Deve essere acceso.`, 'Torna');
-  if (ok) pairCmd({ action: 'undo' });
-});
-// Durante un'associazione si segue da vicino; altrimenti ogni tanto (i contatori aiutano a capire le pause).
-setInterval(() => { if (gp?.busy || gp?.restorePending) loadPair(); }, 1000);
-setInterval(() => { if (document.querySelector('#gp-row')?.offsetParent) loadPair(true); }, 15000);
-
-async function loadNodeSettings() {
-  loadPair(true);
-  loadImu();
-  if (coreBase === null) return;
-  try {
-    const c = await (await fetch(`${coreBase}/api/config`, { cache: 'no-store' })).json();
-    if (document.activeElement !== $('#set-node-name')) $('#set-node-name').value = c.name ?? '';
-    document.querySelectorAll('#set-share button').forEach((b) => b.classList.toggle('on', (b.dataset.v === '1') === (c.share !== false)));
-  } catch { /* core non raggiungibile */ }
-}
-async function saveNodeSetting(params) {
-  if (coreBase === null) return;
-  try { await fetch(`${coreBase}/api/config`, { method: 'POST', body: new URLSearchParams(params) }); } catch { /* ignorato */ }
-  loadNodeSettings();
-}
-document.querySelectorAll('#set-share button').forEach((b) => b.addEventListener('click', () => saveNodeSetting({ share: b.dataset.v })));
-$('#set-node-name').addEventListener('change', (e) => { if (e.target.value.trim()) saveNodeSetting({ name: e.target.value.trim() }); });
+// Montaggio cambiato dal Setup: le scritte "da verificare" si aggiornano.
+setInterval(loadImu, 60000);

@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="it" data-theme="night">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0b1118">
+  <title>Navigate Core · Setup</title>
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/panel.css">
+  <link rel="stylesheet" href="css/setup.css">
+</head>
+<body>
+  <div class="app">
+    <header class="statusbar">
+      <div class="sb-left">
+        <span class="brand"><span class="brand-mark"></span>Navigate</span>
+        <span class="chip">Setup</span>
+        <span class="chip chip-mock" id="su-preview" hidden>ANTEPRIMA: niente viene salvato</span>
+      </div>
+      <div class="sb-center" id="sb-clock">--:--</div>
+      <div class="sb-right">
+        <span class="chip" id="su-user" hidden></span>
+        <button class="chip chip-btn" id="su-logout" hidden>Esci</button>
+        <button class="chip chip-btn" id="theme-btn" aria-label="Cambia tema">
+          <svg viewBox="0 0 24 24" class="ic"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+          <span id="theme-label">Notte</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="stage su-stage">
+      <!-- Accesso -->
+      <section class="su-login" id="su-login" hidden>
+        <form class="su-card su-login-card" id="su-login-form" autocomplete="off">
+          <div class="su-lock"><svg viewBox="0 0 24 24" class="ic"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+          <h2 id="su-login-title">Accesso al Setup</h2>
+          <p class="muted" id="su-login-sub">Solo l'amministratore della barca cambia schede, pannello elettrico, LoRa e giroscopio.</p>
+          <label class="su-field"><span>Email</span><input id="su-email" type="text" autocapitalize="off" spellcheck="false" maxlength="120" required></label>
+          <label class="su-field"><span>Password</span><input id="su-pass" type="password" maxlength="64" required></label>
+          <label class="su-field" id="su-pass2-row" hidden><span>Ripeti la password</span><input id="su-pass2" type="password" maxlength="64"></label>
+          <div class="su-err" id="su-login-err"></div>
+          <button class="set-btn primary su-wide" id="su-login-btn" type="submit">Entra</button>
+          <a class="su-back" href="nav.html">Torna alla plancia</a>
+        </form>
+      </section>
+
+      <!-- Pagine del Setup -->
+      <section class="su-main" id="su-main" hidden>
+        <nav class="su-tabs" id="su-tabs">
+          <button data-page="boat"><svg viewBox="0 0 24 24" class="ic"><path d="M4 15h16l-2 4H6z"/><path d="M12 3v12M12 4l6 9h-6"/></svg>Barca</button>
+          <button data-page="arch"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/><path d="M7 11v5h6"/></svg>Architettura</button>
+          <button data-page="power"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="7" width="16" height="12" rx="2"/><path d="M19 11h2v4h-2M7 4v3M15 4v3M8 13h3M9.5 11.5v3M13 13h3"/></svg>Impianto elettrico</button>
+          <button data-page="io"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="11" r="1.5"/></svg>Ingressi e uscite</button>
+          <button data-page="lora"><svg viewBox="0 0 24 24" class="ic"><path d="M12 20v-8"/><circle cx="12" cy="10" r="2"/><path d="M8 6a6 6 0 0 0 0 8M16 6a6 6 0 0 1 0 8M5 3a10 10 0 0 0 0 14M19 3a10 10 0 0 1 0 14"/></svg>LoRa</button>
+          <button data-page="gyro"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3"/><path d="M12 4v16"/></svg>Giroscopio</button>
+          <button data-page="traffic"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6-6"/><circle cx="16" cy="9" r="1.2"/></svg>Traffico</button>
+          <button data-page="alarms"><svg viewBox="0 0 24 24" class="ic"><path d="M6 17V11a6 6 0 0 1 12 0v6"/><path d="M4 17h16M10 20h4"/></svg>Allarmi</button>
+          <button data-page="cameras"><svg viewBox="0 0 24 24" class="ic"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg>Telecamere</button>
+          <button data-page="maps"><svg viewBox="0 0 24 24" class="ic"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Mappe</button>
+          <button data-page="account"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Account</button>
+        </nav>
+
+        <div class="su-pages">
+          <!-- A) Barca -->
+          <div class="su-page" data-page="boat">
+            <div class="su-head"><h2>Barca</h2><span class="su-msg" data-msg="boat"></span><button class="set-btn primary" data-save="boat">Salva</button></div>
+            <div class="su-card su-form">
+              <label class="su-field su-span2"><span>Nome della barca</span><input data-boat="name" type="text" maxlength="32"></label>
+              <label class="su-field su-span2"><span>Identificativo AIS (MMSI) <em>facoltativo</em></span><input data-boat="mmsi" type="text" inputmode="numeric" maxlength="9" placeholder="9 cifre"></label>
+              <label class="su-field"><span>Lunghezza fuori tutto</span><div class="su-unit"><input data-boat="loa" type="number" step="0.01" min="0" max="100" inputmode="decimal"><b>m</b></div></label>
+              <label class="su-field"><span>Larghezza</span><div class="su-unit"><input data-boat="beam" type="number" step="0.01" min="0" max="40" inputmode="decimal"><b>m</b></div></label>
+              <label class="su-field"><span>Altezza (sopra l'acqua)</span><div class="su-unit"><input data-boat="height" type="number" step="0.01" min="0" max="80" inputmode="decimal"><b>m</b></div></label>
+              <label class="su-field"><span>Pescaggio</span><div class="su-unit"><input data-boat="draft" type="number" step="0.01" min="0" max="10" inputmode="decimal"><b>m</b></div></label>
+            </div>
+            <svg class="su-boat-fig" viewBox="0 0 460 170" aria-hidden="true">
+              <path class="sbf-water" d="M0 112h460"/>
+              <path class="sbf-hull" d="M70 92h300l-30 34H110z"/>
+              <path class="sbf-keel" d="M215 126h30l-6 34h-18z"/>
+              <path class="sbf-mast" d="M220 92V12"/>
+              <path class="sbf-sail" d="M224 16l90 74h-90z"/>
+              <path class="sbf-dim" d="M70 84h300M70 80v8M370 80v8"/><text x="150" y="78" class="sbf-t">lunghezza</text>
+              <path class="sbf-dim" d="M400 12v100M396 12h8M396 112h8"/><text x="408" y="64" class="sbf-t sbf-l">altezza</text>
+              <path class="sbf-dim" d="M262 112v48M258 112h8M258 160h8"/><text x="270" y="142" class="sbf-t sbf-l">pescaggio</text>
+            </svg>
+          </div>
+
+          <!-- B) Architettura -->
+          <div class="su-page" data-page="arch">
+            <div class="su-head"><h2>Architettura</h2><span class="su-msg" data-msg="arch"></span><button class="set-btn primary" data-save="arch">Salva</button></div>
+            <div class="su-arch">
+              <div class="su-card su-boardcard on">
+                <div class="su-bc-top"><span class="su-badge">MASTER</span><span class="su-state" id="su-master-state">—</span></div>
+                <h3>Waveshare 8DI8DO</h3>
+                <p class="muted">ESP32-S3-POE-ETH-8DI-8DO · sempre presente</p>
+                <ul class="su-specs">
+                  <li><b>8</b> uscite M1…M8 (le comandi da Ingressi e uscite)</li>
+                  <li><b>8</b> ingressi I1…I8 optoisolati</li>
+                  <li>CAN NMEA 2000, solo lettura</li>
+                  <li>Cavo di rete, 192.168.50.10</li>
+                </ul>
+              </div>
+              <div class="su-plus">+</div>
+              <div class="su-card su-boardcard" id="su-ext-card">
+                <div class="su-bc-top"><span class="su-badge">ESTENSIONE</span><span class="su-state" id="su-ext-state">facoltativa</span></div>
+                <h3>Estensione</h3>
+                <div class="seg su-ext-seg" id="su-ext-seg">
+                  <button data-ext="none">Nessuna</button>
+                  <button data-ext="modbus16relays">modbus16relays</button>
+                  <button data-ext="kc868-a16">KC868-A16</button>
+                </div>
+                <ul class="su-specs" id="su-ext-specs"></ul>
+              </div>
+            </div>
+            <p class="muted su-note">Togliendo l'estensione, le sue uscite spariscono dal pannello di guida (la composizione resta salvata e torna se la riattivi).</p>
+          </div>
+
+          <!-- Impianto elettrico -->
+          <div class="su-page" data-page="power" id="su-power">
+            <div class="su-head"><h2>Impianto elettrico</h2><span class="su-msg" data-msg="power"></span><button class="set-btn primary" data-save="power">Salva</button></div>
+            <div class="su-card pw-layout-card">
+              <div class="pw-step"><span class="pw-n">1</span><span>Com'è fatto l'impianto</span></div>
+              <div class="seg pw-layouts">
+                <button data-layout="1m1s">1 motore + 1 servizi</button>
+                <button data-layout="1m2s">1 motore + 2 servizi</button>
+                <button data-layout="2m1s">2 motore + 1 servizi</button>
+                <button data-layout="custom">Personalizzato</button>
+              </div>
+              <span class="muted-s pw-sum" id="pw-sum"></span>
+            </div>
+            <div class="su-card pw-diagram-card"><svg id="pw-diagram" class="pw-diagram" role="img" aria-label="Schema a blocchi dell'impianto"></svg></div>
+            <div class="pw-cols">
+              <div class="su-card pw-col">
+                <div class="pw-step"><span class="pw-n">2</span><span>Batterie</span><button class="set-btn pw-add" data-add-bat>+ Batteria</button></div>
+                <div id="pw-bats" class="pw-list"></div>
+              </div>
+              <div class="su-card pw-col">
+                <div class="pw-step"><span class="pw-n">3</span><span>Chi le carica</span></div>
+                <div class="pw-adds"><button class="set-btn pw-add" data-add-chg="ac">+ Da rete</button><button class="set-btn pw-add" data-add-chg="alt">+ Alternatore</button><button class="set-btn pw-add" data-add-chg="dcdc">+ DC-DC</button><button class="set-btn pw-add" data-add-chg="solar">+ Solare</button></div>
+                <div id="pw-chgs" class="pw-list"></div>
+              </div>
+            </div>
+            <p class="muted su-note"><b class="pw-bt">BT</b> = l'apparecchio trasmette i suoi dati in Bluetooth. Tocca "Cerca" e scegli l'apparecchio. Per i Victron incolla anche la chiave da VictronConnect (resta nel Raspberry, non si rivede più). Tester BM6 e BMS LiTime non hanno chiave: il Raspberry si collega ogni 20 secondi e poi si scollega, così l'app sul telefono resta libera.</p>
+          </div>
+
+          <!-- Ingressi e uscite -->
+          <div class="su-page" data-page="io">
+            <div class="su-head">
+              <h2>Ingressi e uscite</h2>
+              <div class="seg" id="su-io-seg"><button data-io="out" class="on">Pannello di guida</button><button data-io="in">Ingressi</button><button data-io="ctl">Comando uscite</button></div>
+              <span class="su-msg" data-msg="panel"></span>
+              <button class="set-btn primary" data-save="panel">Salva</button>
+            </div>
+            <div class="su-io" id="su-io-out">
+              <div class="su-io-panel">
+                <div class="su-hint">Tieni premuto un'uscita e spostala in un posto del pannello. Trascinala fuori dal pannello per toglierla. Tocca un'uscita per cambiarne nome e simbolo.</div>
+                <div class="su-slots" id="su-slots"></div>
+              </div>
+              <div class="su-io-side">
+                <div class="su-palette-head">Uscite disponibili</div>
+                <div class="su-palette" id="su-palette"></div>
+                <div class="su-editor su-card" id="su-editor" hidden></div>
+              </div>
+            </div>
+            <div class="su-io su-ctlwrap" id="su-io-ctl" hidden>
+              <div class="su-card su-ctl-card">
+                <div class="su-ctl-head"><span class="su-sub">Uscite delle schede</span><span class="muted-s" id="su-ctl-state">—</span></div>
+                <p class="muted su-left su-ctl-note">Solo l'amministratore le accende e le spegne da qui. Al timone si vedono solo quelle che metti nel pannello di guida. Prima di spegnere si chiede conferma: un'uscita può alimentare router, switch o altre parti vitali.</p>
+                <div class="su-ctl-grid" id="su-ctl-grid"></div>
+              </div>
+            </div>
+            <div class="su-io su-inputs" id="su-io-in" hidden>
+              <div class="su-card su-inlist" id="su-inlist"></div>
+            </div>
+          </div>
+
+          <!-- LoRa -->
+          <div class="su-page" data-page="lora">
+            <div class="su-head"><h2>LoRa</h2></div>
+            <div class="su-card su-status" id="su-lora-status">
+              <div><span>Heltec</span><b id="su-lora-conn">—</b></div>
+              <div><span>Firmware</span><b id="su-lora-fw">—</b></div>
+              <div><span>Pacchetti ricevuti</span><b id="su-lora-pk">—</b></div>
+              <div><span>Ultimo dato</span><b id="su-lora-age">—</b></div>
+            </div>
+            <div class="su-card su-rows">
+              <div class="set-row">
+                <span>Nome della barca su LoRa<br><span class="muted">come la vedono le altre barche (massimo 12 caratteri)</span></span>
+                <input class="set-input" id="set-node-name" type="text" maxlength="12" placeholder="—">
+              </div>
+              <div class="set-row">
+                <span>Condividi la posizione via LoRa<br><span class="muted">le barche vicine ti vedono e l'allarme di collisione funziona anche per loro</span></span>
+                <div class="seg" id="set-share"><button data-v="1">Sì</button><button data-v="0">No</button></div>
+              </div>
+            </div>
+            <p class="muted su-note">Il nome e la condivisione si salvano subito nella Heltec. Radio, frequenza e potenza sono quelle del firmware della Heltec.</p>
+          </div>
+
+          <!-- Giroscopio -->
+          <div class="su-page" data-page="gyro">
+            <div class="su-head"><h2>Giroscopio</h2><span class="su-msg" data-msg="sensors"></span></div>
+            <div class="su-card su-rows">
+              <div class="set-row">
+                <span>Giroscopio montato a bordo<br><span class="muted">BNO08x via ESP-NOW, ricevuto dalla Heltec. Con «No» qui si nascondono allineamento e associazione</span></span>
+                <div class="seg" id="su-gyro-mounted"><button data-v="1">Sì</button><button data-v="0">No</button></div>
+              </div>
+            </div>
+            <div class="su-gyro" id="su-gyro-body">
+              <div class="su-card su-align">
+                <div class="su-sub">Allineamento e correzioni <span class="muted-s" id="imu-state">—</span></div>
+                <div class="su-align-grid">
+                  <svg class="su-align-fig" viewBox="0 -18 200 238" aria-hidden="true">
+                    <path class="saf-hull" d="M100 12c34 34 46 80 40 196H60C54 92 66 46 100 12z"/>
+                    <text x="100" y="-4" class="saf-t">PRUA</text>
+                    <g id="su-align-sensor" transform="rotate(0 100 120)">
+                      <rect class="saf-chip" x="82" y="102" width="36" height="36" rx="5"/>
+                      <path class="saf-x" d="M100 120V62M92 72l8-12 8 12"/>
+                      <text x="112" y="70" class="saf-xt">X</text>
+                    </g>
+                  </svg>
+                  <div class="su-align-ctl">
+                    <label class="su-field"><span>Correzione prua (°)</span>
+                      <div class="su-unit"><input id="imu-offset" type="number" step="1" min="-180" max="360"><b>°</b></div></label>
+                    <div class="su-quick" id="su-quick"><button type="button" data-o="90">X a prua<small>90°</small></button><button type="button" data-o="0">X a dritta<small>0°</small></button><button type="button" data-o="270">X a poppa<small>270°</small></button><button type="button" data-o="180">X a sinistra<small>180°</small></button></div>
+                    <label class="su-check"><input type="checkbox" id="imu-pitch"><span>Inverti beccheggio</span></label>
+                    <label class="su-check"><input type="checkbox" id="imu-roll"><span>Inverti sbandamento</span></label>
+                    <label class="su-check"><input type="checkbox" id="imu-ok"><span>Verificato con la prova (bussola, prua su, sbandata a dritta)</span></label>
+                    <button class="set-btn primary" id="imu-save" type="button">Salva allineamento</button>
+                  </div>
+                </div>
+              </div>
+              <div class="su-card su-pairc" id="gp-row">
+                <div class="su-sub">Associazione alla Heltec</div>
+                <div class="muted su-left" id="gp-state">—</div>
+                <div class="muted su-left" id="gp-msg"></div>
+                <button class="set-btn" id="gp-pair" type="button">Associa nuovo giroscopio</button>
+                <label class="su-field"><span>MAC del giroscopio</span><input id="gp-mac" type="text" maxlength="17" placeholder="aa:bb:cc:dd:ee:ff" autocapitalize="off" spellcheck="false"></label>
+                <button class="set-btn" id="gp-setmac" type="button">Associa questo MAC</button>
+                <button class="set-btn" id="gp-cancel" type="button" hidden>Annulla</button>
+                <button class="set-btn" id="gp-undo" type="button" hidden>Torna al giroscopio di prima</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Traffico -->
+          <div class="su-page" data-page="traffic" id="su-traffic">
+            <div class="su-head"><h2>Traffico</h2><span class="su-msg" data-msg="traffic"></span><button class="set-btn primary" data-save="traffic">Salva</button></div>
+            <div class="su-card mp-card">
+              <label class="su-check"><input type="checkbox" data-traffic="ais"> <b>Navi AIS</b></label>
+              <p class="muted-s mp-sub">Navi e barche con trasponder, dal ricevitore AIS. Il Quark-elec QK-A026+ sulla rete NMEA 2000 arriva da solo dal cavo CAN; in alternativa vanno bene le frasi !AIVDM da cavo NMEA 0183/USB o dal Wi-Fi, con una sorgente in core.toml.</p>
+              <span class="su-state" id="tr-ais-state">…</span>
+            </div>
+            <div class="su-card mp-card">
+              <label class="su-check"><input type="checkbox" data-traffic="lora"> <b>Barche LoRa</b></label>
+              <p class="muted-s mp-sub">Le barche con il nostro sistema sentite dalla Heltec, anche senza AIS. Una barca che ha AIS e LoRa compare una volta sola.</p>
+              <span class="su-state" id="tr-lora-state">…</span>
+            </div>
+            <p class="muted su-note">Senza spunta le barche di quella fonte non compaiono sulla carta né nel radar e non danno l'allarme di collisione. La tua barca non compare mai: il core la riconosce dall'MMSI scritto in Barca. Non è un radar: dove non c'è nessuno potrebbe esserci una barca senza AIS né LoRa.</p>
+          </div>
+
+          <!-- Allarmi -->
+          <div class="su-page" data-page="alarms" id="su-alarms">
+            <div class="su-head"><h2>Allarmi</h2><span class="su-msg" data-msg="alarms"></span><button class="set-btn primary" data-save="alarms">Salva</button></div>
+            <div class="su-card mp-card al-card">
+              <label class="su-check"><input type="checkbox" data-al="depthOn"> <b>Fondale basso</b></label>
+              <p class="muted-s mp-sub">Suona quando la profondità resta sotto la soglia per 3 secondi; finisce con un margine sopra (10 %, almeno 30 cm). La profondità è quella degli strumenti, con la correzione del trasduttore.</p>
+              <label class="su-field"><span>Soglia</span><div class="su-unit"><input data-al="depthMin" type="number" step="0.1" min="0.5" max="100" inputmode="decimal"><b>m</b></div></label>
+            </div>
+            <div class="su-card mp-card al-card">
+              <label class="su-check"><input type="checkbox" data-al="batteryOn"> <b>Batteria scarica</b></label>
+              <p class="muted-s mp-sub">Suona quando la tensione resta sotto la soglia per 30 secondi (l'avviamento del motore non lo fa scattare). Vale per le batterie di Impianto elettrico: con un tester o BMS Bluetooth si usa la sua tensione. Vuoto = soglia automatica dal tipo di batteria.</p>
+              <div class="al-row">
+                <label class="su-field"><span>Servizi</span><div class="su-unit"><input data-al="houseMin" type="number" step="0.1" min="5" max="60" inputmode="decimal"><b>V</b></div></label>
+                <label class="su-field"><span>Motore</span><div class="su-unit"><input data-al="engineMin" type="number" step="0.1" min="5" max="60" inputmode="decimal"><b>V</b></div></label>
+              </div>
+            </div>
+            <div class="su-card mp-card al-card">
+              <label class="su-check"><input type="checkbox" data-al="gpsOn"> <b>GPS perso</b></label>
+              <p class="muted-s mp-sub">Suona quando la posizione non arriva più (solo dopo averla avuta almeno una volta dall'accensione).</p>
+              <label class="su-field"><span>Dopo</span><div class="su-unit"><input data-al="gpsAfterS" type="number" step="5" min="5" max="600" inputmode="numeric"><b>s</b></div></label>
+            </div>
+            <div class="su-card mp-card al-card">
+              <label class="su-check"><input type="checkbox" data-al="arrivalOn"> <b>Arrivo al waypoint</b></label>
+              <p class="muted-s mp-sub">Un avviso con un breve suono quando si entra nel cerchio di arrivo del waypoint (in una rotta, quando il core passa al successivo). Si scrive anche nel giornale di bordo.</p>
+            </div>
+            <div class="su-card mp-card al-card">
+              <div class="pw-step"><span class="pw-n">!</span><span>Rischio collisione (navi AIS e barche LoRa)</span></div>
+              <p class="muted-s mp-sub">Suona quando un'altra barca passerà più vicina del CPA entro il TCPA. Quali fonti contano si sceglie in Traffico.</p>
+              <div class="al-row">
+                <label class="su-field"><span>Profilo</span><select data-col="alarmProfile">
+                  <option value="0">Porto e acque ristrette (0,05 NM · 2 min)</option>
+                  <option value="1">Costiero (0,1 NM · 5 min)</option>
+                  <option value="2">Mare aperto (0,5 NM · 10 min)</option>
+                  <option value="3">Notte o scarsa visibilità (1 NM · 20 min)</option>
+                  <option value="4">Personalizzato</option>
+                </select></label>
+                <label class="su-field"><span>Raggio</span><select data-col="alarmRange"><option value="3">3 NM</option><option value="6">6 NM</option><option value="12">12 NM</option><option value="0">Senza limite</option></select></label>
+              </div>
+              <div class="al-row" id="al-custom">
+                <label class="su-field"><span>CPA</span><div class="su-unit"><input data-col="alarmCpa" type="number" step="0.01" min="0.02" max="5" inputmode="decimal"><b>NM</b></div></label>
+                <label class="su-field"><span>TCPA</span><div class="su-unit"><input data-col="alarmTcpa" type="number" step="1" min="1" max="60" inputmode="numeric"><b>min</b></div></label>
+              </div>
+            </div>
+            <p class="muted su-note">Uomo a mare e ancora hanno i loro comandi (pulsante MOB, app Ancora). Ogni allarme compare nella barra rossa su tutti gli schermi con il suo suono; "Silenzia" toglie il suono per 2 minuti su quello schermo, l'allarme resta finché la causa non è finita. Navigate Core è un aiuto: non sostituisce la guardia.</p>
+          </div>
+
+          <!-- Telecamere -->
+          <div class="su-page" data-page="cameras" id="su-cameras">
+            <div class="su-head"><h2>Telecamere</h2><span class="su-msg" data-msg="cameras"></span><button class="set-btn primary" data-save="cameras">Salva</button></div>
+            <div id="cam-list"></div>
+            <button class="set-btn" id="cam-add">+ Aggiungi telecamera</button>
+            <p class="muted su-note">Telecamere IP sulla rete di bordo, lette dal Raspberry in RTSP senza cloud. Per le Tapo: nell'app Tapo, Telecamera → Impostazioni → Impostazioni avanzate → "Account telecamera", crea un utente e una password solo per la telecamera (non quelli del tuo account Tapo) e scrivili qui. Restano solo sul Raspberry e non si rivedono più. "Leggera" usa meno rete e meno Raspberry: va bene per guardare; "Alta" è la piena risoluzione.</p>
+            <div class="su-card cam-rec-card">
+              <div class="pw-step"><span class="pw-n">AI</span><span>Riconoscimento e registrazioni</span></div>
+              <p class="muted-s mp-sub">Con "Riconoscimento oggetti" acceso, il servizio navigate-vision guarda la telecamera con l'acceleratore Hailo e la pagina Telecamere disegna i riquadri: barche e persone in rosso. Il modello si prende da <code>/var/lib/navigate-vision/models</code> (il vostro .hef con il suo .json), altrimenti quello standard dell'Hailo. È un aiuto a vedere, non un sistema di sicurezza.</p>
+              <p class="muted-s mp-sub">Le registrazioni (tasto Registra nella pagina Telecamere, un fotogramma al secondo, al massimo un'ora) servono ad addestrare il modello: si scaricano qui e si etichettano come in <code>training/README.md</code>.</p>
+              <div id="cam-recs"></div>
+            </div>
+          </div>
+
+          <!-- Mappe -->
+          <div class="su-page" data-page="maps" id="su-maps">
+            <div class="su-head"><h2>Mappe</h2><span class="su-msg" data-msg="maps"></span><button class="set-btn primary" data-save="maps">Salva</button></div>
+            <div class="su-card mp-card">
+              <div class="pw-step"><span class="pw-n">1</span><span>Mappa vettoriale</span></div>
+              <p class="muted-s mp-sub">Un solo file .pmtiles (dati OpenStreetMap preparati da Protomaps) che il core disegna nitido a ogni zoom. Si usa scegliendo "Vettoriale" in Carteggio → Mappe. Si scarica con <code>scarica-mappa.py</code>.</p>
+              <div id="mp-vector"></div>
+            </div>
+            <div class="su-card mp-card">
+              <div class="pw-step"><span class="pw-n">2</span><span>Mappa di sfondo a immagini</span></div>
+              <p class="muted-s mp-sub">Tasselli z/x/y.jpg (come quelli copiati da NavPlotter). Si usano scegliendo "Offline" in Carteggio → Mappe; restano come riserva della vettoriale.</p>
+              <div id="mp-tiles"></div>
+            </div>
+            <div class="su-card mp-card">
+              <div class="pw-step"><span class="pw-n">3</span><span>Livelli sopra la mappa</span></div>
+              <p class="muted-s mp-sub">Con la spunta il livello compare in Carteggio → Mappe su tutti gli schermi, dove ognuno lo accende o lo spegne. Senza spunta non si vede da nessuna parte.</p>
+              <div id="mp-layers"></div>
+            </div>
+            <p class="muted su-note">La mappa vettoriale si scarica sul Raspberry con <code>~/navigate-core/deploy/raspberry-pi/scarica-mappa.py</code> (Adriatico, o <code>--zona lat1,lon1,lat2,lon2</code>), i livelli con <code>scarica-livelli.py --zona lat1,lon1,lat2,lon2</code>: entrambi li mettono nei posti predefiniti. Per un disco esterno usa una cartella come <code>/mnt/ssd/…</code>: le cartelle in /home il core non le può leggere. Profondità e segnali non sono cartografia ufficiale: a bordo resta necessaria la carta nautica.</p>
+          </div>
+
+          <!-- Account -->
+          <div class="su-page" data-page="account">
+            <div class="su-head"><h2>Account amministratore</h2><span class="su-msg" data-msg="account"></span></div>
+            <form class="su-card su-form" id="su-acc-form" autocomplete="off">
+              <label class="su-field su-span2"><span>Email</span><input id="su-acc-email" type="text" autocapitalize="off" spellcheck="false" maxlength="120"></label>
+              <label class="su-field"><span>Password attuale</span><input id="su-acc-old" type="password" maxlength="64"></label>
+              <label class="su-field"><span>Nuova password</span><input id="su-acc-new" type="password" maxlength="64"></label>
+              <button class="set-btn primary" type="submit">Cambia email o password</button>
+            </form>
+            <p class="muted su-note">Password dimenticata: sul Raspberry, <code>sudo /opt/navigate-core/bin/navigate-core account-reset</code> cancella l'account (il resto del Setup resta); al primo accesso se ne crea uno nuovo. Il Setup si chiude da solo dopo 10 minuti senza tocchi.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="dock">
+      <a class="dock-btn" href="index.html">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span>
+      </a>
+      <a class="dock-btn" href="nav.html">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M12 2l7 19-7-4-7 4z"/></svg><span>Plancia</span>
+      </a>
+      <a class="dock-btn" href="panel.html">
+        <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="11" r="1.5"/></svg><span>Pannello</span>
+      </a>
+      <a class="dock-btn active" href="setup.html">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Setup</span>
+      </a>
+    </nav>
+  </div>
+  <script type="module" src="js/setup.js"></script>
+</body>
+</html>

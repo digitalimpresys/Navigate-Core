@@ -44,7 +44,8 @@ export function createBoatsView(root, { coreBase, onUnread }) {
   const convOf = (m) => (m.all ? ALL : m.peer);
   function conversations() {
     const c = new Map([[ALL, { id: ALL, name: t('Tutte le barche'), unread: 0, last: null }]]);
-    for (const t of store.get('ais.targets') || []) {
+    // le navi solo AIS non hanno la chat: si scrive solo alle barche LoRa
+    for (const t of (store.get('ais.targets') || []).filter((x) => x.src !== 'ais')) {
       const id = hex(t.mmsi);
       c.set(id, { id, name: t.name || id, unread: 0, last: null, target: t });
     }

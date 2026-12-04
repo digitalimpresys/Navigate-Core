@@ -145,7 +145,10 @@ fn update(cur: Mount, b: &Value) -> Result<Mount, &'static str> {
     Ok(m)
 }
 
-pub(crate) async fn set_mount(Json(b): Json<Value>) -> Response {
+pub(crate) async fn set_mount(headers: axum::http::HeaderMap, Json(b): Json<Value>) -> Response {
+    if !crate::setup::allowed(&headers) {
+        return crate::setup::denied();
+    }
     // Mentre si cambia giroscopio (o un cambio è in sospeso) non si conferma il montaggio:
     // varrebbe per un giroscopio diverso.
     if b["verified"] == true && crate::imupair::hold() {

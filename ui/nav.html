@@ -54,7 +54,7 @@
                 <div class="lp-page" id="lp-radar"></div>
               </div>
             </div>
-            <div class="lp-dots"><button type="button" data-p="0">Bussola</button><button type="button" data-p="1">Strada</button><button type="button" data-p="2">Radar LoRa</button></div>
+            <div class="lp-dots"><button type="button" data-p="0">Bussola</button><button type="button" data-p="1">Strada</button><button type="button" data-p="2">Radar barche</button></div>
           </div>
 
           <div class="tiles">
@@ -151,12 +151,7 @@
 
       <!-- ===== App: Telecamere ===== -->
       <section class="view view-cameras" data-view="cameras">
-        <div class="cam-grid">
-          <div class="cam"><div class="cam-noise"></div><span class="cam-name">Prua</span><span class="cam-tag">RTSP · fase 4</span></div>
-          <div class="cam"><div class="cam-noise"></div><span class="cam-name">Pozzetto</span><span class="cam-tag">RTSP · fase 4</span></div>
-          <div class="cam"><div class="cam-noise"></div><span class="cam-name">Albero</span><span class="cam-tag">RTSP · fase 4</span></div>
-          <div class="cam"><div class="cam-noise"></div><span class="cam-name">Sala macchine</span><span class="cam-tag">RTSP · fase 4</span></div>
-        </div>
+        <div class="cam-grid"></div>
       </section>
 
       <!-- ===== App: Energia ===== -->
@@ -181,13 +176,31 @@
         </aside>
       </section>
 
-      <!-- ===== App: Barche vicine e chat LoRa ===== -->
+      <!-- ===== App: Giornale di bordo ===== -->
+      <section class="view view-logbook" data-view="logbook">
+        <aside class="bt-side glass">
+          <h2 class="side-title">Giornale di bordo</h2>
+          <div class="bt-list" id="lb-days"></div>
+        </aside>
+        <div class="bt-chat glass lb-main" id="lb-main"></div>
+      </section>
+
+      <!-- ===== App: Barche LoRa e chat ===== -->
       <section class="view view-boats" data-view="boats">
         <aside class="bt-side glass">
-          <h2 class="side-title">Barche vicine</h2>
+          <h2 class="side-title">Barche LoRa</h2>
           <div class="bt-list" id="bt-list"></div>
         </aside>
         <div class="bt-chat glass" id="bt-chat"></div>
+      </section>
+
+      <!-- ===== App: Navi AIS (niente chat: si chiamano col VHF) ===== -->
+      <section class="view view-boats view-ais" data-view="ais">
+        <aside class="bt-side glass">
+          <h2 class="side-title">Navi AIS</h2>
+          <div class="bt-list" id="ais-list"></div>
+        </aside>
+        <div class="bt-chat glass ais-detail" id="ais-detail"></div>
       </section>
 
       <!-- ===== App: Impostazioni ===== -->
@@ -222,33 +235,8 @@
             <button class="set-btn" data-action="exit-desktop">Esci al desktop</button>
           </div>
           <div class="set-row">
-            <span>Nome della barca<br><span class="muted">come la vedono le altre barche via LoRa</span></span>
-            <input class="set-input" id="set-node-name" type="text" maxlength="12" placeholder="—">
-          </div>
-          <div class="set-row">
-            <span>Condividi la posizione via LoRa<br><span class="muted">le barche vicine ti vedono e l'allarme di collisione funziona anche per loro</span></span>
-            <div class="seg" id="set-share"><button data-v="1">Sì</button><button data-v="0">No</button></div>
-          </div>
-          <div class="set-row">
-            <span>Giroscopio: montaggio<br><span class="muted" id="imu-state">—</span></span>
-            <div class="imu-set">
-              <label>Correzione prua (°) <input class="set-input imu-num" id="imu-offset" type="number" step="1" min="-180" max="360"></label>
-              <label><input type="checkbox" id="imu-pitch"> Inverti beccheggio</label>
-              <label><input type="checkbox" id="imu-roll"> Inverti sbandamento</label>
-              <label><input type="checkbox" id="imu-ok"> Verificato con la prova (bussola, prua su, sbandata a dritta)</label>
-              <button class="set-btn" id="imu-save" type="button">Salva</button>
-            </div>
-          </div>
-          <div class="set-row" id="gp-row">
-            <span>Giroscopio: associazione<br><span class="muted" id="gp-state">—</span></span>
-            <div class="imu-set">
-              <span class="muted" id="gp-msg"></span>
-              <button class="set-btn" id="gp-pair" type="button">Associa nuovo giroscopio</button>
-              <label>MAC del nuovo <input class="set-input" id="gp-mac" type="text" maxlength="17" placeholder="aa:bb:cc:dd:ee:ff"></label>
-              <button class="set-btn" id="gp-setmac" type="button">Associa questo MAC</button>
-              <button class="set-btn" id="gp-cancel" type="button" hidden>Annulla</button>
-              <button class="set-btn" id="gp-undo" type="button" hidden>Torna al giroscopio di prima</button>
-            </div>
+            <span>Setup<br><span class="muted">barca, schede, pannello elettrico, LoRa, giroscopio: serve email e password</span></span>
+            <a class="set-btn" href="setup.html">Setup</a>
           </div>
           <div class="set-row">
             <span>Sensori<br><span class="muted">configurazione: /etc/navigate/core.toml</span></span>
@@ -270,10 +258,16 @@
         <svg viewBox="0 0 24 24" class="ic"><path d="M12 14l4-5"/><path d="M3.5 18a9 9 0 1 1 17 0"/></svg><span>Strumenti</span>
       </button>
       <button class="dock-btn" data-app="routes">
-        <svg viewBox="0 0 24 24" class="ic"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg><span>Rotte</span>
+        <svg viewBox="0 0 24 24" class="ic"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg><span>Carteggio</span>
       </button>
-      <button class="dock-btn" data-app="boats">
-        <svg viewBox="0 0 24 24" class="ic"><path d="M4 15h16l-2 4H6z"/><path d="M12 3v12M12 4l6 9h-6"/></svg><span>Barche</span><i class="dock-badge" id="boats-badge" hidden></i>
+      <button class="dock-btn" data-app="logbook">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"/><path d="M5 19a2 2 0 0 1 2-2h12M9 7h6M9 11h6"/></svg><span>Giornale</span>
+      </button>
+      <button class="dock-btn" data-app="boats" id="dock-lora">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M12 20v-8"/><circle cx="12" cy="10" r="2"/><path d="M8 6a6 6 0 0 0 0 8M16 6a6 6 0 0 1 0 8M5 3a10 10 0 0 0 0 14M19 3a10 10 0 0 1 0 14"/></svg><span>LoRa</span><i class="dock-badge" id="boats-badge" hidden></i>
+      </button>
+      <button class="dock-btn" data-app="ais" id="dock-ais">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M3 16h18l-3 4H6z"/><path d="M7 16v-4h9l2 4M10 12V8h4v4"/></svg><span>AIS</span><i class="dock-badge" id="ais-badge" hidden></i>
       </button>
       <button class="dock-btn" data-app="cameras">
         <svg viewBox="0 0 24 24" class="ic"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg><span>Telecamere</span>

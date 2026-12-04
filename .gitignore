@@ -4,3 +4,5 @@ target/
 *.log
 .pio/
 ui/version.json
+__pycache__/
+*.pyc

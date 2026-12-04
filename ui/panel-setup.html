@@ -1,59 +1,11 @@
 <!doctype html>
-<html lang="it" data-theme="night">
+<html lang="it">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <meta name="theme-color" content="#0b1118">
-  <title>Navigate Core · Setup pannello</title>
-  <link rel="stylesheet" href="css/app.css">
-  <link rel="stylesheet" href="css/panel.css">
+  <meta http-equiv="refresh" content="0; url=setup.html#io">
+  <title>Navigate Core · Setup</title>
 </head>
-<body>
-  <div class="app">
-    <header class="statusbar">
-      <div class="sb-left">
-        <span class="brand"><span class="brand-mark"></span>Navigate</span>
-        <span class="chip">Setup pannello elettrico</span>
-      </div>
-      <div class="sb-center" id="sb-clock">--:--</div>
-      <div class="sb-right">
-        <button class="chip chip-btn" id="theme-btn" aria-label="Cambia tema">
-          <svg viewBox="0 0 24 24" class="ic"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-          <span id="theme-label">Notte</span>
-        </button>
-      </div>
-    </header>
-
-    <main class="stage setup-stage">
-      <div class="setup-bar">
-        <div class="seg" id="board-seg">
-          <button data-board="A" class="on">Lato sinistro · scheda A</button>
-          <button data-board="B">Lato destro · scheda B</button>
-        </div>
-        <span class="setup-msg" id="setup-msg">Le modifiche si salvano da sole.</span>
-        <button class="setup-reset" id="reset-btn">Ripristina nomi predefiniti</button>
-      </div>
-      <div class="setup-head">
-        <span>Canale</span><span>Nome</span><span>Descrizione</span><span>Simbolo</span><span>Luci della barca</span><span>Assorb.</span>
-      </div>
-      <div class="setup-list" id="setup-list"></div>
-    </main>
-
-    <nav class="dock">
-      <a class="dock-btn" href="index.html">
-        <svg viewBox="0 0 24 24" class="ic"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span>
-      </a>
-      <a class="dock-btn" href="nav.html">
-        <svg viewBox="0 0 24 24" class="ic"><path d="M12 2l7 19-7-4-7 4z"/></svg><span>Plancia</span>
-      </a>
-      <a class="dock-btn" href="panel.html">
-        <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="11" r="1.5"/></svg><span>Pannello</span>
-      </a>
-      <a class="dock-btn active" href="panel-setup.html">
-        <svg viewBox="0 0 24 24" class="ic"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Setup</span>
-      </a>
-    </nav>
-  </div>
-  <script type="module" src="js/panel-setup.js"></script>
+<body style="background:#0a1017;color:#e8eef5;font-family:sans-serif">
+  <p>Il setup del pannello è nel <a href="setup.html#io" style="color:#3fb8ff">Setup</a>.</p>
 </body>
 </html>

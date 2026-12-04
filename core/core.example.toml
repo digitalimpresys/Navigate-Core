@@ -66,3 +66,28 @@ time_scale = 1.0
 # kind = "tcp"
 # connect = "192.168.4.1:10110"
 # priority = 3
+
+# Rete NMEA 2000 (anche SeaTalk ng) con un'interfaccia CAN di Linux, per esempio il modulo
+# Waveshare RS485 CAN HAT: prima va attivato can0 (vedi README, "NMEA 2000").
+# Il core legge soltanto: non trasmette nulla sulla rete e non comanda il pilota automatico.
+# [[source]]
+# name = "n2k"
+# kind = "can"
+# interface = "can0"
+# priority = 2
+
+# Scheda master 8DI8DO (firmware/io-8di8do) collegata in Ethernet: legge ingressi e uscite.
+# [[source]]
+# name = "master"
+# kind = "io"
+# connect = "192.168.50.10:4210"
+# priority = 3
+
+# Estensione servizi modbus16relays (Waveshare Modbus POE ETH Relay 16CH): relè A1…A16 via
+# Modbus TCP. Sulla scheda va scelto "Modbus TCP" (porta 502) nelle impostazioni avanzate.
+# Il nome "servizi" è quello che il pannello cerca per le uscite A1…A16.
+# [[source]]
+# name = "servizi"
+# kind = "modbus"
+# connect = "192.168.50.11:502"
+# priority = 3

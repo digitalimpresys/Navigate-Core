@@ -74,23 +74,71 @@ pub fn spawn_node_task(bus: Arc<Bus>, node: Arc<Mutex<Node>>) {
                     let acc = fresh("sys.imu.calibration").and_then(|e| e.value.as_i64());
                     (h.to_degrees(), roll, pitch, acc)
                 });
+                let reports = crate::ais::drain();
+                if !reports.is_empty() {
+                    // La nostra barca (MMSI del Setup → Barca), vista dal nostro trasponder: non è traffico.
+                    let own_mmsi = crate::setup::section("boat")["mmsi"]
+                        .as_str()
+                        .and_then(|m| m.trim().parse::<u32>().ok());
+                    for (r, st) in reports {
+                        if Some(r.mmsi) != own_mmsi {
+                            n.traffic.heard_ais(&r, st.as_ref(), now);
+                        }
+                    }
+                }
                 n.tick(now, (wall / 1000) as i64);
             }
             if now - last_publish >= 1.0 {
                 last_publish = now;
                 let (targets, alarm) = {
-                    let n = node.lock().unwrap();
-                    let t: Vec<Value> = n
+                    let mut n = node.lock().unwrap();
+                    // Setup → Traffico: quali barche mostrare (tutte, se non dice niente).
+                    let tr = crate::setup::section("traffic");
+                    n.traffic.hide_lora = tr["lora"] == json!(false);
+                    n.traffic.hide_ais = tr["ais"] == json!(false);
+                    let shown: Vec<&traffic::Target> = n
                         .traffic
                         .targets
                         .values()
-                        .filter(|t| !t.stale(now))
-                        .map(|t| {
-                            json!({ "mmsi": t.id, "name": t.name, "lat": t.lat, "lon": t.lon,
-                                    "cog": t.cog.to_radians(), "sog": t.sog * KN, "alarm": t.alarm,
+                        .filter(|t| !t.stale(now) && !n.traffic.hidden(t))
+                        .collect();
+                    crate::ais::set_counts(
+                        shown.iter().filter(|t| t.ais).count(),
+                        shown.iter().filter(|t| !t.ais).count(),
+                    );
+                    let t: Vec<Value> = shown
+                        .iter()
+                        .filter_map(|t| {
+                            // Una barca con AIS e LoRa insieme: si mostra una volta, quella AIS.
+                            let twin = |a: &traffic::Target, b: &traffic::Target| {
+                                track::metres(a.lat, a.lon, b.lat, b.lon) < 60.0
+                                    && (a.sog - b.sog).abs() < 1.5
+                            };
+                            let lora_twin = if t.ais {
+                                shown.iter().find(|o| !o.ais && twin(t, o))
+                            } else {
+                                if shown.iter().any(|o| o.ais && twin(t, o)) {
+                                    return None;
+                                }
+                                None
+                            };
+                            let name = match (t.name.is_empty(), lora_twin) {
+                                (true, Some(l)) => l.name.clone(),
+                                _ => t.name.clone(),
+                            };
+                            let alarm = t.alarm || lora_twin.is_some_and(|l| l.alarm);
+                            Some(json!({ "mmsi": t.id, "name": name, "lat": t.lat, "lon": t.lon,
+                                    "cog": t.cog.to_radians(), "sog": t.sog * KN, "alarm": alarm,
                                     "sim": t.simulated, "cpaValid": t.cpa_valid,
                                     "cpa": t.cpa_nm, "tcpa": t.tcpa_s,
-                                    "ageS": (now - t.last_seen).max(0.0).round() })
+                                    "ageS": (now - t.last_seen).max(0.0).round(),
+                                    "src": if t.ais { "ais" } else { "lora" },
+                                    "lora": !t.ais || lora_twin.is_some(),
+                                    "cls": if t.ais { Some(t.class.to_string()) } else { None },
+                                    "shipType": if t.ais && t.ship_type > 0 { Some(t.ship_type) } else { None },
+                                    "kind": if t.ais { crate::ais::ship_kind(t.ship_type) } else { "" },
+                                    "callsign": if t.callsign.is_empty() { None } else { Some(&t.callsign) },
+                                    "heading": t.heading.map(f64::to_radians) }))
                         })
                         .collect();
                     let alarm = n.traffic.alarm_active.then(|| n.traffic.alarm_name.clone());

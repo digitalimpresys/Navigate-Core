@@ -1,4 +1,6 @@
-import { t as tr } from './i18n.js';
+import { t as tr, LOCALE } from './i18n.js';
+import { notice } from './dialogs.js';
+import { decodeMvt, renderTile } from './vector.js';
 // Carta vera: mappe a tasselli (Web Mercator) su canvas, con barca, traccia, waypoint, rotta e
 // barche LoRa vicine. Mappe: "online" (OpenStreetMap, serve internet), "offline" (tasselli
 // z/x/y.jpg serviti dal core in /tiles, dalla cartella dati) o "nessuna" (sfondo semplice).
@@ -10,7 +12,8 @@ const MOVING_MS = 0.5 * 0.514444;   // sotto mezzo nodo il COG non dice dove pun
 
 export const TILE_SOURCES = [
   ['online', 'Online (OpenStreetMap, serve internet)'],
-  ['offline', 'Offline (mappe nel Raspberry)'],
+  ['vector', 'Vettoriale (mappa nel Raspberry, nitida a ogni zoom)'],
+  ['offline', 'Offline (mappe a immagini nel Raspberry)'],
   ['none', 'Nessuna (sfondo semplice)'],
 ];
 
@@ -18,6 +21,38 @@ function tileUrl(src, z, x, y) {
   if (src === 'online') return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
   if (src === 'offline') return `/tiles/${z}/${x}/${y}.jpg`;
   return null;
+}
+
+// Livelli sopra la mappa di sfondo. Profondità e linee di profondità li disegna
+// deploy/raspberry-pi/scarica-livelli.py dai dati EMODnet Bathymetry (colori per acque basse, linee
+// a 2-50 m) e il core li serve sempre da /layers/<id>/z/x/y.png; i segnali OpenSeaMap arrivano dal
+// loro server, o dal core con la mappa "Offline". Non sono cartografia ufficiale: servono a orientarsi.
+export const LAYERS = [
+  { id: 'depth', name: 'Profondità a colori (EMODnet)', credit: 'EMODnet Bathymetry', alpha: 0.85, minZ: 3, maxZ: 11, online: null },
+  { id: 'contours', name: 'Linee di profondità (EMODnet)', credit: 'EMODnet Bathymetry', alpha: 1, minZ: 8, maxZ: 12, online: null },
+  { id: 'seamark', name: 'Segnali, boe e fari (OpenSeaMap)', credit: 'OpenSeaMap', alpha: 1, minZ: 9, maxZ: 15, online: (z, x, y) => `https://tiles.openseamap.org/seamark/${z}/${x}/${y}.png` },
+];
+let layersOn = { depth: false, contours: false, seamark: true };
+try { Object.assign(layersOn, JSON.parse(localStorage.getItem('nc.layers') || '{}')); } catch { /* ignorato */ }
+// Il Setup → Mappe decide quali livelli si possono usare a bordo (tutti, se non dice niente);
+// ogni schermo poi accende e spegne quelli permessi dalla scheda Mappe di Rotte.
+const layersAvail = {};
+export const layerAvailable = (id) => layersAvail[id] !== false;
+const isOn = (id) => layerAvailable(id) && !!layersOn[id];
+fetch('/api/v1/setup', { cache: 'no-store' }).then((r) => r.json()).then((c) => {
+  const l = c?.maps?.layers || {};
+  for (const x of LAYERS) layersAvail[x.id] = l[x.id]?.on !== false;
+  for (const m of instances) m.sourceChanged();
+}).catch(() => { /* senza core: tutti disponibili */ });
+export const layerOn = (id) => !!layersOn[id];
+export function setLayer(id, on) {
+  layersOn[id] = !!on;
+  try { localStorage.setItem('nc.layers', JSON.stringify(layersOn)); } catch { /* ignorato */ }
+  for (const m of instances) m.sourceChanged();
+}
+function layerUrl(l, z, x, y) {
+  if (z < l.minZ) return null;
+  return src === 'offline' || !l.online ? `/layers/${l.id}/${z}/${x}/${y}.png` : l.online(z, x, y);
 }
 
 const world = (z) => TILE * 2 ** z;
@@ -53,6 +88,38 @@ let loadingTiles = 0;
 /** Dove manca la mappa: grigio neutro, mai l'azzurro del mare. */
 const NO_MAP = '#7d8288';
 
+// Mappa vettoriale: zoom massimo del file (oltre si ingrandiscono i vettori), tasselli MVT già
+// letti (condivisi dagli zoom più alti) e tasselli disegnati per lo schermo.
+let vecMaxZ = 15;
+fetch('/api/v1/maps', { cache: 'no-store' }).then((r) => r.json()).then((m) => {
+  if (m?.vector?.maxZoom) { vecMaxZ = m.vector.maxZoom; for (const i of instances) i.sourceChanged(); }
+}).catch(() => { /* senza core: 15 */ });
+const vecData = new Map();   // "sz/sx/sy" -> { layers | null, bad, t, pending }
+const vecTiles = new Map();  // "z/x/y" -> canvas
+function vecSource(z, x, y) {
+  const sz = Math.min(z, vecMaxZ), f = 2 ** (z - sz);
+  return [sz, Math.floor(x / f), Math.floor(y / f)];
+}
+function loadVec(sz, sx, sy) {
+  const key = `${sz}/${sx}/${sy}`;
+  let d = vecData.get(key);
+  if (d && d.bad && Date.now() - d.t > RETRY_MS) { vecData.delete(key); d = null; }
+  if (d) return d;
+  if (loadingTiles >= MAX_LOADING) return null;
+  loadingTiles++;
+  d = { layers: null, bad: false, t: Date.now(), pending: true };
+  vecData.set(key, d);
+  if (vecData.size > 80) vecData.delete(vecData.keys().next().value);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 10000);
+  fetch(`/vtiles/${key}`, { signal: ctl.signal })
+    .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    .then((b) => { d.layers = decodeMvt(b); })
+    .catch(() => { d.bad = true; d.t = Date.now(); })
+    .finally(() => { clearTimeout(timer); d.pending = false; loadingTiles--; for (const m of instances) m.redraw(); });
+  return d;
+}
+
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
 /**
@@ -60,8 +127,39 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
  * opts.onMoveWaypoint(id, {lat, lon}, from): se c'è, un waypoint (non MOB) tenuto premuto mezzo
  * secondo si solleva, segue il dito e si posa dove il dito si alza; la carta intanto resta ferma.
  * opts.onTap({lat, lon}): tocco sul mare, lontano dai waypoint.
+ * opts.onTapRoute(i, {lat, lon}): tocco sul tratteggiato della rotta, tra il punto i e i+1 di
+ * data.route; il punto passato è quello del tratto più vicino al dito.
  * api.setOverlay(fn): fn(ctx, {w, h, px(lat, lon), ll(x, y)}) disegna sopra la carta (meteo, piano).
  */
+/** Scheda di una barca AIS o LoRa toccata sulla carta. */
+export function targetCard(t, own) {
+  const nf = (v, d) => Number(v).toLocaleString(LOCALE, { minimumFractionDigits: d, maximumFractionDigits: d });
+  const deg = (r) => `${String(Math.round(((r * 180) / Math.PI + 360) % 360)).padStart(3, '0')}°`;
+  const rows = [];
+  if (t.src === 'ais' && t.mmsi) rows.push(['MMSI', t.mmsi]);
+  if (t.callsign) rows.push(['Nominativo', t.callsign]);
+  if (t.kind) rows.push(['Tipo', `${t.kind}${t.cls ? ` · classe ${t.cls}` : ''}`]);
+  if (t.lora) rows.push(['LoRa', t.src === 'ais' ? 'anche col nostro sistema' : 'barca col nostro sistema']);
+  if (Number.isFinite(t.sog)) rows.push(['Velocità', `${nf(t.sog * 1.943844, 1)} kn`]);
+  if (Number.isFinite(t.cog) && t.sog > MOVING_MS) rows.push(['Rotta', deg(t.cog)]);
+  if (Number.isFinite(t.heading)) rows.push(['Prua', deg(t.heading)]);
+  if (own && Number.isFinite(own.lat)) {
+    const R = Math.PI / 180, p1 = own.lat * R, p2 = t.lat * R, dl = (t.lon - own.lon) * R;
+    const m = 2 * 6371000 * Math.asin(Math.sqrt(Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2));
+    const brg = Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl));
+    rows.push(['Distanza', `${nf(m / 1852, 2)} NM · rilevamento ${deg(brg)}`]);
+  }
+  if (t.cpaValid && t.tcpa > 0) {
+    rows.push(['CPA', `${nf(t.cpa, 2)} NM (${Math.round(t.cpa * 1852)} m)`]);
+    rows.push(['TCPA', t.tcpa < 60 ? `${Math.round(t.tcpa)} s` : `${Math.round(t.tcpa / 60)} min`]);
+  } else rows.push(['CPA', 'si allontana o è ferma']);
+  if (Number.isFinite(t.ageS)) rows.push(['Ultimo dato', t.ageS < 60 ? `${t.ageS} s fa` : `${Math.round(t.ageS / 60)} min fa`]);
+  const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const html = `${t.alarm ? '<p class="tc-alarm"><b>RISCHIO COLLISIONE</b></p>' : ''}${t.sim ? '<p class="muted-s">bersaglio simulato</p>' : ''}
+    <table class="tc-table">${rows.map(([k, v]) => `<tr><td>${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>`;
+  notice(t.name || (t.src === 'ais' ? `MMSI ${t.mmsi}` : 'Barca'), html);
+}
+
 export function createMap(container, opts = {}) {
   const cv = document.createElement('canvas');
   cv.className = 'map-canvas';
@@ -71,7 +169,7 @@ export function createMap(container, opts = {}) {
   const view = { lat: 43.7, lon: 10.3, z: 13, follow: true, crosshair: false };
   const data = {
     own: null,          // { lat, lon, heading rad, cog rad, sog m/s, stale }
-    targets: [],        // barche LoRa (ais.targets): { name, lat, lon, cog rad, sog m/s, alarm }
+    targets: [],        // barche LoRa e navi AIS (ais.targets): { name, lat, lon, cog rad, sog m/s, alarm, src }
     wps: [], dest: null, route: [], track: [], showTrack: true,
     anchor: null,       // { lat, lon, radius m, alarm }
   };
@@ -85,10 +183,12 @@ export function createMap(container, opts = {}) {
   // Si ridisegna ogni tanto anche da fermi, per riprovare i tasselli mancanti.
   setInterval(() => { if (missing) dirty = true; }, RETRY_MS / 2);
 
-  function getTile(z, x, y) {
+  function getTile(z, x, y, layer = null) {
     const n = 2 ** z;
     if (y < 0 || y >= n) return null;
-    const url = tileUrl(src, z, ((x % n) + n) % n, y);
+    const xx = ((x % n) + n) % n;
+    if (!layer && src === 'vector') return vecTile(z, xx, y);
+    const url = layer ? layerUrl(layer, z, xx, y) : tileUrl(src, z, xx, y);
     if (!url) return null;
     let e = tiles.get(url);
     if (e && e.bad && Date.now() - e.t > RETRY_MS) { tiles.delete(url); e = null; }
@@ -107,11 +207,47 @@ export function createMap(container, opts = {}) {
       setTimeout(() => { if (!done) { e.bad = true; e.t = Date.now(); e.img.src = ''; end(); } }, 10000);
       e.img.src = url;
       tiles.set(url, e);
-      if (tiles.size > 200) tiles.delete(tiles.keys().next().value);
+      if (tiles.size > 500) tiles.delete(tiles.keys().next().value);
     }
-    if (e.bad) missing++;
-    else if (!e.ok) waiting++;
+    // un livello che manca (zona non scaricata, niente segnali) non fa scattare l'avviso "mappa non disponibile"
+    if (e.bad) { if (!layer) missing++; } else if (!e.ok) waiting++;
     return e.ok ? e.img : null;
+  }
+
+  function vecTile(z, x, y) {
+    const key = `${z}/${x}/${y}`;
+    const done = vecTiles.get(key);
+    if (done) return done;
+    const [sz, sx, sy] = vecSource(z, x, y);
+    const d = loadVec(sz, sx, sy);
+    if (!d || d.pending) { waiting++; return null; }
+    if (d.bad) { missing++; return null; }
+    const cv = renderTile(d.layers, z, x, y, sz, sx, sy, Math.min(2, window.devicePixelRatio || 1));
+    vecTiles.set(key, cv);
+    if (vecTiles.size > 120) vecTiles.delete(vecTiles.keys().next().value);
+    return cv;
+  }
+
+  // Mappa offline con un buco (tassello mai scaricato): si usa un pezzo ingrandito del tassello
+  // di uno zoom più basso che c'è, così non resta un quadrato grigio. È solo meno nitido.
+  function isBad(z, x, y) {
+    const n = 2 ** z, xx = ((x % n) + n) % n;
+    return !!tiles.get(tileUrl(src, z, xx, y))?.bad;
+  }
+  function fillFromParent(z, x, y, dx, dy) {
+    for (let k = 1; k <= 6 && z - k >= 0; k++) {
+      const f = 2 ** k, px = Math.floor(x / f), py = Math.floor(y / f);
+      const before = missing;
+      const img = getTile(z - k, px, py);
+      missing = before;  // il tassello più grande che manca non conta: conta solo quello vero
+      if (img) {
+        const size = TILE / f;
+        c.drawImage(img, (x - px * f) * size, (y - py * f) * size, size, size, dx, dy, TILE, TILE);
+        missing = Math.max(0, missing - 1);  // coperto: niente avviso "mappa non disponibile"
+        return;
+      }
+      if (!isBad(z - k, px, py)) return;  // in arrivo: si riprova al prossimo disegno
+    }
   }
 
   // Coordinate schermo di un punto, rispetto al centro della vista.
@@ -166,7 +302,26 @@ export function createMap(container, opts = {}) {
         for (let ty = Math.floor(cy / TILE); ty * TILE < cy + h; ty++) {
           const img = getTile(z, tx, ty);
           if (img) c.drawImage(img, tx * TILE - cx, ty * TILE - cy, TILE, TILE);
+          else if (src === 'offline' && isBad(z, tx, ty)) fillFromParent(z, tx, ty, tx * TILE - cx, ty * TILE - cy);
         }
+      }
+    }
+    // Livelli (profondità, linee, segnali) sopra lo sfondo, anche senza mappa di sfondo
+    {
+      const z = view.z;
+      const cx = lonToX(view.lon, z) - w / 2, cy = latToY(view.lat, z) - h / 2;
+      for (const l of LAYERS) {
+        if (!isOn(l.id)) continue;
+        c.globalAlpha = l.alpha;
+        // oltre il suo dettaglio massimo il livello si ingrandisce (i dati non hanno più dettaglio)
+        const zz = Math.min(z, l.maxZ), T = TILE * 2 ** (z - zz);
+        for (let tx = Math.floor(cx / T); tx * T < cx + w; tx++) {
+          for (let ty = Math.floor(cy / T); ty * T < cy + h; ty++) {
+            const img = getTile(zz, tx, ty, l);
+            if (img) c.drawImage(img, tx * T - cx, ty * T - cy, T, T);
+          }
+        }
+        c.globalAlpha = 1;
       }
     }
 
@@ -226,11 +381,11 @@ export function createMap(container, opts = {}) {
       label(p.name, x + 11, y + 5, '#fff');
     }
 
-    // Barche LoRa vicine
+    // Barche LoRa (verdi) e navi AIS (azzurre) vicine
     for (const t of data.targets) {
       if (!Number.isFinite(t.lat)) continue;
       const [x, y] = proj(t.lat, t.lon);
-      const color = t.alarm ? '#ff4d4d' : '#3fd07f';
+      const color = t.alarm ? '#ff4d4d' : t.src === 'ais' ? '#4fc3f7' : '#3fd07f';
       c.save(); c.translate(x, y);
       if (Number.isFinite(t.cog) && t.sog > MOVING_MS) {   // cog in radianti, sog in m/s
         c.rotate(t.cog);
@@ -242,7 +397,7 @@ export function createMap(container, opts = {}) {
       }
       c.fillStyle = color; c.fill(); c.lineWidth = 2; c.strokeStyle = '#111'; c.stroke();
       c.restore();
-      label(t.name || '?', x + 12, y - 8, color);
+      label(t.name || (t.src === 'ais' ? `MMSI ${t.mmsi}` : '?'), x + 12, y - 8, color);
     }
 
     // La nostra barca: prua se c'è, altrimenti COG in movimento, altrimenti un cerchio.
@@ -285,10 +440,14 @@ export function createMap(container, opts = {}) {
     const steps = [10, 20, 50, 100, 200, 500, 926, 1852, 3704, 9260, 18520, 37040, 92600];
     const m = steps.find((s) => s / mPerPx >= 70) || steps[steps.length - 1];
     const px = m / mPerPx;
+    c.fillStyle = 'rgba(20,30,45,0.55)'; c.fillRect(w - 30 - px, h - 46, px + 20, 34);
     c.strokeStyle = '#fff'; c.lineWidth = 2;
     c.beginPath(); c.moveTo(w - 20 - px, h - 26); c.lineTo(w - 20 - px, h - 20); c.lineTo(w - 20, h - 20); c.lineTo(w - 20, h - 26); c.stroke();
     label(m >= 926 ? `${(m / 1852).toFixed(m >= 1852 ? 0 : 1)} NM` : `${m} m`, w - 20 - px, h - 30, '#fff');
-    if (src === 'online') label('© OpenStreetMap', 10, h - 10, '#fff');
+    // si citano solo i livelli che a questo zoom si vedono davvero
+    const shown = LAYERS.filter((l) => isOn(l.id) && view.z >= l.minZ);
+    const credits = [src === 'online' ? '© OpenStreetMap' : src === 'vector' ? '© OpenStreetMap · Protomaps' : '', ...new Set(shown.map((l) => l.credit))].filter(Boolean);
+    if (credits.length) label(`${credits.join(' · ')}${shown.length ? ` · ${tr('non cartografia ufficiale')}` : ''}`, 10, h - 10, '#fff');
     if (overlay) {
       c.save();
       try { overlay(c, { w, h, px: proj, ll: unproj }); } catch (err) { console.warn('overlay', err); }
@@ -298,15 +457,16 @@ export function createMap(container, opts = {}) {
     if (missing || src === 'none') {
       const msg = tr(src === 'none' ? 'Nessuna mappa di sfondo: il grigio non indica né terra né mare'
         : src === 'online' ? 'Mappa non disponibile (manca internet?): le zone grigie non sono mare'
+        : src === 'vector' ? 'Fuori dalla mappa vettoriale scaricata: le zone grigie non sono mare'
         : 'Mappa offline mancante qui: le zone grigie non sono mare');
       c.font = '600 14px system-ui, sans-serif';
-      const tw = c.measureText(msg).width, y0 = 84;
+      const tw = c.measureText(msg).width, y0 = h - 66;
       c.fillStyle = 'rgba(120,60,0,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
       c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
     } else if (waiting) {
       const msg = tr('Carta in caricamento: le zone grigie non sono mare');
       c.font = '600 14px system-ui, sans-serif';
-      const tw = c.measureText(msg).width, y0 = 84;
+      const tw = c.measureText(msg).width, y0 = h - 66;
       c.fillStyle = 'rgba(40,60,90,0.9)'; c.fillRect(w / 2 - tw / 2 - 14, y0, tw + 28, 30);
       c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(msg, w / 2, y0 + 20); c.textAlign = 'start';
     }
@@ -377,7 +537,14 @@ export function createMap(container, opts = {}) {
           dirty = true;
         }, 500);
       } else {
-        press = setTimeout(() => { if (!moved && pts.size === 1) { moved = true; opts.onLongPress?.(unproj(e.offsetX, e.offsetY)); } }, 700);
+        press = setTimeout(() => {
+          if (moved || pts.size !== 1) return;
+          moved = true;
+          // Tenuto premuto sul tratteggiato della rotta: il waypoint nuovo entra in quel tratto.
+          const leg = opts.onTapRoute ? routeHit(e.offsetX, e.offsetY) : null;
+          if (leg) opts.onTapRoute(leg.i, leg.ll);
+          else opts.onLongPress?.(unproj(e.offsetX, e.offsetY));
+        }, 700);
       }
     }
   });
@@ -437,10 +604,39 @@ export function createMap(container, opts = {}) {
         const d = Math.hypot(x - e.offsetX, y - e.offsetY);
         if (d < bd) { bd = d; best = wp; }
       }
+      // Poi le barche AIS e LoRa entro 22 px: scheda con nome, MMSI, rotta, CPA e TCPA.
+      let tgt = null;
+      if (!best) {
+        let td = 22;
+        for (const t of data.targets) {
+          if (!Number.isFinite(t.lat)) continue;
+          const [x, y] = proj(t.lat, t.lon);
+          const d = Math.hypot(x - e.offsetX, y - e.offsetY);
+          if (d < td) { td = d; tgt = t; }
+        }
+      }
+      if (tgt) { (opts.onTapTarget || targetCard)(tgt, data.own); return; }
+      const leg = best ? null : routeHit(e.offsetX, e.offsetY);
       if (best) opts.onTapWaypoint?.(best.id);
+      else if (leg && opts.onTapRoute) opts.onTapRoute(leg.i, leg.ll);
       else opts.onTap?.(unproj(e.offsetX, e.offsetY));
     }
   };
+  // Tratto della rotta entro 18 px dal dito: indice e punto più vicino sul tratto.
+  function routeHit(x, y) {
+    let hit = null, bd = 18;
+    for (let i = 0; i < data.route.length - 1; i++) {
+      const [ax, ay] = proj(at(data.route[i]).lat, at(data.route[i]).lon);
+      const [bx, by] = proj(at(data.route[i + 1]).lat, at(data.route[i + 1]).lon);
+      const vx = bx - ax, vy = by - ay, len2 = vx * vx + vy * vy;
+      if (len2 < 1) continue;
+      const t = Math.max(0.05, Math.min(0.95, ((x - ax) * vx + (y - ay) * vy) / len2));
+      const px = ax + t * vx, py = ay + t * vy;
+      const d = Math.hypot(x - px, y - py);
+      if (d < bd) { bd = d; hit = { i, ll: unproj(px, py) }; }
+    }
+    return hit;
+  }
   cv.addEventListener('pointerup', up);
   cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', (e) => { e.preventDefault(); setZoom(view.z + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
@@ -453,7 +649,7 @@ export function createMap(container, opts = {}) {
   try { const z = Number(localStorage.getItem('nc.mapZoom')); if (z >= 3 && z <= 18) view.z = z; } catch { /* ignorato */ }
 
   const api = {
-    sourceChanged: () => { tiles.clear(); dirty = true; },
+    sourceChanged: () => { tiles.clear(); vecTiles.clear(); dirty = true; },
     destroy: () => { instances.delete(api); cv.remove(); alive = false; },
     zoom: (d) => setZoom(view.z + d),
     recenter: () => setFollow(true),

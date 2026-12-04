@@ -1,10 +1,11 @@
 import { t as tr, lang, keep } from './i18n.js';
 // Pannello sinistro della Navigazione: indicatore di sbandamento e tre schermate da scorrere
 // (bussola con la barca, "strada" in prospettiva con le barche davanti, radar prua in alto).
-// Le barche sono quelle sentite via LoRa (`ais.targets`). Grafica originale del progetto.
+// Le barche sono quelle sentite via LoRa e le navi AIS (`ais.targets`). Grafica originale del progetto.
 
+const tname = (t) => t.name || (t.src === 'ais' ? `MMSI ${t.mmsi}` : '?');
 const NM = 1852;
-const ONLY_LORA = 'Solo barche LoRa · non è un radar: vuoto non vuol dire mare libero';
+const ONLY_LORA = 'Barche LoRa e navi AIS · non è un radar: vuoto non vuol dire mare libero';
 const noteHtml = (label, info) => `<div>${label ? `<b>${esc(label)}</b>${info ? ' · ' : ''}` : ''}${esc(info)}</div><div class="lp-warn">${ONLY_LORA}</div>`;
 /** Barca ferma (o quasi): la rotta non dice dove guarda. */
 const STILL_MS = 0.3;
@@ -50,6 +51,43 @@ function fmtNm(m) {
 }
 
 /** Due righe di testo su un fondo scuro, così si leggono anche sopra le vele. */
+// Barca a vela "fantasma" in 2D (come quelle della Home): (x, y) = linea di galleggiamento al
+// centro, s = altezza dell'albero sullo schermo, rel = direzione rispetto alla nostra prua.
+function ghost2d(c, x, y, s, rel, col, alpha) {
+  const side = Math.sin(rel), dir = side >= 0 ? 1 : -1;
+  const L = s * (0.28 + 0.5 * Math.abs(side)), H = s * 0.13;
+  const X = (v) => x + dir * v;
+  c.save();
+  c.globalAlpha = alpha; c.fillStyle = col; c.strokeStyle = col; c.lineJoin = 'round'; c.lineCap = 'round';
+  // scafo con prua e poppa arrotondate
+  c.beginPath();
+  c.moveTo(X(-0.5 * L), y - 0.3 * H);
+  c.quadraticCurveTo(X(0), y - 0.42 * H, X(0.5 * L), y - 0.55 * H);
+  c.quadraticCurveTo(X(0.46 * L), y + 0.45 * H, X(0.18 * L), y + 0.55 * H);
+  c.lineTo(X(-0.38 * L), y + 0.5 * H);
+  c.quadraticCurveTo(X(-0.52 * L), y + 0.42 * H, X(-0.5 * L), y - 0.3 * H);
+  c.fill();
+  // albero
+  const mx = X(0.06 * L), top = y - s;
+  c.lineWidth = Math.max(1, s * 0.025);
+  c.beginPath(); c.moveTo(mx, y - 0.4 * H); c.lineTo(mx, top); c.stroke();
+  // randa con la balumina curva e fiocco
+  const sw = Math.max(L * 0.42, s * 0.1);
+  c.globalAlpha = alpha * 0.75;
+  c.beginPath();
+  c.moveTo(mx, top + s * 0.04); c.lineTo(mx, y - 0.6 * H - s * 0.04);
+  c.quadraticCurveTo(mx - dir * sw * 0.5, y - 0.75 * H - s * 0.06, mx - dir * sw, y - 0.7 * H - s * 0.07);
+  c.quadraticCurveTo(mx - dir * sw * 0.55, y - s * 0.5, mx, top + s * 0.04);
+  c.fill();
+  c.beginPath();
+  c.moveTo(mx + dir * s * 0.015, top + s * 0.14);
+  c.lineTo(X(0.47 * L), y - 0.6 * H);
+  c.quadraticCurveTo(mx + dir * sw * 0.35, y - 0.65 * H - s * 0.02, mx + dir * s * 0.03, y - 0.65 * H - s * 0.05);
+  c.quadraticCurveTo(mx + dir * sw * 0.3, y - s * 0.45, mx + dir * s * 0.015, top + s * 0.14);
+  c.fill();
+  c.restore();
+}
+
 function labelBox(c, x, y, l1, l2, kind, align = 'center', size1 = 12) {
   c.font = `${size1}px system-ui`; const w1 = c.measureText(l1).width;
   c.font = '11px system-ui'; const w2 = c.measureText(l2).width;
@@ -144,11 +182,32 @@ export function createHighway(el) {
   }
   const AHEAD = 2 * NM;  // quanto si vede davanti
   const CAM = 0.35 * NM; // la "macchina fotografica" sta dietro la barca
-  const HALF = 0.3 * NM; // metà larghezza della strada vicino a noi
-  const LANE = 0.05 * NM; // metà della nostra corsia
+  // Scala di lato: le linee tratteggiate stanno a 100 m per parte (corsia di 200 m, scelta di
+  // Gianni), abbastanza larghe che una barca a 50 m di lato resti fuori dalla nostra sagoma.
+  const EDGE = 100;       // linee tratteggiate: metri per lato
+  const HALF = EDGE / 0.8; // metà larghezza della strada vicino a noi
+  const LANE = EDGE;      // metà della nostra corsia
   let data = null;
+  // Senso di movimento, come nella Bussola: tratteggi e increspature dell'acqua scorrono verso di
+  // noi tanto più in fretta quanto più va la barca (velocità esagerata, solo per l'effetto).
+  const FLOW = 15;                // m/s sullo schermo per ogni nodo
+  const DASH = 0.1 * NM;          // passo dei tratteggi laterali
+  const NEAR = -CAM * 0.5;        // punto più vicino disegnato
+  const ripples = Array.from({ length: 42 }, () => ({ f: NEAR + Math.random() * (AHEAD - NEAR), s: (Math.random() * 2 - 1) * HALF * 4, k: 0.6 + Math.random() * 0.8 }));
+  let travel = 0, lastT = 0, moveTimer = 0;
 
   function draw() {
+    const now = performance.now();
+    const dt = lastT ? Math.min(0.25, (now - lastT) / 1000) : 0;
+    lastT = now;
+    const sogKn = Number.isFinite(boatInfo?.sog) ? boatInfo.sog / 0.514444 : 0;
+    const moving = sogKn > 0.3;
+    const step = moving ? sogKn * FLOW * dt : 0;
+    travel = (travel + step) % DASH;
+    for (const r of ripples) {
+      r.f -= step;
+      if (r.f < NEAR) { r.f += AHEAD - NEAR; r.s = (Math.random() * 2 - 1) * HALF * 4; }
+    }
     let { c, w, h } = fitCanvas(cv);
     c.clearRect(0, 0, w, h);
     const top = fitCanvas(cvTop);
@@ -169,20 +228,37 @@ export function createHighway(el) {
     c.strokeStyle = `rgba(${ink},${0.18 * inkK})`; c.lineWidth = 1;
     c.beginPath(); c.moveTo(0, hz); c.lineTo(w, hz); c.stroke();
 
-    // corsia della nostra rotta e linee laterali tratteggiate
-    const lane = (s, dash, alpha, width) => {
-      c.setLineDash(dash); c.strokeStyle = `rgba(${ink},${Math.min(1, alpha * inkK)})`; c.lineWidth = width;
-      c.beginPath();
-      for (let f = -CAM * 0.5; f <= AHEAD; f += AHEAD / 60) { const [x, y] = P(f, s); f === -CAM * 0.5 ? c.moveTo(x, y) : c.lineTo(x, y); }
-      c.stroke(); c.setLineDash([]);
-    };
+    // increspature dell'acqua: piccoli archi che vengono incontro alla barca
+    const rc = th0 === 'red' ? '255,90,70' : th0 === 'day' ? '30,95,150' : '190,225,255';
+    c.lineCap = 'round';
+    for (const r of ripples) {
+      const k = scale(r.f), [x, y] = P(r.f, r.s);
+      if (y < hz + 2 || y > h || x < -20 || x > w + 20) continue;
+      const half = Math.max(1.5, 26 * k * r.k);
+      c.strokeStyle = `rgba(${rc},${Math.min(0.32, 0.05 + 0.3 * k) * (moving ? 1 : 0.6)})`;
+      c.lineWidth = Math.max(0.8, 2.2 * k);
+      c.beginPath(); c.moveTo(x - half, y); c.quadraticCurveTo(x, y - half * 0.18, x + half, y); c.stroke();
+    }
+    c.lineCap = 'butt';
+
+    // corsia della nostra rotta
     c.fillStyle = 'rgba(80,170,255,.10)';
     c.beginPath();
     [[-CAM * 0.5, -LANE], [AHEAD, -LANE], [AHEAD, LANE], [-CAM * 0.5, LANE]].forEach(([f, s], i) => { const [x, y] = P(f, s); i ? c.lineTo(x, y) : c.moveTo(x, y); });
     c.fill();
-    // solo le due linee tratteggiate; le distanze stanno lungo quella di destra
-    const EDGE = HALF * 0.8;
-    lane(-EDGE, [10, 12], 0.3, 1.5); lane(EDGE, [10, 12], 0.3, 1.5);
+    // solo le due linee tratteggiate (in prospettiva, scorrono con la velocità);
+    // le distanze stanno lungo quella di destra
+    c.strokeStyle = `rgba(${ink},${Math.min(1, 0.3 * inkK)})`;
+    for (const sd of [-EDGE, EDGE]) {
+      for (let f = NEAR - travel; f < AHEAD; f += DASH) {
+        const f0 = Math.max(NEAR, f), f1 = Math.min(AHEAD, f + DASH * 0.45);
+        if (f1 <= f0) continue;
+        const [x0, y0] = P(f0, sd), [x1, y1] = P(f1, sd);
+        c.lineWidth = Math.max(1, 3 * scale(f0));
+        c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+      }
+    }
+    c.lineWidth = 1;
     c.font = '11px system-ui'; c.textAlign = 'left';
     for (const d of [0.25, 0.5, 1, 2]) {
       const [xa, ya] = P(d * NM, -EDGE), [xb] = P(d * NM, EDGE);
@@ -192,8 +268,7 @@ export function createHighway(el) {
     }
 
     // scia: più lunga e chiara con la velocità
-    const sogKn = Number.isFinite(boatInfo?.sog) ? boatInfo.sog / 0.514444 : 0;
-    if (sogKn > 0.3) {
+    if (moving) {
       const a = Math.min(0.35, 0.08 + sogKn * 0.03), spread = Math.min(0.09, 0.03 + sogKn * 0.008);
       const wg = c.createLinearGradient(0, by - 6, 0, h);
       const wc = document.documentElement.dataset.theme === 'red' ? '255,70,50' : '225,242,255';
@@ -214,6 +289,9 @@ export function createHighway(el) {
       stern.set({ rollRad: boatInfo?.roll, awaRad: boatInfo?.awa, sailsUp: boatInfo?.sailsUp });
       stern.render();
     }
+    // in movimento si ridisegna circa 25 volte al secondo finché la Strada è visibile
+    clearTimeout(moveTimer);
+    if (moving) moveTimer = setTimeout(() => p.request(), 40); else lastT = 0;
     // barche e scritte sul livello sopra la nostra barca, così non le nascondono le vele
     c = top.c;
     if (!data) { note.innerHTML = noteHtml('', 'nessuna posizione o direzione della barca'); if (!use3d) drawOwn2d(); return; }
@@ -226,13 +304,13 @@ export function createHighway(el) {
       if (!Number.isFinite(t.lat)) continue;
       const r = relative(own, hdg, t);
       const th = threat(t);
-      if (r.fwd > AHEAD) { far++; if (th.alarm) alarmsOut.push(`${t.name || '?'} ${tr('oltre 2 NM')}`); continue; }
+      if (r.fwd > AHEAD) { far++; if (th.alarm) alarmsOut.push(`${tname(t)} ${tr('oltre 2 NM')}`); continue; }
       const [x, y] = P(r.fwd, r.side);
       const sz = Math.max(10, 80 * scale(r.fwd));
-      if (r.fwd < 0 && y + sz * 0.3 > h) { behind++; if (th.alarm) alarmsOut.push(`${t.name || '?'} ${tr('dietro')}`); continue; }
+      if (r.fwd < 0 && y + sz * 0.3 > h) { behind++; if (th.alarm) alarmsOut.push(`${tname(t)} ${tr('dietro')}`); continue; }
       if (x - sz * 0.6 < 0 || x + sz * 0.6 > w || y + sz * 0.3 > h) {
         side++; edges.push({ t, r, th, left: x < cx, y: Math.min(h - 24, Math.max(hz + 14, y)) });
-        if (th.alarm) alarmsOut.push(`${t.name || '?'} ${tr(x < cx ? 'a sinistra' : 'a dritta')}`);
+        if (th.alarm) alarmsOut.push(`${tname(t)} ${tr(x < cx ? 'a sinistra' : 'a dritta')}`);
         continue;
       }
       list.push({ t, r, th, x, y, s: sz });
@@ -243,21 +321,12 @@ export function createHighway(el) {
       // ombra sull'acqua
       c.fillStyle = 'rgba(0,0,0,.35)';
       c.beginPath(); c.ellipse(x, y + s * 0.05, s * 0.6, s * 0.2, 0, 0, Math.PI * 2); c.fill();
-      // scafo visto dall'alto e schiacciato dalla prospettiva: la prua dice dove va rispetto a noi
+      // barca "fantasma" come nella Home: scafo e vele morbidi, semitrasparenti; di fianco è
+      // lunga, di prua o di poppa stretta, con la prua dal lato dove va rispetto a noi
       const rel = (t.cog ?? 0) - hdg;
-      c.save(); c.translate(x, y - s * 0.1); c.scale(1, 0.45);
-      c.fillStyle = th.col; c.globalAlpha = t.sim ? 0.7 : 1;
-      c.beginPath();
-      if (still(t)) c.arc(0, 0, s * 0.3, 0, Math.PI * 2);
-      else {
-        c.rotate(rel);
-        const L = s * 0.55, B = s * 0.2;
-        c.moveTo(0, -L); c.quadraticCurveTo(B * 1.2, -L * 0.2, B, L * 0.8); c.lineTo(-B, L * 0.8); c.quadraticCurveTo(-B * 1.2, -L * 0.2, 0, -L);
-      }
-      c.fill();
-      c.restore();
-      const ly = Math.max(hz + 14, y - s * 0.45 - 16);
-      labelBox(c, x, ly, `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.kind, 'center', Math.round(Math.max(11, Math.min(15, s * 0.3))));
+      ghost2d(c, x, y, s, still(t) ? Math.PI / 2 : rel, th.col, t.sim ? 0.35 : 0.55);
+      const ly = Math.max(hz + 14, y - s * 1.05 - 8);
+      labelBox(c, x, ly, `${tname(t)}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.kind, 'center', Math.round(Math.max(11, Math.min(15, s * 0.3))));
     }
     // barche fuori dai lati: freccia sul bordo con nome e distanza, senza sovrapporle
     // (prima quelle in allarme, poi le più vicine; le altre scendono di una riga)
@@ -274,7 +343,7 @@ export function createHighway(el) {
       const ex = left ? 6 : w - 6, dir = left ? 1 : -1;
       c.fillStyle = th.col;
       c.beginPath(); c.moveTo(ex, y); c.lineTo(ex + dir * 14, y - 9); c.lineTo(ex + dir * 14, y + 9); c.closePath(); c.fill();
-      labelBox(c, ex + dir * 18, y - 1, `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.kind, left ? 'left' : 'right');
+      labelBox(c, ex + dir * 18, y - 1, `${tname(t)}${t.sim ? ' (sim)' : ''}`, `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`, th.kind, left ? 'left' : 'right');
     }
     if (!use3d) drawOwn2d();
     drawWp();
@@ -406,7 +475,7 @@ export function createRadar(el) {
     const alarmsOut = [], labels = [];
     for (const { t, r } of rel) {
       const d = r.dist * px;
-      if (d > R) { out++; if (t.alarm) alarmsOut.push(t.name || '?'); continue; }
+      if (d > R) { out++; if (t.alarm) alarmsOut.push(tname(t)); continue; }
       const x = cx + r.side * px, y = cy - r.fwd * px;
       const th = threat(t);
       const heading = (t.cog ?? 0) - data.hdg;
@@ -431,7 +500,7 @@ export function createRadar(el) {
     labels.sort((a, b) => (b.th.alarm ? 1 : 0) - (a.th.alarm ? 1 : 0) || a.r.dist - b.r.dist);
     const boxes = [];
     for (const { t, r, th, x, y } of labels) {
-      const l1 = `${t.name || '?'}${t.sim ? ' (sim)' : ''}`, l2 = `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`;
+      const l1 = `${tname(t)}${t.sim ? ' (sim)' : ''}`, l2 = `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`;
       c.font = '12px system-ui'; const tw = Math.max(c.measureText(l1).width, c.measureText(l2).width + 2);
       const lx = x + 10 + tw <= w - 4 ? x + 10 : Math.max(4, x - 10 - tw);
       let ly = Math.max(12, Math.min(h - 16, y - 2));
