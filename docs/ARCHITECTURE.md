@@ -276,6 +276,17 @@ e *Luce di fonda* i rispettivi fanali; con il selettore batterie su OFF tutto è
 quadro è simulato; le combinazioni rapide (a vela, a motore, alla fonda, spente) agiscono sugli
 stessi interruttori. Dalla pagina di avvio si entra in plancia.
 
+**Cielo vero.** Attorno alla barca c'è una cupola con il cielo del momento, calcolato senza
+internet dalla posizione GPS e dall'ora (`ui/js/sky.js`, con astronomy-engine, MIT, e il catalogo
+stellare di d3-celestial, BSD-3, fino alla magnitudine 6, entrambi in `ui/vendor/`): stelle e
+costellazioni, Sole, Luna con la sua fase e pianeti. La cupola è orientata con la **prua vera**
+(rotta magnetica o COG se manca la prua vera; nord a prua se non c'è nessuna delle tre), e la tacca
+rossa N indica il nord. Luci e colore del mare seguono l'altezza del Sole: giorno, crepuscolo,
+notte. Sotto il saluto una riga riporta alba, tramonto e la Luna. Senza posizione si usa l'ultima
+nota (o Trieste) e lo si scrive. Le **barche vicine** (`ais.targets`, AIS e LoRa, entro 20 NM, al
+massimo 12) compaiono come sagome trasparenti nel loro rilevamento rispetto alla prua, con nome e
+distanza; quelle in allarme in rosso. La distanza in scena è compressa: è un'indicazione, non un radar.
+
 ### 4.4 Applicazioni (dock)
 
 | App | Contenuto | Fase |
@@ -303,6 +314,17 @@ stessi interruttori. Dalla pagina di avvio si entra in plancia.
 ## 6. Telecamere
 
 - Telecamere IP con RTSP/ONVIF (pozzetto, prua, albero, sala macchine, termica).
+- **Prima versione (fatta):** `core/src/cameras.rs`. Le telecamere si aggiungono da Setup →
+  Telecamere (nome, indirizzo IP, qualità). Utente e password dell'"account telecamera" (per le
+  Tapo si crea nell'app, Impostazioni avanzate) si mandano a parte con
+  `PUT /api/v1/setup/camera-login`, restano in `setup.json` e nessuna chiamata li restituisce.
+  Per ogni telecamera il core avvia **un solo ffmpeg** (RTSP su TCP → JPEG a 8 fotogrammi al
+  secondo), condiviso da tutti gli schermi, e lo ferma 15 s dopo che l'ultimo ha smesso di
+  guardare. La UI riceve `GET /api/v1/cameras/{id}/live` (MJPEG multipart) e
+  `.../snapshot.jpg`; `GET /api/v1/cameras` dà stato, errori e se l'accesso c'è. Tapo: `/stream2`
+  qualità leggera, `/stream1` piena (circa 70% di un core del Pi 5 mentre la si guarda).
+  Limite noto: l'indirizzo con utente e password è negli argomenti di ffmpeg, quindi visibile con
+  `ps` agli utenti del Raspberry.
 - Il core integra un **ri-streamer** (es. `go2rtc` come processo gestito, oppure GStreamer)
   che converte RTSP → **WebRTC** per la UI: latenza < 500 ms e nessun plugin nel browser.
 - Snapshot periodici salvati nel logbook (opzionale), registrazione su evento allarme.

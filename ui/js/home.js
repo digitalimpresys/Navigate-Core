@@ -7,6 +7,7 @@ import { initSafety } from './safety.js';
 import { initTheme, onTheme } from './theme.js';
 import { createBoat3D, LIGHTS, MODES } from './boat3d.js';
 import { startElectricalMock } from './electrical-source.js';
+import { startDataSource } from './source.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -34,6 +35,7 @@ function describe(bearing) {
 
 const viewChip = $('#view-chip');
 const boat = createBoat3D($('#boat3d'), {
+  sky: true,
   onView(bearing, visible) {
     const b = Math.round(((bearing % 360) + 360) % 360);
     viewChip.innerHTML = `Vista da <b>${String(b).padStart(3, '0')}°</b> ${describe(bearing)}`;
@@ -41,6 +43,45 @@ const boat = createBoat3D($('#boat3d'), {
     renderStates();
   },
 });
+
+// ---------- Cielo ----------
+// Posizione e prua arrivano dal core; senza GPS si usa l'ultima posizione nota (o il Golfo di
+// Trieste) e il nord in alto, e lo si dice sotto il saluto.
+startDataSource(store.apply);
+const HOME_POS = { lat: 45.65, lon: 13.75 };
+let lastPos = HOME_POS;
+try { const p = JSON.parse(localStorage.getItem('nc.lastPos') || 'null'); if (Number.isFinite(p?.lat)) lastPos = p; } catch { /* ignorato */ }
+const hhmm = (d) => (d ? d.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }) : '—');
+let skyNote = '';
+function skyTick() {
+  const p = store.get('nav.position');
+  const live = Number.isFinite(p?.lat) && Number.isFinite(p?.lon);
+  if (live && (Math.abs(p.lat - lastPos.lat) + Math.abs(p.lon - lastPos.lon) > 0.01)) {
+    lastPos = { lat: p.lat, lon: p.lon };
+    try { localStorage.setItem('nc.lastPos', JSON.stringify(lastPos)); } catch { /* ignorato */ }
+  }
+  let hdg = store.get('nav.heading');
+  if (!Number.isFinite(hdg)) hdg = store.get('nav.headingMagnetic');
+  if (!Number.isFinite(hdg)) { const cog = store.get('nav.cog'), sog = store.get('nav.sog'); if (Number.isFinite(cog) && sog > 0.26) hdg = cog; }
+  const pos = live ? p : lastPos;
+  boat.setSky({ lat: pos.lat, lon: pos.lon, heading: Number.isFinite(hdg) ? hdg : 0, date: new Date() });
+  document.body.classList.toggle('sky-bright', boat.skyDay > 0.5);
+  // Barche vicine (AIS e LoRa): sagome sul mare, solo con posizione nota.
+  const own = live ? p : null, h = Number.isFinite(hdg) ? hdg : 0;
+  boat.setGhosts(own ? (store.get('ais.targets') || []).filter((t) => Number.isFinite(t.lat) && Number.isFinite(t.lon)).map((t) => {
+    const dy = (t.lat - own.lat) * 111320, dx = (t.lon - own.lon) * 111320 * Math.cos(own.lat * Math.PI / 180);
+    return { id: String(t.mmsi ?? t.id ?? t.name), name: t.name || (t.mmsi ? `MMSI ${t.mmsi}` : 'barca'), dist: Math.hypot(dx, dy),
+      bearingRel: Math.atan2(dx, dy) - h, courseRel: Number.isFinite(t.cog) && t.sog > 0.2 ? t.cog - h : NaN,
+      alarm: !!t.alarm, old: t.ageS > 90 };
+  }).filter((t) => t.dist < 37040).sort((a, b) => a.dist - b.dist) : []);
+  const t = boat.skyTimes();
+  if (t) {
+    const note = !live ? ' · posizione non nota: cielo indicativo' : !Number.isFinite(hdg) ? ' · prua non nota: nord a prua' : '';
+    const txt = `☀ ${hhmm(t.sunrise)} – ${hhmm(t.sunset)} · ☾ ${Math.round(t.illum * 100)}% ${t.waxing ? 'crescente' : 'calante'}, sorge ${hhmm(t.moonrise)}${note}`;
+    if (txt !== skyNote) { skyNote = txt; $('#g-sky').textContent = txt; }
+  }
+}
+setInterval(skyTick, 1000); setTimeout(skyTick, 300);
 
 initTheme();
 initKioskExit();

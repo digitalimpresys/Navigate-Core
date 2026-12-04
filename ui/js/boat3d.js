@@ -8,6 +8,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from './../vendor/three/OrbitControls.js';
+import { createSky, textSprite } from './sky.js';
 
 const L = 12;            // lunghezza fuori tutto
 const B = 1.95;          // mezza larghezza massima
@@ -305,7 +306,7 @@ export function buildSailboat() {
   return { boat, rig, boomPivot, jibPivot, main, jib, cover, furled };
 }
 
-export function createBoat3D(container, { onView, viewShift = 0.16 } = {}) {
+export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -386,6 +387,58 @@ export function createBoat3D(container, { onView, viewShift = 0.16 } = {}) {
 
   let showSectors = true;
   let sailsUp = true;
+  // Cielo vero attorno alla barca (Home): stelle, Sole, Luna e pianeti orientati con la prua.
+  const sky = withSky ? createSky(scene) : null;
+  let theme = 'night';
+
+  // ---------- Barche vicine (AIS e LoRa) come sagome trasparenti sul mare ----------
+  // Stanno oltre il mare della scena, nel loro rilevamento rispetto alla prua; più sono vicine,
+  // più sono vicine all'orizzonte della barca (scala logaritmica: 50 m – 20 km). La distanza vera
+  // è scritta accanto. Solo un'indicazione, non un radar.
+  const ghostGeo = (() => {
+    const hull = hullGeometry().clone(); hull.deleteAttribute('color');
+    return hull;
+  })();
+  const ghostSail = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0, 11), new THREE.Vector2(3.6, 0)]));
+  const ghostMast = new THREE.CylinderGeometry(0.06, 0.08, 12, 6).translate(0, 6, 0);
+  const ghosts = new Map();
+  const ghostGroup = new THREE.Group(); scene.add(ghostGroup);
+  function ghostMat(col) {
+    return new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide });
+  }
+  function makeGhost(t) {
+    const g = new THREE.Group(), mat = ghostMat(0xcfe6ff);
+    g.add(new THREE.Mesh(ghostGeo, mat), new THREE.Mesh(ghostMast, mat));
+    const sail = new THREE.Mesh(ghostSail, mat); sail.rotation.y = Math.PI / 2; sail.position.set(0, 1.2, -0.4); g.add(sail);
+    const label = textSprite('', '#dfeeff', 0.011); label.renderOrder = 2;
+    const holder = new THREE.Group(); holder.add(g, label);
+    ghostGroup.add(holder);
+    return { holder, body: g, mat, label, text: '' };
+  }
+  function relabel(gh, text, color) {
+    if (gh.text === text) return;
+    gh.text = text;
+    const sp = textSprite(text, color, 0.011); sp.renderOrder = 2;
+    gh.holder.remove(gh.label); gh.label.material.map.dispose(); gh.label.material.dispose();
+    gh.label = sp; gh.label.position.set(2, 16, 0); gh.holder.add(sp);
+  }
+  function setGhosts(list) {
+    const seen = new Set();
+    for (const t of list.slice(0, 12)) {
+      seen.add(t.id);
+      let gh = ghosts.get(t.id); if (!gh) { gh = makeGhost(t); ghosts.set(t.id, gh); }
+      const k = THREE.MathUtils.clamp(Math.log10(Math.max(50, t.dist) / 50) / Math.log10(400), 0, 1);
+      const r = 95 + 90 * k, b = t.bearingRel;
+      gh.body.scale.setScalar(1.6);
+      gh.holder.position.set(Math.sin(b) * r, 0, -Math.cos(b) * r);
+      gh.body.rotation.y = Number.isFinite(t.courseRel) ? -t.courseRel : 0;
+      const col = t.alarm ? 0xff4d4d : t.old ? 0x8a96a3 : 0xcfe6ff;
+      gh.mat.color.set(col); gh.mat.opacity = t.old ? 0.18 : 0.32;
+      const nm = t.dist / 1852, d = nm < 0.1 ? `${Math.round(t.dist)} m` : `${nm.toFixed(nm < 10 ? 2 : 1)} NM`;
+      relabel(gh, `${t.name} · ${d}`, t.alarm ? '#ff8a8a' : '#dfeeff');
+    }
+    for (const [id, gh] of ghosts) if (!seen.has(id)) { ghostGroup.remove(gh.holder); gh.mat.dispose(); gh.label.material.map.dispose(); ghosts.delete(id); }
+  }
 
   function setSize() {
     const w = container.clientWidth, h = container.clientHeight;
@@ -456,14 +509,22 @@ export function createBoat3D(container, { onView, viewShift = 0.16 } = {}) {
   }
   requestAnimationFrame(frame);
 
-  function setTheme(theme) {
-    const day = theme === 'day', red = theme === 'red';
-    hemi.intensity = day ? 1.5 : red ? 0.25 : 0.75;
-    sun.intensity = day ? 2.2 : red ? 0.15 : 0.9;
+  // Luci e mare: con il cielo vero seguono il Sole (giorno, crepuscolo, notte), altrimenti il tema.
+  function applyLight() {
+    const red = theme === 'red';
+    const k = sky ? sky.day : theme === 'day' ? 1 : 0;
+    hemi.intensity = red ? 0.25 : 0.75 + 0.75 * k;
+    sun.intensity = red ? 0.15 : 0.9 + 1.3 * k;
     hemi.color.set(red ? 0xff6a50 : 0xdfefff);
-    water.material.color.set(day ? 0x7fb6d9 : red ? 0x1a0403 : 0x0d3a5c);
-    ringMat.color.set(red ? 0xff3b2f : day ? 0x0a84ff : 0x3fb8ff);
-    renderer.toneMappingExposure = day ? 1.0 : 1.1;
+    if (red) water.material.color.set(0x1a0403);
+    else water.material.color.copy(new THREE.Color(0x0d3a5c).lerp(new THREE.Color(0x4f8fbf), k));
+    ringMat.color.set(red ? 0xff3b2f : k > 0.5 ? 0x0a84ff : 0x3fb8ff);
+    renderer.toneMappingExposure = k > 0.5 ? 1.0 : 1.1;
+  }
+  function setTheme(t) {
+    theme = t;
+    sky?.setRed(t === 'red');
+    applyLight();
   }
 
   return {
@@ -478,6 +539,17 @@ export function createBoat3D(container, { onView, viewShift = 0.16 } = {}) {
     },
     setSectors(on) { showSectors = on; },
     setTheme,
+    /** Posizione (gradi), prua vera (radianti) e ora per il cielo. */
+    setSky(state) {
+      if (!sky) return;
+      const before = sky.day;
+      sky.update(state);
+      if (Math.abs(sky.day - before) > 0.01) applyLight();
+    },
+    skyTimes: () => sky?.times() ?? null,
+    /** Barche vicine: [{id, name, dist m, bearingRel rad, courseRel rad, alarm, old}]. */
+    setGhosts,
+    get skyDay() { return sky?.day ?? 0; },
     // Viste rapide: rilevamento dell'osservatore rispetto alla prua, in gradi.
     viewFrom(bearingDeg, elevation = 0.2) {
       controls.autoRotate = false;
