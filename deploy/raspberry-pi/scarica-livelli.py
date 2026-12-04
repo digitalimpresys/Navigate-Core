@@ -180,7 +180,7 @@ def main():
             ["sudo", "rsync", "-rt", "--delete", "--chmod=D755,F644", f"{src}{l}/", f"/var/lib/navigate/layers/{l}/"],
             check=True,
         )
-    print("Fatto. In Rotte → Mappe scegli \"Offline\" e spunta i livelli.")
+    print("Fatto. In Carteggio → Mappe scegli \"Offline\" e spunta i livelli.")
 
 
 if __name__ == "__main__":

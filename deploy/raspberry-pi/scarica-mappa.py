@@ -149,7 +149,7 @@ def main():
     subprocess.run(["sudo", "mkdir", "-p", os.path.dirname(DEST)], check=True)
     subprocess.run(["sudo", "install", "-m", "644", out, DEST + ".nuovo"], check=True)
     subprocess.run(["sudo", "mv", "-f", DEST + ".nuovo", DEST], check=True)
-    print("Fatto. In Rotte → Mappe scegli \"Vettoriale\"; lo stato del file è in Setup → Mappe.")
+    print("Fatto. In Carteggio → Mappe scegli \"Vettoriale\"; lo stato del file è in Setup → Mappe.")
     print(f"Il file in {LAVORO} si può cancellare se serve spazio.")
 
 
