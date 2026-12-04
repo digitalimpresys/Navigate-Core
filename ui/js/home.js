@@ -51,6 +51,14 @@ startDataSource(store.apply);
 const HOME_POS = { lat: 45.65, lon: 13.75 };
 let lastPos = HOME_POS;
 try { const p = JSON.parse(localStorage.getItem('nc.lastPos') || 'null'); if (Number.isFinite(p?.lat)) lastPos = p; } catch { /* ignorato */ }
+// Prova del cielo a un'altra ora senza toccare l'orologio del Raspberry: index.html?ora=22:30
+// sposta solo il cielo (stelle, Sole, Luna); l'ora scorre normalmente da lì.
+const skyShift = (() => {
+  const m = /^(\d{1,2})[:.]?(\d{2})?$/.exec(params.get('ora') || '');
+  if (!m) return 0;
+  const t = new Date(); t.setHours(+m[1] % 24, +(m[2] || 0), 0, 0);
+  return t - Date.now();
+})();
 const hhmm = (d) => (d ? d.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }) : '—');
 let skyNote = '';
 function skyTick() {
@@ -64,7 +72,7 @@ function skyTick() {
   if (!Number.isFinite(hdg)) hdg = store.get('nav.headingMagnetic');
   if (!Number.isFinite(hdg)) { const cog = store.get('nav.cog'), sog = store.get('nav.sog'); if (Number.isFinite(cog) && sog > 0.26) hdg = cog; }
   const pos = live ? p : lastPos;
-  boat.setSky({ lat: pos.lat, lon: pos.lon, heading: Number.isFinite(hdg) ? hdg : 0, date: new Date() });
+  boat.setSky({ lat: pos.lat, lon: pos.lon, heading: Number.isFinite(hdg) ? hdg : 0, date: new Date(Date.now() + skyShift) });
   document.body.classList.toggle('sky-bright', boat.skyDay > 0.5);
   // Barche vicine (AIS e LoRa): sagome sul mare, solo con posizione nota.
   const own = live ? p : null, h = Number.isFinite(hdg) ? hdg : 0;
@@ -76,7 +84,7 @@ function skyTick() {
   }).filter((t) => t.dist < 37040).sort((a, b) => a.dist - b.dist) : []);
   const t = boat.skyTimes();
   if (t) {
-    const note = !live ? ' · posizione non nota: cielo indicativo' : !Number.isFinite(hdg) ? ' · prua non nota: nord a prua' : '';
+    const note = skyShift ? ` · prova: cielo delle ${hhmm(new Date(Date.now() + skyShift))}` : !live ? ' · posizione non nota: cielo indicativo' : !Number.isFinite(hdg) ? ' · prua non nota: nord a prua' : '';
     const txt = `☀ ${hhmm(t.sunrise)} – ${hhmm(t.sunset)} · ☾ ${Math.round(t.illum * 100)}% ${t.waxing ? 'crescente' : 'calante'}, sorge ${hhmm(t.moonrise)}${note}`;
     if (txt !== skyNote) { skyNote = txt; $('#g-sky').textContent = txt; }
   }
