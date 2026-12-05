@@ -530,7 +530,7 @@ navigate-core/
 | **4** | Telecamere: video diretto H.264 (MP4 a frammenti, ripiego MJPEG), vista griglia e singola | Video a bassa latenza sullo schermo touch (**chiusa a banco il 4 dic 2026**; telecamere montate in barca nella fase 6) |
 | **5** | Allarmi (fondale, ancora, AIS CPA/TCPA, batteria, GPS perso, arrivo al waypoint), AIS su carta con scheda al tocco; soglie in Setup → Allarmi (`core/src/alarms.rs`) | Allarme ancora funzionante in rada (**chiusa a banco il 4 dic 2026**: campanella e pagina Allarmi con Visto/Tacita/Standby/Elimina, voci nel giornale, AIS e LoRa separati nel dock; prova in rada nella fase 6; vento forte, temperatura motore e sentina rimandati) |
 | **6** | **Prove a bordo e in mare** di tutto quanto fatto nelle fasi 1–5 (decisione di Gianni, 4 dic 2026) | Elenco qui sotto, spuntato in barca |
-| **7** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout |
+| **7** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout (**chiusa a banco il 5 dic 2026**: schermo a 23 s dalla SD, core con cane da guardia, aggiornamenti da GitHub con ritorno automatico, sistema in sola lettura con dati in `/data`, copia su SD/disco USB anche dal Setup, 19 blackout dal disco USB senza danni; da rifare su SSD USB e in barca nella fase 6) |
 | **8** | Integrazioni: autopilota (con conferma), meteo GRIB, polari e laylines | Da definire |
 
 Le fasi 1–5 si chiudono a banco: con simulatori (NMEA 0183, NMEA 2000, AIS, schede finte) e con
@@ -546,4 +546,4 @@ l'hardware disponibile in casa. Tutte le prove in barca e in mare sono raccolte 
 - Telecamere montate in barca, anche più di una insieme (fase 4).
 - Allarme ancora in rada e allarmi di fondale, batteria, GPS perso, arrivo al waypoint e AIS (fase 5).
 - Avvio del Raspberry con l'impianto di bordo (accensione, spegnimento, blackout); la versione
-  definitiva del kiosk si riprova in barca alla fine della fase 7.
+  definitiva del kiosk (fase 7, sistema protetto su SSD USB) si riprova in barca.
