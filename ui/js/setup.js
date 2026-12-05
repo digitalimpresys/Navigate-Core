@@ -19,6 +19,7 @@ import { initCameras, defaultCameras } from './setup-cameras.js';
 import { initAlarms } from './setup-alarms.js';
 import { initPolar } from './setup-polar.js';
 import { initSystem } from './setup-system.js';
+import { initStatus, mockStatus } from './setup-status.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -69,6 +70,11 @@ async function mockApi(method, path, body) {
       layers: { depth: p(m.layers?.depth?.dir, '/var/lib/navigate/layers/depth', [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]), contours: p(m.layers?.contours?.dir, '/var/lib/navigate/layers/contours', [8, 9, 10, 11, 12, 13]), seamark: p(m.layers?.seamark?.dir, '/var/lib/navigate/layers/seamark', []) },
     } };
   }
+  // Anteprima di allarmi e stato del sistema: valori inventati.
+  if (path === '/api/v1/alarms/test') return fake.session ? { ok: true, status: 200, json: { ok: true } } : { ok: false, status: 401, json: {} };
+  if (path === '/api/v1/io') return { ok: true, status: 200, json: { master: { connected: true, di: '10010000', do: '00000000' } } };
+  if (path === '/api/v1/state') return { ok: true, status: 200, json: { values: { 'wind.tws': { value: 7.9, src: 'n2k', fresh: true } } } };
+  if (path === '/api/v1/system/status') return { ok: true, status: 200, json: mockStatus() };
   if (path.startsWith('/api/v1/ble') || path === '/api/v1/setup/victron-key') return mockBle(method, path, body);
   return { ok: false, status: 404, json: {} };
 }
@@ -206,7 +212,7 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---------- Pagine ----------
-const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'system', 'account'];
+const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'status', 'system', 'account'];
 function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
@@ -229,6 +235,7 @@ function showPage(p) {
   if (p === 'boat') { polarPage.redraw(); pilotState(); }
   if (p === 'cameras') camerasPage.refresh();
   if (p === 'system') systemPage.refresh();
+  if (p === 'status') statusPage.refresh();
 }
 $$('#su-tabs button').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
 window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'boat'); });
@@ -272,6 +279,8 @@ const alarmsPage = initAlarms({
   dirty: () => markDirty('alarms'),
   msg: (text, cls) => msg('alarms', text, cls),
   save: (alarms) => save('alarms', { alarms }),
+  inputNames: () => inputNames,
+  api: (method, path, body) => api(method, path, body),
   postConfig: async (form) => {
     if (preview) return null;
     try {
@@ -315,6 +324,7 @@ const systemPage = initSystem({
   msg: (text, cls) => msg('system', text, cls),
   confirm: (text) => confirmBox(text, 'Conferma'),
 });
+const statusPage = initStatus({ api: (method, path, body) => api(method, path, body) });
 const mapsPage = initMaps({
   get: () => maps,
   dirty: () => markDirty('maps'),

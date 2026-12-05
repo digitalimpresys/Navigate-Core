@@ -40,6 +40,7 @@ mod sdnotify;
 mod setup;
 mod sim;
 mod sources;
+mod sysinfo;
 mod waypoints;
 
 use std::net::SocketAddr;
@@ -171,6 +172,7 @@ async fn main() {
     imu::init(data_dir.as_ref());
     setup::init(data_dir.as_ref());
     camvision::init(data_dir.as_ref());
+    sysinfo::spawn(data_dir.as_ref());
     imupair::init(data_dir.as_ref());
     imupair::spawn();
     ble::spawn(bus.clone());
@@ -259,6 +261,7 @@ async fn main() {
         .merge(navplotter_api::router(nav))
         .merge(maps::router())
         .merge(polar::router())
+        .merge(alarms::router())
         .merge(meteo::router())
         .merge(autopilot::router())
         .merge(cameras::router())
@@ -272,6 +275,7 @@ async fn main() {
         .merge(setup::router())
         .merge(aggiorna::router())
         .merge(copia::router())
+        .merge(sysinfo::router())
         .merge(imupair::router())
         .merge(onboard::router(onboard_app));
 

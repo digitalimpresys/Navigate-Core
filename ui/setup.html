@@ -57,6 +57,7 @@
           <button data-page="alarms"><svg viewBox="0 0 24 24" class="ic"><path d="M6 17V11a6 6 0 0 1 12 0v6"/><path d="M4 17h16M10 20h4"/></svg>Allarmi</button>
           <button data-page="cameras"><svg viewBox="0 0 24 24" class="ic"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg>Telecamere</button>
           <button data-page="maps"><svg viewBox="0 0 24 24" class="ic"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Mappe</button>
+          <button data-page="status"><svg viewBox="0 0 24 24" class="ic"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>Stato</button>
           <button data-page="system"><svg viewBox="0 0 24 24" class="ic"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>Sistema</button>
           <button data-page="account"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Account</button>
         </nav>
@@ -293,12 +294,12 @@
           <div class="su-page" data-page="alarms" id="su-alarms">
             <div class="su-head"><h2>Allarmi</h2><span class="su-msg" data-msg="alarms"></span><button class="set-btn primary" data-save="alarms">Salva</button></div>
             <div class="su-card mp-card al-card">
-              <label class="su-check"><input type="checkbox" data-al="depthOn"> <b>Fondale basso</b></label>
+              <div class="al-top"><label class="su-check"><input type="checkbox" data-al="depthOn"> <b>Fondale basso</b></label><button class="set-btn" data-test="depth">Prova</button></div>
               <p class="muted-s mp-sub">Suona quando la profondità resta sotto la soglia per 3 secondi; finisce con un margine sopra (10 %, almeno 30 cm). La profondità è quella degli strumenti, con la correzione del trasduttore.</p>
               <label class="su-field"><span>Soglia</span><div class="su-unit"><input data-al="depthMin" type="number" step="0.1" min="0.5" max="100" inputmode="decimal"><b>m</b></div></label>
             </div>
             <div class="su-card mp-card al-card">
-              <label class="su-check"><input type="checkbox" data-al="batteryOn"> <b>Batteria scarica</b></label>
+              <div class="al-top"><label class="su-check"><input type="checkbox" data-al="batteryOn"> <b>Batteria scarica</b></label><button class="set-btn" data-test="battery">Prova</button></div>
               <p class="muted-s mp-sub">Suona quando la tensione resta sotto la soglia per 30 secondi (l'avviamento del motore non lo fa scattare). Vale per le batterie di Impianto elettrico: con un tester o BMS Bluetooth si usa la sua tensione. Vuoto = soglia automatica dal tipo di batteria.</p>
               <div class="al-row">
                 <label class="su-field"><span>Servizi</span><div class="su-unit"><input data-al="houseMin" type="number" step="0.1" min="5" max="60" inputmode="decimal"><b>V</b></div></label>
@@ -306,9 +307,26 @@
               </div>
             </div>
             <div class="su-card mp-card al-card">
-              <label class="su-check"><input type="checkbox" data-al="gpsOn"> <b>GPS perso</b></label>
+              <div class="al-top"><label class="su-check"><input type="checkbox" data-al="gpsOn"> <b>GPS perso</b></label><button class="set-btn" data-test="gps">Prova</button></div>
               <p class="muted-s mp-sub">Suona quando la posizione non arriva più (solo dopo averla avuta almeno una volta dall'accensione).</p>
               <label class="su-field"><span>Dopo</span><div class="su-unit"><input data-al="gpsAfterS" type="number" step="5" min="5" max="600" inputmode="numeric"><b>s</b></div></label>
+            </div>
+            <div class="su-card mp-card al-card">
+              <div class="al-top"><label class="su-check"><input type="checkbox" data-al="windOn"> <b>Vento forte</b></label><button class="set-btn" data-test="wind">Prova</button></div>
+              <p class="muted-s mp-sub">Legge il vento che arriva dagli strumenti (NMEA 2000): il reale se c'è, altrimenti l'apparente. Suona quando resta sopra la soglia per 10 secondi (una raffica sola non basta) e finisce quando scende di 3 nodi per un minuto. Nella barra si vede anche la raffica più forte degli ultimi 10 minuti.</p>
+              <label class="su-field"><span>Soglia</span><div class="su-unit"><input data-al="windMaxKn" type="number" step="1" min="8" max="80" inputmode="numeric"><b>nodi</b></div></label>
+              <p class="su-state" id="al-wind-now"></p>
+            </div>
+            <div class="su-card mp-card al-card">
+              <div class="al-top"><label class="su-check"><input type="checkbox" data-al="engineOn"> <b>Temperatura motore</b></label><button class="set-btn" data-test="engine">Prova</button></div>
+              <p class="muted-s mp-sub">Serve un convertitore che porti i segnali del motore (temperatura, giri, carburante) su NMEA 2000: il core li legge già. Suona quando l'acqua del motore resta sopra la soglia per 5 secondi, o quando il motore stesso segnala "temperatura alta". Finché il convertitore non c'è, questo allarme non fa niente.</p>
+              <label class="su-field"><span>Soglia</span><div class="su-unit"><input data-al="engineMaxC" type="number" step="1" min="50" max="130" inputmode="numeric"><b>°C</b></div></label>
+              <p class="su-state" id="al-engine-now"></p>
+            </div>
+            <div class="su-card mp-card al-card">
+              <div class="al-top"><div class="pw-step"><span class="pw-n">I</span><span>Ingressi della 8DI8DO</span></div><button class="set-btn" data-test="inputs">Prova</button></div>
+              <p class="muted-s mp-sub">Ogni ingresso I1…I8 può diventare un allarme: galleggiante della sentina, pompa di sentina, termostato del motore, portello aperto… Dagli un nome, scegli quando scatta (contatto <b>chiuso</b> o <b>aperto</b>) e la soglia di intervento: i secondi in cui deve restare così prima di suonare (con le onde un galleggiante balla). Con il tipo <b>Pompa (relè)</b> il contatto dice "pompa accesa": suona se resta accesa più dei minuti scritti o parte più volte in un'ora (vuol dire che entra acqua). "Avviso" fa solo un suono breve. A destra lo stato dell'ingresso adesso.</p>
+              <div class="al-inputs" id="al-inputs"></div>
             </div>
             <div class="su-card mp-card al-card">
               <label class="su-check"><input type="checkbox" data-al="arrivalOn"> <b>Arrivo al waypoint</b></label>
@@ -332,7 +350,7 @@
                 <label class="su-field"><span>TCPA</span><div class="su-unit"><input data-col="alarmTcpa" type="number" step="1" min="1" max="60" inputmode="numeric"><b>min</b></div></label>
               </div>
             </div>
-            <p class="muted su-note">Uomo a mare e ancora hanno i loro comandi (pulsante MOB, app Ancora). Ogni allarme compare nella barra rossa su tutti gli schermi con il suo suono; "Silenzia" toglie il suono per 2 minuti su quello schermo, l'allarme resta finché la causa non è finita. Navigate Core è un aiuto: non sostituisce la guardia.</p>
+            <p class="muted su-note">Uomo a mare e ancora hanno i loro comandi (pulsante MOB, app Ancora). Ogni allarme compare nella barra rossa su tutti gli schermi con il suo suono; "Silenzia" toglie il suono per 2 minuti su quello schermo, l'allarme resta finché la causa non è finita. "Prova" fa comparire l'allarme per 30 secondi su tutti gli schermi, con la scritta PROVA, senza scriverlo nel giornale. Navigate Core è un aiuto: non sostituisce la guardia.</p>
           </div>
 
           <!-- Telecamere -->
@@ -368,6 +386,13 @@
               <div id="mp-layers"></div>
             </div>
             <p class="muted su-note">La mappa vettoriale si scarica sul Raspberry con <code>~/navigate-core/deploy/raspberry-pi/scarica-mappa.py</code> (Adriatico, o <code>--zona lat1,lon1,lat2,lon2</code>), i livelli con <code>scarica-livelli.py --zona lat1,lon1,lat2,lon2</code>: entrambi li mettono nei posti predefiniti. Per un disco esterno usa una cartella come <code>/mnt/ssd/…</code>: le cartelle in /home il core non le può leggere. Profondità e segnali non sono cartografia ufficiale: a bordo resta necessaria la carta nautica.</p>
+          </div>
+
+          <!-- Stato del sistema -->
+          <div class="su-page" data-page="status" id="su-status">
+            <div class="su-head"><h2>Stato del sistema</h2><span class="su-msg" data-msg="status"></span></div>
+            <div id="st-body"></div>
+            <p class="muted su-note">Si aggiorna ogni 5 secondi. La storia (un punto al minuto) e gli eventi restano anche dopo un riavvio: servono a capire fin dove arriva il Raspberry man mano che Navigate cresce. "Rallentato" vuol dire che il Raspberry ha abbassato da solo la velocità per il caldo o per poca corrente.</p>
           </div>
 
           <!-- Sistema: aggiornamenti -->

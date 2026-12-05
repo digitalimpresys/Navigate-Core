@@ -200,6 +200,15 @@ async fn objects_get(UrlPath(id): UrlPath<String>) -> Response {
 
 // ---------------------------------------------------------------- registrazioni
 
+/// Ultimo stato mandato dal servizio di riconoscimento e da quanti secondi (per Stato del sistema).
+pub fn vision_report() -> Option<(u64, Value)> {
+    st(|s| {
+        s.vision
+            .as_ref()
+            .map(|(t, v)| (t.elapsed().as_secs(), v.clone()))
+    })
+}
+
 pub fn recording_of(id: &str) -> Option<Value> {
     st(|s| {
         s.rec

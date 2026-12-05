@@ -1,5 +1,6 @@
 //! Allarmi del core senza un punto sulla carta: fondale basso, batteria scarica, GPS perso,
-//! arrivo al waypoint.
+//! arrivo al waypoint, vento forte, temperatura del motore, ingressi digitali della 8DI8DO
+//! (sentina, motore caldo, porta aperta…: ognuno col suo nome e il suo ritardo).
 //! (Uomo a mare e ancora stanno in `onboard`, il rischio di collisione nel ciclo del traffico.)
 //!
 //! Le soglie si impostano in Setup → Allarmi (sezione "alarms" di setup.json); senza
@@ -11,7 +12,12 @@
 //!   che ara e il rischio di collisione, che nascono altrove).
 //!
 //! Pubblica `alarm.depth` = `{depth, min, since, stale?}`, `alarm.battery` =
-//! `{list: [{id, name, role, v, min}], since, stale?}`, `alarm.gps` = `{since, ageS}`, `alarm.arrival` = `{name, next, since}` (per un minuto), o null.
+//! `{list: [{id, name, role, v, min}], since, stale?}`, `alarm.gps` = `{since, ageS}`, `alarm.arrival` = `{name, next, since}` (per un minuto),
+//! `alarm.wind` = `{speed, gust, maxKn, kind, since, stale?}` (m/s; kind "true" o "apparent"),
+//! `alarm.engine` = `{temp, max, overTemp, since, stale?}` (°C), `alarm.inputs` =
+//! `{list: [{id, name, level, since, stale?}], since}` (level "alarm" o "warn"), o null.
+//! Con "Prova" in Setup → Allarmi (`POST /api/v1/alarms/test {kind}`) un allarme finto con
+//! `test: true` compare per 30 secondi su tutti gli schermi, senza voci nel giornale.
 //! Suono e "Silenzia" li fa ogni schermo (ui/js/safety.js).
 
 use crate::bus::{Bus, Source, now_ms};
@@ -33,10 +39,28 @@ const BAT_OFF_MS: u64 = 30_000;
 const BAT_MARGIN_V: f64 = 0.2;
 /// L'avviso di arrivo resta per così.
 const ARRIVAL_SHOW_MS: u64 = 60_000;
+/// Vento sopra la soglia per così (una raffica sola non basta) e sotto soglia − margine per così.
+const WIND_ON_MS: u64 = 10_000;
+const WIND_OFF_MS: u64 = 60_000;
+const WIND_MARGIN_KN: f64 = 3.0;
+/// Raffica più forte negli ultimi 10 minuti.
+const GUST_WINDOW_MS: u64 = 600_000;
+const KN: f64 = 1852.0 / 3600.0;
+/// Motore caldo per così, e tornato sotto soglia − margine per così.
+const ENGINE_ON_MS: u64 = 5_000;
+const ENGINE_OFF_MS: u64 = 30_000;
+const ENGINE_MARGIN_C: f64 = 3.0;
+/// Un ingresso d'allarme tornato normale finisce dopo così (un galleggiante balla con le onde).
+const INPUT_OFF_MS: u64 = 10_000;
+/// Un allarme di prova dura così.
+pub const TEST_MS: u64 = 30_000;
 
 /// Allarmi di cui si scrive nel giornale anche la fine (e il testo della voce).
-const ENDS: [(&str, &str); 5] = [
+const ENDS: [(&str, &str); 8] = [
     ("alarm.depth", "Fine allarme fondale basso"),
+    ("alarm.wind", "Fine allarme vento forte"),
+    ("alarm.engine", "Fine allarme temperatura motore"),
+    ("alarm.inputs", "Fine allarme ingressi"),
     ("alarm.battery", "Fine allarme batteria scarica"),
     ("alarm.gps", "Posizione GPS di nuovo presente"),
     ("alarm.anchor", "Fine allarme ancora"),
@@ -57,6 +81,62 @@ pub struct Settings {
     /// secondi senza posizione prima dell'allarme
     pub gps_after_s: f64,
     pub arrival_on: bool,
+    pub wind_on: bool,
+    /// nodi di vento (reale se c'è, altrimenti apparente)
+    pub wind_max_kn: f64,
+    pub engine_on: bool,
+    /// °C dell'acqua di raffreddamento
+    pub engine_max_c: f64,
+    /// ingressi digitali usati come allarmi
+    pub inputs: Vec<InputAlarm>,
+}
+
+/// Un ingresso della 8DI8DO usato come allarme (Setup → Allarmi → Ingressi).
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputAlarm {
+    /// "I1"…"I8"
+    pub id: String,
+    pub name: String,
+    /// allarme quando l'ingresso è aperto (contatto normalmente chiuso) invece che chiuso
+    pub when_open: bool,
+    /// soglia di intervento: secondi in cui l'ingresso deve restare attivo
+    pub delay_s: f64,
+    /// "alarm" (suono continuo) o "warn" (avviso, un suono breve)
+    pub level: &'static str,
+    /// Tipo "pompa": il contatto dice "pompa accesa" (es. dal relè della pompa di sentina) e
+    /// l'allarme scatta se resta accesa più di `pump_max_min` minuti o parte più di
+    /// `pump_max_starts` volte in un'ora (entra acqua). `delay_s` allora non conta.
+    pub pump: bool,
+    pub pump_max_min: f64,
+    pub pump_max_starts: u32,
+}
+
+impl InputAlarm {
+    fn from_json(v: &Value) -> Option<Self> {
+        let id = v["id"].as_str().filter(|i| input_path(i).is_some())?;
+        if v["on"].as_bool() == Some(false) {
+            return None;
+        }
+        let name = v["name"].as_str().unwrap_or("").trim();
+        Some(InputAlarm {
+            id: id.to_string(),
+            name: if name.is_empty() {
+                format!("Ingresso {id}")
+            } else {
+                name.chars().take(40).collect()
+            },
+            when_open: v["when"].as_str() == Some("open"),
+            delay_s: num_in(&v["delayS"], 0.0, 3600.0).unwrap_or(5.0),
+            level: if v["level"].as_str() == Some("warn") {
+                "warn"
+            } else {
+                "alarm"
+            },
+            pump: v["mode"].as_str() == Some("pump"),
+            pump_max_min: num_in(&v["pumpMaxMin"], 0.0, 240.0).unwrap_or(3.0),
+            pump_max_starts: num_in(&v["pumpMaxStarts"], 0.0, 120.0).map_or(6, |x| x as u32),
+        })
+    }
 }
 
 impl Default for Settings {
@@ -70,8 +150,19 @@ impl Default for Settings {
             gps_on: true,
             gps_after_s: 30.0,
             arrival_on: true,
+            wind_on: true,
+            wind_max_kn: 25.0,
+            engine_on: true,
+            engine_max_c: 95.0,
+            inputs: vec![],
         }
     }
+}
+
+/// "I3" → dato del bus della scheda master (`io.master.di3`); solo ingressi esistenti.
+pub fn input_path(id: &str) -> Option<String> {
+    let n: u32 = id.strip_prefix('I')?.parse().ok()?;
+    (1..=8).contains(&n).then(|| format!("io.master.di{n}"))
 }
 
 fn num_in(v: &Value, lo: f64, hi: f64) -> Option<f64> {
@@ -91,6 +182,21 @@ impl Settings {
             gps_on: v["gpsOn"].as_bool().unwrap_or(d.gps_on),
             gps_after_s: num_in(&v["gpsAfterS"], 5.0, 600.0).unwrap_or(d.gps_after_s),
             arrival_on: v["arrivalOn"].as_bool().unwrap_or(d.arrival_on),
+            wind_on: v["windOn"].as_bool().unwrap_or(d.wind_on),
+            wind_max_kn: num_in(&v["windMaxKn"], 8.0, 80.0).unwrap_or(d.wind_max_kn),
+            engine_on: v["engineOn"].as_bool().unwrap_or(d.engine_on),
+            engine_max_c: num_in(&v["engineMaxC"], 50.0, 130.0).unwrap_or(d.engine_max_c),
+            inputs: v["inputs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(InputAlarm::from_json)
+                .fold(vec![], |mut acc: Vec<InputAlarm>, a| {
+                    if !acc.iter().any(|x| x.id == a.id) {
+                        acc.push(a);
+                    }
+                    acc
+                }),
         }
     }
     fn load() -> Self {
@@ -184,6 +290,13 @@ pub struct Input {
     /// destinazione (`route.nextWp`) e distanza (`route.dtw`), fresche
     pub next_wp: Option<Value>,
     pub dtw: Option<f64>,
+    /// vento fresco (m/s) e se è il reale ("true") o l'apparente ("apparent")
+    pub wind: Option<(f64, &'static str)>,
+    /// temperatura dell'acqua del motore (°C) e avviso "temperatura alta" del motore, freschi
+    pub engine_temp: Option<f64>,
+    pub engine_flag: Option<bool>,
+    /// ingressi delle schede, freschi ("I1" → acceso)
+    pub inputs: HashMap<String, bool>,
 }
 
 #[derive(Default, Debug)]
@@ -236,6 +349,76 @@ pub struct State {
     arrived: Option<String>,
     /// avviso di arrivo in corso: (nome, prossimo, da quando)
     arrival: Option<(String, Option<String>, u64)>,
+    wind: Timer,
+    /// (istante, m/s) degli ultimi 10 minuti, per la raffica
+    gusts: std::collections::VecDeque<(u64, f64)>,
+    wind_last: Option<(f64, &'static str)>,
+    engine: Timer,
+    engine_last: Option<f64>,
+    engine_flag_last: bool,
+    /// per ingresso ("I1"): ritardo
+    inputs: HashMap<String, Timer>,
+    /// per ingresso di tipo pompa
+    pumps: HashMap<String, Pump>,
+}
+
+#[derive(Default, Debug)]
+struct Pump {
+    was: Option<bool>,
+    on_since: Option<u64>,
+    starts: std::collections::VecDeque<u64>,
+    /// allarme in corso: (motivo "run" o "starts", da quando)
+    alarm: Option<(&'static str, u64)>,
+}
+
+impl Pump {
+    /// Un giro della pompa; restituisce il motivo dell'allarme appena partito.
+    fn step(&mut self, a: &InputAlarm, on: Option<bool>, now: u64) -> Option<&'static str> {
+        if let Some(p) = on {
+            if p && self.was == Some(false) {
+                self.starts.push_back(now);
+            }
+            if p {
+                self.on_since.get_or_insert(now);
+            } else {
+                self.on_since = None;
+            }
+            self.was = Some(p);
+        }
+        while self
+            .starts
+            .front()
+            .is_some_and(|t| now.saturating_sub(*t) > 3_600_000)
+        {
+            self.starts.pop_front();
+        }
+        let run = a.pump_max_min > 0.0
+            && self
+                .on_since
+                .is_some_and(|t| now.saturating_sub(t) as f64 >= a.pump_max_min * 60_000.0);
+        let often = a.pump_max_starts > 0 && self.starts.len() as u32 > a.pump_max_starts;
+        let reason = if run {
+            Some("run")
+        } else if often {
+            Some("starts")
+        } else {
+            None
+        };
+        match (reason, self.alarm) {
+            (Some(r), None) => {
+                self.alarm = Some((r, now));
+                Some(r)
+            }
+            (Some(r), Some((_, since))) => {
+                self.alarm = Some((r, since));
+                None
+            }
+            (None, _) => {
+                self.alarm = None;
+                None
+            }
+        }
+    }
 }
 
 fn wp_key(w: &Value) -> Option<String> {
@@ -392,15 +575,241 @@ pub fn step(
         None => Value::Null,
     };
 
+    let wind = step_wind(st, s, i, &mut log);
+    let engine = step_engine(st, s, i, &mut log);
+    let inputs = step_inputs(st, s, i, &mut log);
+
     (
         vec![
             ("alarm.depth", depth),
             ("alarm.battery", battery),
             ("alarm.gps", gps),
             ("alarm.arrival", arrival),
+            ("alarm.wind", wind),
+            ("alarm.engine", engine),
+            ("alarm.inputs", inputs),
         ],
         log,
     )
+}
+
+fn r1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
+/// Vento forte: il reale se c'è, altrimenti l'apparente (all'ancora sono uguali).
+fn step_wind(st: &mut State, s: &Settings, i: &Input, log: &mut Vec<String>) -> Value {
+    if let Some((v, _)) = i.wind {
+        st.gusts.push_back((i.now, v));
+    }
+    while st
+        .gusts
+        .front()
+        .is_some_and(|(t, _)| i.now.saturating_sub(*t) > GUST_WINDOW_MS)
+    {
+        st.gusts.pop_front();
+    }
+    if !s.wind_on {
+        st.wind.reset();
+        return Value::Null;
+    }
+    let max = s.wind_max_kn * KN;
+    let v = i.wind.map(|(v, _)| v);
+    let bad = v.is_some_and(|v| v > max);
+    let good = v.is_some_and(|v| v <= max - WIND_MARGIN_KN * KN);
+    if st.wind.step(bad, good, WIND_ON_MS, WIND_OFF_MS, i.now) && st.wind.on_since.is_some() {
+        log.push(format!(
+            "Vento forte: {:.0} nodi (soglia {:.0})",
+            v.unwrap_or(0.0) / KN,
+            s.wind_max_kn
+        ));
+    }
+    if i.wind.is_some() {
+        st.wind_last = i.wind;
+    }
+    let gust = st.gusts.iter().map(|(_, v)| *v).fold(f64::NAN, f64::max);
+    match st.wind.on_since {
+        Some(since) => json!({
+            "speed": st.wind_last.map(|(v, _)| r1(v)),
+            "kind": st.wind_last.map(|(_, k)| k),
+            "gust": gust.is_finite().then(|| r1(gust)),
+            "maxKn": s.wind_max_kn, "since": since, "stale": i.wind.is_none() }),
+        None => Value::Null,
+    }
+}
+
+/// Temperatura del motore: dall'acqua di raffreddamento o dall'avviso del motore stesso.
+fn step_engine(st: &mut State, s: &Settings, i: &Input, log: &mut Vec<String>) -> Value {
+    if !s.engine_on {
+        st.engine.reset();
+        return Value::Null;
+    }
+    let flag = i.engine_flag == Some(true);
+    let bad = flag || i.engine_temp.is_some_and(|t| t > s.engine_max_c);
+    // finisce quando il motore non segnala più e la temperatura è scesa (o non c'è il sensore)
+    let good = i.engine_flag != Some(true)
+        && (i.engine_flag.is_some() || i.engine_temp.is_some())
+        && i.engine_temp
+            .is_none_or(|t| t <= s.engine_max_c - ENGINE_MARGIN_C);
+    if st
+        .engine
+        .step(bad, good, ENGINE_ON_MS, ENGINE_OFF_MS, i.now)
+        && st.engine.on_since.is_some()
+    {
+        log.push(match i.engine_temp {
+            Some(t) => format!("Motore caldo: {t:.0} °C (soglia {:.0} °C)", s.engine_max_c),
+            None => "Motore caldo: avviso del motore".to_string(),
+        });
+    }
+    if i.engine_temp.is_some() {
+        st.engine_last = i.engine_temp;
+    }
+    if i.engine_flag.is_some() {
+        st.engine_flag_last = flag;
+    }
+    match st.engine.on_since {
+        Some(since) => json!({
+            "temp": st.engine_last.map(|t| t.round()), "max": s.engine_max_c,
+            "overTemp": st.engine_flag_last, "since": since,
+            "stale": i.engine_temp.is_none() && i.engine_flag.is_none() }),
+        None => Value::Null,
+    }
+}
+
+/// Ingressi della 8DI8DO usati come allarmi: ognuno parte se resta attivo per il suo ritardo.
+fn step_inputs(st: &mut State, s: &Settings, i: &Input, log: &mut Vec<String>) -> Value {
+    st.inputs
+        .retain(|k, _| s.inputs.iter().any(|a| &a.id == k && !a.pump));
+    st.pumps
+        .retain(|k, _| s.inputs.iter().any(|a| &a.id == k && a.pump));
+    let mut list = vec![];
+    let mut since_min: Option<u64> = None;
+    for a in &s.inputs {
+        let raw = i.inputs.get(&a.id).copied();
+        let active = raw.map(|on| on ^ a.when_open);
+        if a.pump {
+            let p = st.pumps.entry(a.id.clone()).or_default();
+            if let Some(r) = p.step(a, active, i.now) {
+                let what = if a.level == "warn" {
+                    "Avviso"
+                } else {
+                    "Allarme"
+                };
+                log.push(if r == "run" {
+                    format!("{what}: {} accesa da {:.0} minuti", a.name, a.pump_max_min)
+                } else {
+                    format!(
+                        "{what}: {} partita {} volte nell'ultima ora",
+                        a.name,
+                        p.starts.len()
+                    )
+                });
+            }
+            if let Some((r, since)) = p.alarm {
+                since_min = Some(since_min.map_or(since, |m| m.min(since)));
+                list.push(json!({ "id": a.id, "name": a.name, "level": a.level,
+                    "since": since, "stale": raw.is_none(), "pump": r,
+                    "runS": p.on_since.map(|t| i.now.saturating_sub(t) / 1000),
+                    "starts": p.starts.len() }));
+            }
+            continue;
+        }
+        let t = st.inputs.entry(a.id.clone()).or_default();
+        let on_ms = (a.delay_s * 1000.0) as u64;
+        if t.step(
+            active == Some(true),
+            active == Some(false),
+            on_ms,
+            INPUT_OFF_MS,
+            i.now,
+        ) && t.on_since.is_some()
+        {
+            log.push(if a.level == "warn" {
+                format!("Avviso: {}", a.name)
+            } else {
+                format!("Allarme: {}", a.name)
+            });
+        }
+        if let Some(since) = t.on_since {
+            since_min = Some(since_min.map_or(since, |m| m.min(since)));
+            list.push(json!({ "id": a.id, "name": a.name, "level": a.level,
+                "since": since, "stale": raw.is_none() }));
+        }
+    }
+    match since_min {
+        Some(since) => json!({ "list": list, "since": since }),
+        None => Value::Null,
+    }
+}
+
+/// L'allarme finto della prova, come lo vedrebbero gli schermi.
+pub fn test_value(kind: &str, s: &Settings, now: u64) -> Option<(&'static str, Value)> {
+    let since = now;
+    Some(match kind {
+        "depth" => (
+            "alarm.depth",
+            json!({ "depth": r1(s.depth_min * 0.8), "min": s.depth_min, "since": since, "test": true }),
+        ),
+        "battery" => (
+            "alarm.battery",
+            json!({ "list": [{ "id": "prova", "name": "Servizi", "role": "house", "v": 11.5, "min": 11.8 }],
+                "since": since, "test": true }),
+        ),
+        "gps" => (
+            "alarm.gps",
+            json!({ "since": since, "ageS": 45, "test": true }),
+        ),
+        "wind" => (
+            "alarm.wind",
+            json!({ "speed": r1((s.wind_max_kn + 4.0) * KN), "gust": r1((s.wind_max_kn + 9.0) * KN),
+                "kind": "true", "maxKn": s.wind_max_kn, "since": since, "test": true }),
+        ),
+        "engine" => (
+            "alarm.engine",
+            json!({ "temp": (s.engine_max_c + 5.0).round(), "max": s.engine_max_c, "overTemp": false,
+                "since": since, "test": true }),
+        ),
+        "inputs" => (
+            "alarm.inputs",
+            json!({ "list": [{ "id": "I1", "name": s.inputs.first().map_or("Sentina", |a| a.name.as_str()),
+                "level": "alarm", "since": since }], "since": since, "test": true }),
+        ),
+        _ => return None,
+    })
+}
+
+static TEST: std::sync::Mutex<Option<(String, u64)>> = std::sync::Mutex::new(None);
+
+async fn post_test(
+    headers: axum::http::HeaderMap,
+    axum::Json(b): axum::Json<Value>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if !crate::setup::admin(&headers) {
+        return (
+            axum::http::StatusCode::UNAUTHORIZED,
+            axum::Json(json!({ "ok": false, "error": "serve l'accesso al Setup" })),
+        )
+            .into_response();
+    }
+    let kind = b["kind"].as_str().unwrap_or("");
+    if kind == "stop" {
+        *TEST.lock().unwrap() = None;
+        return axum::Json(json!({ "ok": true })).into_response();
+    }
+    if test_value(kind, &Settings::default(), 0).is_none() {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(json!({ "ok": false, "error": "allarme sconosciuto" })),
+        )
+            .into_response();
+    }
+    *TEST.lock().unwrap() = Some((kind.to_string(), now_ms() + TEST_MS));
+    axum::Json(json!({ "ok": true, "seconds": TEST_MS / 1000 })).into_response()
+}
+
+pub fn router() -> axum::Router {
+    axum::Router::new().route("/api/v1/alarms/test", axum::routing::post(post_test))
 }
 
 fn fresh_num(bus: &Bus, path: &str, now: u64) -> Option<f64> {
@@ -439,8 +848,43 @@ pub fn spawn(bus: Arc<Bus>, logbook: Logbook) {
                     .filter(|e| now.saturating_sub(e.ts) < FRESH_MS && e.value.is_object())
                     .map(|e| e.value),
                 dtw: fresh_num(&bus, "route.dtw", now),
+                wind: fresh_num(&bus, "wind.tws", now)
+                    .map(|v| (v, "true"))
+                    .or_else(|| fresh_num(&bus, "wind.aws", now).map(|v| (v, "apparent"))),
+                engine_temp: fresh_num(&bus, "engine.coolantTemp", now),
+                engine_flag: bus
+                    .get("engine.overTemp")
+                    .filter(|e| now.saturating_sub(e.ts) < FRESH_MS)
+                    .and_then(|e| e.value.as_bool()),
+                inputs: s
+                    .inputs
+                    .iter()
+                    .filter_map(|a| {
+                        let e = bus.get(&input_path(&a.id)?)?;
+                        (now.saturating_sub(e.ts) < FRESH_MS)
+                            .then(|| Some((a.id.clone(), e.value.as_bool()?)))
+                            .flatten()
+                    })
+                    .collect(),
             };
             let (vals, mut log) = step(&mut st, &s, &bats, &input);
+            // Allarme di prova (Setup → Allarmi → Prova): solo sugli schermi, niente giornale.
+            let test = {
+                let mut t = TEST.lock().unwrap();
+                if t.as_ref().is_some_and(|(_, until)| now >= *until) {
+                    *t = None;
+                }
+                t.clone()
+            };
+            let mut shown = vals.clone();
+            if let Some((kind, until)) = &test
+                && let Some((path, mut v)) = test_value(kind, &s, now)
+            {
+                v["since"] = json!(until - TEST_MS);
+                if let Some(x) = shown.iter_mut().find(|(p, _)| *p == path) {
+                    x.1 = v;
+                }
+            }
             // Fine degli allarmi, e inizio e fine di ancora e collisione.
             let anchor = bus
                 .get("alarm.anchor")
@@ -484,7 +928,7 @@ pub fn spawn(bus: Arc<Bus>, logbook: Logbook) {
                 let _ = logbook.add("allarme", Some(&text), true);
             }
             // si ripubblica ogni giro solo ciò che è acceso (gli schermi vedono che è vivo)
-            let changed: Vec<_> = vals
+            let changed: Vec<_> = shown
                 .iter()
                 .filter(|(k, v)| {
                     !v.is_null()
@@ -498,7 +942,7 @@ pub fn spawn(bus: Arc<Bus>, logbook: Logbook) {
             if !changed.is_empty() {
                 bus.publish(&src, changed);
             }
-            last = vals;
+            last = shown;
         }
     });
 }
@@ -602,6 +1046,137 @@ mod tests {
         let (v, log) = step(&mut st, &s, &bats, &at(41_000, 11.5));
         assert_eq!(v[1].1["list"][0]["name"], json!("Motore"));
         assert_eq!(log.len(), 1);
+    }
+
+    #[test]
+    fn wind_needs_time_and_margin() {
+        let s = Settings::default(); // 25 nodi
+        let mut st = State::default();
+        let at = |now, kn: f64| Input {
+            now,
+            pos_ts: Some(now),
+            wind: Some((kn * KN, "true")),
+            ..Default::default()
+        };
+        // una raffica di 5 s non basta
+        for t in 0..5 {
+            assert!(step(&mut st, &s, &[], &at(t * 1000, 30.0)).0[4].1.is_null());
+        }
+        step(&mut st, &s, &[], &at(6000, 20.0));
+        for t in 10..20 {
+            step(&mut st, &s, &[], &at(t * 1000, 28.0));
+        }
+        let (v, log) = step(&mut st, &s, &[], &at(20_000, 28.0));
+        assert_eq!(v[4].1["kind"], json!("true"));
+        assert!((v[4].1["gust"].as_f64().unwrap() - r1(30.0 * KN)).abs() < 1e-9);
+        assert_eq!(log, vec!["Vento forte: 28 nodi (soglia 25)".to_string()]);
+        // a 23 nodi resta (margine 3), a 21 per un minuto finisce
+        let (v, _) = step(&mut st, &s, &[], &at(90_000, 23.0));
+        assert!(!v[4].1.is_null());
+        step(&mut st, &s, &[], &at(100_000, 21.0));
+        let (v, _) = step(&mut st, &s, &[], &at(160_000, 21.0));
+        assert!(v[4].1.is_null());
+    }
+
+    #[test]
+    fn engine_temp_and_flag() {
+        let s = Settings::default(); // 95 °C
+        let mut st = State::default();
+        let at = |now, t: f64, flag: Option<bool>| Input {
+            now,
+            pos_ts: Some(now),
+            engine_temp: Some(t),
+            engine_flag: flag,
+            ..Default::default()
+        };
+        step(&mut st, &s, &[], &at(0, 98.0, None));
+        let (v, log) = step(&mut st, &s, &[], &at(5000, 98.0, None));
+        assert_eq!(v[5].1["temp"], json!(98.0));
+        assert_eq!(log, vec!["Motore caldo: 98 °C (soglia 95 °C)".to_string()]);
+        // l'avviso del motore lo tiene acceso anche se la temperatura scende
+        step(&mut st, &s, &[], &at(10_000, 80.0, Some(true)));
+        let (v, _) = step(&mut st, &s, &[], &at(50_000, 80.0, Some(true)));
+        assert_eq!(v[5].1["overTemp"], json!(true));
+        step(&mut st, &s, &[], &at(51_000, 80.0, Some(false)));
+        let (v, _) = step(&mut st, &s, &[], &at(81_000, 80.0, Some(false)));
+        assert!(v[5].1.is_null());
+    }
+
+    #[test]
+    fn input_alarms_with_name_and_delay() {
+        let s = Settings::from_json(&json!({ "inputs": [
+            { "id": "I1", "name": "Sentina", "when": "closed", "delayS": 5 },
+            { "id": "I2", "name": "Porta", "when": "open", "delayS": 0, "level": "warn" },
+            { "id": "I2", "name": "doppione" },
+            { "id": "I9", "name": "non esiste" },
+            { "id": "I3", "name": "spento", "on": false },
+        ]}));
+        assert_eq!(s.inputs.len(), 2);
+        let mut st = State::default();
+        let at = |now, i1: bool, i2: bool| Input {
+            now,
+            pos_ts: Some(now),
+            inputs: [("I1".to_string(), i1), ("I2".to_string(), i2)].into(),
+            ..Default::default()
+        };
+        // porta aperta (ingresso a 0) subito; sentina dopo 5 s
+        let (v, log) = step(&mut st, &s, &[], &at(0, true, false));
+        assert_eq!(v[6].1["list"][0]["name"], json!("Porta"));
+        assert_eq!(log, vec!["Avviso: Porta".to_string()]);
+        let (v, log) = step(&mut st, &s, &[], &at(5000, true, true));
+        assert_eq!(v[6].1["list"].as_array().unwrap().len(), 2);
+        assert_eq!(log, vec!["Allarme: Sentina".to_string()]);
+        // un galleggiante che balla: l'allarme resta
+        let (v, _) = step(&mut st, &s, &[], &at(6000, false, true));
+        assert!(!v[6].1.is_null());
+        // scheda scollegata: resta con "stale"
+        let none = Input {
+            now: 7000,
+            pos_ts: Some(7000),
+            ..Default::default()
+        };
+        let (v, _) = step(&mut st, &s, &[], &none);
+        assert_eq!(v[6].1["list"][0]["stale"], json!(true));
+    }
+
+    #[test]
+    fn bilge_pump_runs_too_often() {
+        let s = Settings::from_json(&json!({ "inputs": [
+            { "id": "I4", "name": "Pompa sentina", "mode": "pump", "pumpMaxMin": 3, "pumpMaxStarts": 2 },
+        ]}));
+        let mut st = State::default();
+        let at = |now, on: bool| Input {
+            now,
+            pos_ts: Some(now),
+            inputs: [("I4".to_string(), on)].into(),
+            ..Default::default()
+        };
+        let mut t = 0;
+        // tre partenze brevi in pochi minuti: alla terza suona
+        for n in 0..3 {
+            step(&mut st, &s, &[], &at(t, false));
+            t += 1000;
+            let (v, log) = step(&mut st, &s, &[], &at(t, true));
+            t += 20_000;
+            if n < 2 {
+                assert!(v[6].1.is_null());
+            } else {
+                assert_eq!(v[6].1["list"][0]["pump"], json!("starts"));
+                assert_eq!(
+                    log,
+                    vec!["Allarme: Pompa sentina partita 3 volte nell'ultima ora".to_string()]
+                );
+            }
+        }
+        // dopo un'ora senza partenze finisce
+        let (v, _) = step(&mut st, &s, &[], &at(t + 3_700_000, false));
+        assert!(v[6].1.is_null());
+        // accesa per più di 3 minuti
+        let t0 = t + 3_800_000;
+        step(&mut st, &s, &[], &at(t0, true));
+        let (v, _) = step(&mut st, &s, &[], &at(t0 + 180_000, true));
+        assert_eq!(v[6].1["list"][0]["pump"], json!("run"));
+        assert_eq!(v[6].1["list"][0]["runS"], json!(180));
     }
 
     #[test]
