@@ -2,12 +2,12 @@
 // - il riquadro sulla carta di Navigazione (modo, rotta, prua, timone e tasti piccoli);
 // - la pagina Pilota del menu in basso, pensata per il tablet al timone: bussola grande con la
 //   prua in alto e la rotta impostata, barra del timone, tasti grandi.
-// Ogni tasto chiede conferma sullo schermo; il core lo manda solo se i comandi sono accesi nel
-// Setup e il pilota risponde, e dice "fatto" solo quando il pilota lo mostra.
+// I tasti vanno subito (la virata va tenuta premuta 1 s); il core li manda solo se i comandi sono
+// accesi nel Setup e il pilota risponde, e dice "fatto" solo quando il pilota lo mostra.
 
 import * as store from './store.js';
 import { lang } from './i18n.js';
-import { confirmBox, notice } from './dialogs.js';
+import { notice } from './dialogs.js';
 import { makeDraggable } from './drag.js';
 
 const L = (it, en) => (lang === 'en' ? en : it);
@@ -57,22 +57,9 @@ function enabled(cmd) {
   return !pilot.busy && canCommand() && !!mode && !(needAuto && mode !== 'auto');
 }
 
-function question(cmd) {
-  const crs = store.get('autopilot.course'), hdg = store.get('autopilot.heading');
-  const d = STEP[cmd];
-  if (cmd === 'auto') return [L(`Inserire il pilota in AUTO? Terrà la prua attuale (${deg(hdg)}).`, `Engage the autopilot in AUTO? It will hold the current heading (${deg(hdg)}).`), 'Auto'];
-  if (cmd === 'standby') return [L('Mettere il pilota in STANDBY? Si torna a governare a mano.', 'Put the autopilot in STANDBY? You steer by hand again.'), 'Standby'];
-  const to = Number.isFinite(crs) ? deg(crs + d / D) : '—';
-  if (Math.abs(d) === 100) return [L(`Virare ${d < 0 ? 'a sinistra' : 'a dritta'} di 100°? Rotta da ${deg(crs)} a ${to}. Prepara le scotte.`, `Tack ${d < 0 ? 'to port' : 'to starboard'} by 100°? Course from ${deg(crs)} to ${to}. Get the sheets ready.`), L('Vira', 'Tack')];
-  return [L(`Cambiare la rotta del pilota di ${d > 0 ? '+' : '−'}${Math.abs(d)}°? Da ${deg(crs)} a ${to}.`, `Change the autopilot course by ${d > 0 ? '+' : '−'}${Math.abs(d)}°? From ${deg(crs)} to ${to}.`), `${d > 0 ? '+' : '−'}${Math.abs(d)}°`];
-}
-
 let msgTimer = 0;
 async function send(cmd) {
   if (!enabled(cmd)) return;
-  const [text, ok] = question(cmd);
-  if (!(await confirmBox(text, ok))) return;
-  if (!enabled(cmd)) return; // nel frattempo il pilota è cambiato
   clearTimeout(msgTimer);
   pilot.busy = true; pilot.msg = L('Mando al pilota…', 'Sending to the autopilot…'); refresh();
   let res = null;
@@ -106,10 +93,34 @@ function alarmText() {
   const al = store.get('autopilot.alarm');
   return al === 'offCourse' ? L('Fuori rotta', 'Off course') : al === 'windShift' ? L('Salto di vento', 'Wind shift') : al ? L('Allarme pilota', 'Autopilot alarm') : '';
 }
+// I tasti vanno subito al pilota, come su un telecomando (scelta di Gianni, 5 dic 2026).
+// La virata no: 100° di colpo con la randa a segno è pericolosa, quindi va tenuta premuta per
+// un secondo (come i due tasti insieme sui telecomandi Raymarine). Un tocco breve lo ricorda.
+const HOLD_MS = 1000;
 function wire(el) {
+  let hold = null;
+  const stop = () => { if (hold) { clearTimeout(hold.t); hold.b.classList.remove('holding'); hold = null; } };
+  el.addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('[data-cmd^="tack"]');
+    if (!b || b.disabled) return;
+    stop();
+    b.classList.add('holding');
+    hold = { b, t: setTimeout(() => { const c = b.dataset.cmd; stop(); send(c); }, HOLD_MS) };
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) {
+    el.addEventListener(ev, (e) => {
+      if (!hold || (ev === 'pointerleave' && e.target !== el)) return;
+      stop();
+      pilot.msg = L('Per virare tieni premuto il tasto per un secondo', 'Hold the key for one second to tack');
+      refresh();
+      clearTimeout(msgTimer);
+      msgTimer = setTimeout(() => { if (!pilot.busy) { pilot.msg = ''; refresh(); } }, 2500);
+    });
+  }
+  el.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-cmd]')) e.preventDefault(); });
   el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cmd]');
-    if (b && !b.disabled) send(b.dataset.cmd);
+    if (b && !b.disabled && !b.dataset.cmd.startsWith('tack')) send(b.dataset.cmd);
   });
 }
 function paintButtons(el) { el.querySelectorAll('[data-cmd]').forEach((b) => { b.disabled = !enabled(b.dataset.cmd); }); }
@@ -123,10 +134,11 @@ export function initAutopilot(host, { open, hiddenOn } = {}) {
   const el = document.createElement('div');
   el.className = 'glass pil-card pil-win';
   el.hidden = true;
-  el.innerHTML = `<div class="pil-head pil-drag"><span class="pil-grip" aria-hidden="true"></span><span class="pil-title">${L('Pilota', 'Autopilot')}</span><b class="pil-mode">—</b><span class="pil-sim" hidden>${L('finto', 'simulated')}</span>
+  el.innerHTML = `<div class="pil-head pil-drag"><span class="pil-grip" aria-hidden="true"></span><span class="pil-title">${L('Pilota', 'Autopilot')}</span><b class="pil-mode">—</b><span class="pil-sim" hidden>SIM</span>
       <span class="pil-mini-v" data-p="mini"></span>
       <span class="pil-tools">${open ? `<button class="pil-open" type="button" data-act="open" aria-label="${L('Apri la pagina Pilota', 'Open the Autopilot page')}"><svg viewBox="0 0 24 24" class="ic"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button>` : ''}
-      <button class="pil-open" type="button" data-act="min" aria-label="${L('Riduci', 'Minimise')}"><svg viewBox="0 0 24 24" class="ic pil-ic-min"><path d="M5 12h14"/></svg><svg viewBox="0 0 24 24" class="ic pil-ic-max"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button></span></div>
+      <button class="pil-open" type="button" data-act="min" aria-label="${L('Riduci', 'Minimise')}"><svg viewBox="0 0 24 24" class="ic pil-ic-min"><path d="M5 12h14"/></svg><svg viewBox="0 0 24 24" class="ic pil-ic-max"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
+      <button class="pil-open" type="button" data-act="close" aria-label="${L('Chiudi', 'Close')}"><svg viewBox="0 0 24 24" class="ic"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span></div>
     <div class="pil-body">
     <div class="pil-vals"><div><span class="k">${L('ROTTA', 'COURSE')}</span><span class="v" data-p="course">—</span></div>
       <div><span class="k">${L('PRUA', 'HEADING')}</span><span class="v" data-p="heading">—</span></div>
@@ -141,6 +153,10 @@ export function initAutopilot(host, { open, hiddenOn } = {}) {
   wire(el);
   const win = makeDraggable(el, $('.pil-drag'), 'nc.pilotWin', { onTap: () => { if (el.classList.contains('mini')) setMini(false); } });
   el.classList.toggle('mini', !!win.get('min'));
+  // Chiusa con la ✕ resta chiusa (anche dopo un ricarica) finché non la si riapre dalla pagina
+  // Pilota; torna da sola se il pilota dà un allarme.
+  pilot.winClosed = !!win.get('closed');
+  pilot.reopenWin = () => { pilot.winClosed = false; win.set('closed', false); refresh(); };
   function setMini(on) {
     win.set('min', on);
     el.classList.toggle('mini', on);
@@ -151,11 +167,12 @@ export function initAutopilot(host, { open, hiddenOn } = {}) {
     if (!b) return;
     if (b.dataset.act === 'open') open?.();
     if (b.dataset.act === 'min') setMini(!el.classList.contains('mini'));
+    if (b.dataset.act === 'close') { pilot.winClosed = true; win.set('closed', true); refresh(); }
   });
 
   pilot.views.add(() => {
     const was = el.hidden;
-    el.hidden = !present() || !!hiddenOn?.();
+    el.hidden = !present() || !!hiddenOn?.() || (pilot.winClosed && !alarmText());
     if (el.hidden) return;
     if (was) win.place();
     const mode = store.get('autopilot.mode');
@@ -223,6 +240,7 @@ export function createPilotView(root) {
           <div class="pv-rud-bar"><span class="s">${L('S', 'P')}</span><div class="pv-rud-track"><i class="pv-rud-zero"></i><i class="pv-rud-fill"></i></div><span class="d">${L('D', 'S')}</span></div>
         </div>
         <div class="pil-alarm pv-alarm" hidden></div>
+        <button class="set-btn pv-winbtn" type="button" hidden>${L('Mostra la finestrella nelle altre pagine', 'Show the small window on other pages')}</button>
       </div>
       <div class="pv-keys glass">
         <div class="pv-row2"><button class="set-btn pv-standby" data-cmd="standby">Standby</button><button class="set-btn primary pv-auto" data-cmd="auto">Auto</button></div>
@@ -239,6 +257,7 @@ export function createPilotView(root) {
     </div>`;
   const $ = (s) => root.querySelector(s);
   wire(root);
+  $('.pv-winbtn').addEventListener('click', () => pilot.reopenWin?.());
   let visible = false;
   // La rosa gira dolcemente: si segue l'angolo più corto per non fare il giro lungo su 359→0.
   let shown = null;
@@ -293,6 +312,7 @@ export function createPilotView(root) {
     $('.pv-alarm').hidden = !al;
     $('.pv-alarm').textContent = al;
     paintButtons(root);
+    $('.pv-winbtn').hidden = !pilot.winClosed;
     $('.pv-msg').textContent = hint();
   }
   pilot.views.add(paint);

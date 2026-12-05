@@ -297,7 +297,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
   min-width: 300px;
 }
 /* Pilota automatico (js/autopilot.js) */
-.pil-card { position: fixed; right: 24px; bottom: 110px; z-index: 40; border-radius: 20px; padding: 10px 14px 12px; width: 300px; display: grid; gap: 8px; box-shadow: var(--shadow); }
+.pil-card { position: fixed; right: 24px; bottom: 110px; z-index: 40; border-radius: 20px; padding: 10px 12px 12px; width: 320px; max-width: calc(100vw - 16px); box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; box-shadow: var(--shadow); }
+.pil-head { min-width: 0; }
+.pil-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pil-mode, .pil-sim { flex: none; }
 .pil-body { display: grid; gap: 8px; }
 .drag-handle { touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
 .dragging { opacity: .92; }
@@ -308,7 +311,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pil-tools .pil-open { margin-left: 0; }
 .pil-mini-v { display: none; font-size: 20px; font-variant-numeric: tabular-nums; font-weight: 600; }
 .pil-win.mini { width: auto; padding: 8px 10px; border-radius: 18px; }
-.pil-win.mini .pil-body, .pil-win.mini .pil-title, .pil-win.mini .pil-sim { display: none; }
+.pil-win .pil-title, .pil-win.mini .pil-body, .pil-win.mini .pil-sim { display: none; }
 .pil-win.mini .pil-mini-v { display: inline; }
 .pil-ic-max, .pil-win.mini .pil-ic-min { display: none; }
 .pil-win.mini .pil-ic-max { display: block; }
@@ -325,8 +328,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pil-vals .v { font-size: 20px; font-variant-numeric: tabular-nums; }
 .pil-alarm { color: #fff; background: var(--bad); border-radius: 10px; padding: 4px 10px; font-weight: 600; }
 .pil-alarm[hidden] { display: none; }
-.pil-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
-.pil-row .set-btn { min-height: 46px; padding: 0 6px; }
+.pil-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.pil-row .set-btn { min-height: 50px; min-width: 0; padding: 0 4px; font-size: 17px; font-weight: 600; border-radius: 14px; white-space: nowrap; }
+.pil-sim { font-size: 11px; font-weight: 700; letter-spacing: .08em; border: 1px solid var(--warn); border-radius: 8px; padding: 1px 6px; }
+.pil-head .pil-open { width: 36px; height: 36px; }
+.pil-tools { gap: 4px; }
+.pv-winbtn { min-height: 48px; font-size: 15px; }
+.pv-winbtn[hidden] { display: none; }
+[data-cmd^="tack"] { position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+[data-cmd^="tack"]::after { content: ''; position: absolute; left: 0; bottom: 0; height: 4px; width: 0; background: var(--accent); }
+[data-cmd^="tack"].holding::after { width: 100%; transition: width 1s linear; }
 .pil-row .set-btn:disabled { opacity: .4; }
 .pil-msg { font-size: 13px; color: var(--text-2); min-height: 1em; }
 .pil-msg:empty { display: none; }

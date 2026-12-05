@@ -486,7 +486,7 @@ sensori 1-Wire per temperature, switch PoE per le telecamere, router 4G/5G.
 - **SQLite in modalità WAL** + filesystem di sistema in sola lettura.
 - **Degrado elegante:** se manca un sensore, la UI lo mostra; il resto continua a funzionare.
 - **Rete:** il core ascolta solo sulla LAN di bordo; accesso remoto solo via VPN (WireGuard).
-- **Nessun comando attivo** (autopilota, relè) senza conferma esplicita sullo schermo.
+- **Nessun comando attivo** (relè) senza conferma esplicita sullo schermo. Pilota automatico: i tasti vanno subito come su un telecomando (scelta di Gianni, 5 dic 2026), ma solo con i comandi accesi nel Setup e il pilota collegato; la virata va tenuta premuta 1 s.
 - Navigate Core è un **ausilio alla navigazione**: non sostituisce le carte ufficiali né la
   guardia.
 
