@@ -138,12 +138,13 @@ export function initSafety(opts = {}) {
   let sock = null;
   const wsWaiters = new Map();
   // Età con due orologi: quello monotono della pagina (un cambio dell'ora non lo falsa) e l'ora
-  // di sistema (va avanti anche se la pagina è stata sospesa). Vale la più grande; un'ora tornata
-  // indietro rende il dato vecchio.
+  // di sistema (va avanti anche se la pagina è stata sospesa). Vale la più grande; se l'ora di
+  // sistema è tornata indietro (Raspberry senza batteria dell'orologio che si rimette all'ora
+  // giusta) vale solo quello monotono, così un salto dell'ora non dà "CORE SCOLLEGATO".
   const mono = () => performance.now();
   const vals = {}, at = {}, atWall = {};
   let lastMsg = -FOREVER, lastMsgWall = 0, connected = false, everConnected = false;
-  const ageOf = (m, w) => { const dw = Date.now() - w; return dw < -1000 ? FOREVER : Math.max(mono() - m, dw); };
+  const ageOf = (m, w) => { const dm = mono() - m, dw = Date.now() - w; return dw < -1000 ? dm : Math.max(dm, dw); };
   const ageMs = (k) => (k in at ? ageOf(at[k], atWall[k]) : FOREVER);
   function apply(msg) {
     if (msg.type === 'snapshot') { for (const k of Object.keys(vals)) delete vals[k]; ready = true; }
