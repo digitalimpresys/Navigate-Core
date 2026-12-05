@@ -842,7 +842,7 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .set-btn.danger { color: var(--bad); }
 .set-btn:disabled { opacity: 0.4; }
 .set-input { min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 16px; padding: 0 14px; width: 220px; }
-.dlg-back { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: grid; place-items: start center; padding-top: 12vh; z-index: 50; }
+.dlg-back { position: fixed; inset: 0; background: rgba(0,0,0,0.2); display: grid; place-items: start center; padding-top: 12vh; z-index: 50; }
 .dlg { width: min(460px, 92vw); padding: 20px; border-radius: 22px; display: grid; gap: 14px; }
 .dlg-title { font-size: 18px; font-weight: 600; }
 .dlg-input { min-height: 54px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 18px; padding: 0 14px; }
@@ -1004,6 +1004,10 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .alarm-one { flex-wrap: nowrap; }
 .alarm-one .alarm-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .alarm-one .alarm-btns { flex: none; }
+/* Una scritta lunga (es. MOB con posizione simulata) non deve allargare la pagina oltre lo
+   schermo: la colonna della griglia resta larga quanto lo schermo e il testo si accorcia. */
+.app, .home { grid-template-columns: minmax(0, 1fr); }
+.alarm-bar, .alarm { min-width: 0; }
 .alarm-panel { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.55); display: flex; justify-content: center; align-items: flex-start; padding: 70px 16px 16px; }
 .alarm-panel[hidden] { display: none; }
 .ap-sheet { width: min(980px, 100%); max-height: calc(100vh - 90px); overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 16px; display: grid; gap: 8px; box-shadow: var(--shadow); }
