@@ -331,7 +331,9 @@ stato fatto "Copia di scorta pronta su $DEV ($(date '+%d/%m %H:%M'))"
 cat <<MSG
 La scheda nuova è pronta. Adesso:
   1. sudo poweroff
-  2. togli la SD di adesso (tienila da parte: è la scorta) e metti quella nuova nello slot
+  2. togli la SD di adesso (tienila da parte: è la scorta) e metti quella nuova nello slot;
+     se hai copiato su un disco USB (SSD o disco fisso), lascialo collegato e togli solo la SD:
+     senza SD il Pi 5 parte da solo dal disco USB
   3. riaccendi: Navigate parte come prima, ma il sistema è protetto
 Controllo dopo l'avvio:   navigate-manutenzione stato    e    df -h /data
 Per installare o cambiare il sistema:  sudo navigate-manutenzione on --riavvia
