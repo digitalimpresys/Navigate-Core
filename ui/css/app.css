@@ -314,6 +314,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pil-win .pil-title, .pil-win.mini .pil-body, .pil-win.mini .pil-sim { display: none; }
 .pil-win.mini .pil-mini-v { display: inline; }
 .pil-ic-max, .pil-win.mini .pil-ic-min { display: none; }
+/* Avviso messaggio LoRa (js/boats.js) */
+.lora-toast { position: fixed; top: 78px; left: 50%; transform: translateX(-50%); z-index: 45; width: min(620px, calc(100vw - 24px)); border-radius: 18px; padding: 12px 12px 12px 14px; display: flex; align-items: center; gap: 12px; box-shadow: 0 0 0 2px var(--accent), var(--shadow); animation: lt-in .25s ease-out; }
+@keyframes lt-in { from { opacity: 0; transform: translate(-50%, -12px); } }
+.lt-ic { flex: none; width: 44px; height: 44px; border-radius: 14px; background: var(--accent); color: #fff; display: grid; place-items: center; }
+.lt-ic .ic { width: 24px; height: 24px; }
+.lt-txt { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.lt-who { font-size: 14px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lt-n { color: var(--accent); }
+.lt-msg { font-size: 18px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.lt-open { flex: none; min-height: 48px; padding: 0 18px; }
+.lt-x { flex: none; margin-left: 0; }
 /* Finestrella telecamera (js/campip.js) */
 .cam-pip { position: fixed; right: 24px; top: 90px; z-index: 39; width: 340px; max-width: calc(100vw - 16px); border-radius: 18px; overflow: hidden; display: grid; box-shadow: var(--shadow); }
 .cam-pip[hidden] { display: none; }

@@ -378,6 +378,7 @@ startDataSource(store.apply, (st) => {
     boatsView = createBoatsView($('.view-boats'), {
       coreBase: () => coreBase,
       onUnread: (n) => { const b = $('#boats-badge'); b.hidden = !n; b.textContent = n; },
+      onOpen: () => openApp('boats'),
     });
     aisView = createAisView($('.view-ais'), { onCount: (n) => { const b = $('#ais-badge'); b.hidden = !n; b.textContent = n; } });
     trafficDock();

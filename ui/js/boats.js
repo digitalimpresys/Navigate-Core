@@ -20,7 +20,7 @@ function distBrg(a, b) {
 }
 const ago = (s) => (s < 60 ? 'ora' : s < 3600 ? `${Math.floor(s / 60)} min fa` : `${Math.floor(s / 3600)} h fa`);
 
-export function createBoatsView(root, { coreBase, onUnread }) {
+export function createBoatsView(root, { coreBase, onUnread, onOpen }) {
   const list = $('#bt-list', root), chat = $('#bt-chat', root);
   let msgs = [], stamp = null, sel = ALL, error = '';
 
@@ -33,6 +33,7 @@ export function createBoatsView(root, { coreBase, onUnread }) {
       const changed = j.stamp !== stamp;
       stamp = j.stamp;
       onUnread?.(msgs.filter((m) => m.unread).length);
+      notifyNew();
       if (root.classList.contains('active')) {
         if (changed) { markRead(); renderChat(); }
         renderList();
@@ -40,6 +41,55 @@ export function createBoatsView(root, { coreBase, onUnread }) {
     } catch { /* core non raggiungibile */ }
   }
   setInterval(load, 2000);
+
+  // ---- Avviso dei messaggi nuovi (richiesta di Gianni, 5 dic 2026): oltre al numerino nel
+  // menu, un riquadro in alto con chi scrive e il testo, un suono breve e "Rispondi" che apre la
+  // chat giusta. Non compare se quella chat è già aperta. I messaggi non hanno un id: uno è
+  // "già visto" se c'è lo stesso mittente e testo arrivato entro un minuto.
+  const seenMsgs = [];
+  let firstLoad = true, toast = null, toastTimer = 0;
+  const arrived = (m) => Date.now() / 1000 - (m.age || 0);
+  const wasSeen = (m) => seenMsgs.some((x) => x.c === convOf(m) && x.text === m.text && Math.abs(x.t - arrived(m)) < 60);
+  function notifyNew() {
+    const fresh = msgs.filter((m) => !m.mine && m.unread && !wasSeen(m));
+    for (const m of fresh) seenMsgs.push({ c: convOf(m), text: m.text, t: arrived(m) });
+    while (seenMsgs.length > 300) seenMsgs.shift();
+    if (firstLoad) { firstLoad = false; return; } // all'apertura della pagina basta il numerino
+    const show = fresh.filter((m) => !(root.classList.contains('active') && convOf(m) === sel));
+    if (show.length) showToast(show[show.length - 1], show.length);
+  }
+  function beep() {
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.18].forEach((d, i) => {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.frequency.value = i ? 1320 : 990; o.connect(g); g.connect(ac.destination);
+        g.gain.setValueAtTime(0.0001, ac.currentTime + d);
+        g.gain.exponentialRampToValueAtTime(0.25, ac.currentTime + d + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + d + 0.15);
+        o.start(ac.currentTime + d); o.stop(ac.currentTime + d + 0.16);
+      });
+      setTimeout(() => ac.close(), 600);
+    } catch { /* niente suono */ }
+  }
+  function hideToast() { clearTimeout(toastTimer); toast?.remove(); toast = null; }
+  function showToast(m, n) {
+    hideToast();
+    const conv = convOf(m);
+    const who = m.all ? `${keep(m.name || m.peer)} → ${t('tutte le barche')}` : keep(m.name || m.peer);
+    toast = document.createElement('div');
+    toast.className = 'glass lora-toast';
+    toast.setAttribute('role', 'status');
+    toast.innerHTML = `<div class="lt-ic" aria-hidden="true"><svg viewBox="0 0 24 24" class="ic"><path d="M4 5h16v11H8l-4 4z"/></svg></div>
+      <div class="lt-txt"><b class="lt-who">${t('Messaggio LoRa da')} ${who}${n > 1 ? ` <span class="lt-n">+${n - 1}</span>` : ''}</b><span class="lt-msg">${esc(m.text || '')}</span></div>
+      <button class="set-btn primary lt-open" type="button">${t('Rispondi')}</button>
+      <button class="pil-open lt-x" type="button" aria-label="${t('Chiudi')}"><svg viewBox="0 0 24 24" class="ic"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+    document.body.appendChild(toast);
+    toast.querySelector('.lt-x').addEventListener('click', hideToast);
+    toast.querySelector('.lt-open').addEventListener('click', () => { hideToast(); sel = conv; onOpen?.(); });
+    toastTimer = setTimeout(hideToast, 30000);
+    beep();
+  }
 
   const convOf = (m) => (m.all ? ALL : m.peer);
   function conversations() {
@@ -134,5 +184,5 @@ export function createBoatsView(root, { coreBase, onUnread }) {
   });
 
   load();
-  return { show: () => { renderList(); renderChat(); markRead(); load(); } };
+  return { show: () => { renderList(); renderChat(); markRead(); load(); if (toast && root.classList.contains('active')) hideToast(); } };
 }
