@@ -1,7 +1,10 @@
-// Finestrella telecamera: dalla pagina Telecamere (tasto "Finestrella") una telecamera resta
+// Finestrella telecamera (una sola per schermo): dalla pagina Telecamere (tasto "Finestrella") una telecamera resta
 // aperta piccola sopra tutte le pagine, spostabile col dito (js/drag.js) e, se ha il brandeggio,
 // con le frecce piccole da tenere premute. Nella pagina Telecamere si nasconde (lì c'è già) e il
 // video si ferma, così il Raspberry non lavora due volte. Si ricorda per schermo (nc.camPip).
+// Con un allarme che gira una telecamera (alarm.camera, da js/safety.js) la stessa finestrella
+// passa a quella telecamera, con testata rossa e frecce; la ✕ chiude l'allarme qui e la
+// finestrella torna alla telecamera di prima (o sparisce se non ce n'era una).
 
 import { t } from './i18n.js';
 import { makeDraggable } from './drag.js';
@@ -16,7 +19,7 @@ export function createCamPip({ openCameras, hiddenOn } = {}) {
   const el = document.createElement('div');
   el.className = 'glass cam-pip';
   el.hidden = true;
-  el.innerHTML = `<div class="pil-head cpp-head"><span class="pil-grip" aria-hidden="true"></span><b class="cpp-name"></b>
+  el.innerHTML = `<div class="pil-head cpp-head"><span class="pil-grip" aria-hidden="true"></span><div class="cpp-txt"><b class="cpp-name"></b><span class="cpp-sub"></span></div>
       <span class="pil-tools"><button class="pil-open" type="button" data-pip="big" aria-label="${esc(t('Apri a tutto schermo'))}"><svg viewBox="0 0 24 24" class="ic"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button>
       <button class="pil-open" type="button" data-pip="close" aria-label="${esc(t('Chiudi'))}"><svg viewBox="0 0 24 24" class="ic"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span></div>
     <div class="cpp-video"><img alt=""><span class="cpp-msg"></span>
@@ -27,31 +30,39 @@ export function createCamPip({ openCameras, hiddenOn } = {}) {
   const drag = makeDraggable(el, $('.cpp-head'), 'nc.camPipWin');
   const img = $('img');
   let src = '';
+  let alarm = null;                 // allarme in corso con la sua telecamera
+  const closedAlarms = new Set();   // allarmi chiusi con la ✕ su questo schermo
+  // quello che si mostra: prima l'allarme, poi la telecamera scelta a mano
+  const shown = () => (alarm && !closedAlarms.has(alarm.key) ? { id: alarm.cam.id, name: alarm.cam.name, ptz: true, alarm } : cam);
 
   function msg(text) { const m = $('.cpp-msg'); m.textContent = text; clearTimeout(m._t); if (text) m._t = setTimeout(() => { m.textContent = ''; }, 5000); }
   function refresh() {
-    const hide = !cam || !!hiddenOn?.();
+    const c = shown();
+    const hide = !c || !!hiddenOn?.();
     const was = el.hidden;
     el.hidden = hide;
-    const want = hide ? '' : `/api/v1/cameras/${encodeURIComponent(cam.id)}/live`;
+    const want = hide ? '' : `/api/v1/cameras/${encodeURIComponent(c.id)}/live`;
     if (want !== src) { src = want; img.src = want; } // vuoto = connessione chiusa, ffmpeg si ferma
     if (hide) return;
-    $('.cpp-name').textContent = cam.name || cam.id;
-    $('.cpp-ptz').hidden = !cam.ptz;
+    el.classList.toggle('cpp-alarm', !!c.alarm);
+    el.setAttribute('role', c.alarm ? 'alertdialog' : 'dialog');
+    $('.cpp-name').textContent = c.alarm ? c.alarm.title : (c.name || c.id);
+    $('.cpp-sub').textContent = c.alarm ? c.alarm.sub : '';
+    $('.cpp-ptz').hidden = !c.ptz;
     if (was) drag.place();
   }
   img.addEventListener('error', () => { if (src) msg(t('non risponde')); });
 
   async function ptz(o) {
     try {
-      const r = await fetch(`/api/v1/cameras/${encodeURIComponent(cam.id)}/ptz`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
+      const r = await fetch(`/api/v1/cameras/${encodeURIComponent(shown()?.id)}/ptz`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
       if (!r.ok) { const j = await r.json().catch(() => ({})); msg(j.error || `${t('errore')} ${r.status}`); }
     } catch { msg(t('Raspberry non raggiungibile')); }
   }
   let hold = null;
   const stop = () => { if (!hold) return; clearInterval(hold); hold = null; ptz({ act: 'stop' }); };
   el.addEventListener('pointerdown', (e) => {
-    const b = e.target.closest('[data-ptz]'); if (!b || !cam) return;
+    const b = e.target.closest('[data-ptz]'); if (!b || !shown()) return;
     e.preventDefault();
     const [, x, y] = ARROWS.find((a) => a[0] === b.dataset.ptz);
     stop();
@@ -65,8 +76,10 @@ export function createCamPip({ openCameras, hiddenOn } = {}) {
   el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-pip]'); if (!b) return;
     const k = b.dataset.pip;
+    const c = shown();
+    if (k === 'close' && c?.alarm) { closedAlarms.add(c.alarm.key); refresh(); return; }
     if (k === 'close') { cam = null; try { localStorage.removeItem(KEY); } catch { /* niente */ } refresh(); }
-    if (k === 'big') openCameras?.(cam?.id);
+    if (k === 'big') openCameras?.(c?.id);
     if (k === 'home') ptz({ act: 'home' });
   });
   refresh();
@@ -78,5 +91,12 @@ export function createCamPip({ openCameras, hiddenOn } = {}) {
     },
     refresh,
     current: () => cam?.id || null,
+    // da js/safety.js: allarme con telecamera ({key, cam, title, sub}) oppure null quando finisce
+    alarm(a) {
+      if (!a) { if (alarm) { alarm = null; closedAlarms.clear(); refresh(); } return; }
+      const changed = JSON.stringify(a) !== JSON.stringify(alarm);
+      alarm = a;
+      if (changed) refresh();
+    },
   };
 }

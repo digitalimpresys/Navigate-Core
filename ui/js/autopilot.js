@@ -187,7 +187,7 @@ export function initAutopilot(host, { open, hiddenOn } = {}) {
     const al = alarmText();
     $('.pil-alarm').hidden = !al;
     $('.pil-alarm').textContent = al;
-    el.classList.toggle('alarm', !!al);
+    el.classList.toggle('pil-alarm-on', !!al);
     paintButtons(el);
     $('.pil-msg').textContent = hint();
   });

@@ -393,7 +393,7 @@ function showMob(mob) {
   if (!mob || !Number.isFinite(mob.lat)) return;
   if (realOn) realMap.center(mob.lat, mob.lon);
 }
-const safety = initSafety({ showMob, openApp });
+const safety = initSafety({ showMob, openApp, camAlarm: (a) => camPip.alarm(a) });
 // Arrivati da un'altra pagina con "Mostra" o dopo un MOB: si centra appena arriva il punto.
 if (location.hash === '#mob') {
   openApp('nav');

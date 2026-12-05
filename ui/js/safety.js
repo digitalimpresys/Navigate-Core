@@ -568,9 +568,18 @@ export function initSafety(opts = {}) {
   // l'allarme non finisce (o qualcuno la gira a mano). "Telecamere" apre la pagina grande.
   let pop = null, popKey = '';
   const popClosed = new Set();
+  function camSub(a) {
+    const side = (b) => (b == null ? '' : b < 5 || b > 355 ? 'a prua' : b < 175 ? 'a dritta' : b <= 185 ? 'a poppa' : 'a sinistra');
+    const b = a.bearing == null ? null : ((Math.round(a.bearing) % 360) + 360) % 360;
+    return `${a.cam.name}: ${b == null ? 'direzione non nota (manca prua o posizione)'
+      : !a.cam.reachable ? `${String(b).padStart(3, '0')}° ${side(b)}, fuori campo della telecamera`
+      : !a.cam.auto ? 'girata a mano' : `girata a ${String(b).padStart(3, '0')}° ${side(b)}`}`;
+  }
   function camPop() {
     const a = vals['alarm.camera'];
     const show = a && a.cam && a.key && !offline() && !popClosed.has(a.key);
+    // Nella plancia l'allarme va nella finestrella telecamera (js/campip.js): una sola finestra.
+    if (opts.camAlarm) { opts.camAlarm(show ? { key: a.key, cam: a.cam, title: `${a.title}${a.text ? ` · ${a.text}` : ''}`, sub: camSub(a) } : null); return; }
     if (!show) { if (pop) { pop.querySelector('img').src = ''; pop.remove(); pop = null; popKey = ''; } return; }
     if (!pop) {
       pop = document.createElement('div');
@@ -589,11 +598,8 @@ export function initSafety(opts = {}) {
       });
       if (!opts.openApp) pop.querySelector('.cap-btns').remove();
     }
-    const side = (b) => (b == null ? '' : b < 5 || b > 355 ? 'a prua' : b < 175 ? 'a dritta' : b <= 185 ? 'a poppa' : 'a sinistra');
     pop.querySelector('.cap-title').textContent = `${a.title}${a.text ? ` · ${a.text}` : ''}`;
-    pop.querySelector('.cap-sub').textContent = `${a.cam.name}: ${a.bearing == null ? 'direzione non nota (manca prua o posizione)'
-      : !a.cam.reachable ? `${String(a.bearing).padStart(3, '0')}° ${side(a.bearing)}, fuori campo della telecamera`
-      : !a.cam.auto ? 'girata a mano' : `girata a ${String(a.bearing).padStart(3, '0')}° ${side(a.bearing)}`}`;
+    pop.querySelector('.cap-sub').textContent = camSub(a);
     if (popKey !== `${a.key}|${a.cam.id}`) {
       popKey = `${a.key}|${a.cam.id}`;
       pop.querySelector('img').src = `${core ? core.http : ''}/api/v1/cameras/${encodeURIComponent(a.cam.id)}/live`;
