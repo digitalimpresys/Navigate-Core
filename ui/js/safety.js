@@ -647,10 +647,23 @@ export function initSafety(opts = {}) {
     }
   }
 
+  // Le azioni che chiedono conferma partono una volta sola: altri tocchi mentre la domanda è
+  // aperta non aprono altre finestre una sopra l'altra.
+  const ASKS = new Set(['mob-clear', 'mob-unknown-clear', 'mob-other', 'mob-same', 'mob-bad-close', 'mob-retry', 'mob-local-close']);
+  let asking = false;
   const onClick = async (e) => {
     const b = e.target.closest('[data-alarm]');
     if (!b) return;
     const k = b.dataset.alarm;
+    if (ASKS.has(k)) {
+      if (asking) return;
+      asking = true;
+      try { await act(b, k); } finally { asking = false; }
+      return;
+    }
+    await act(b, k);
+  };
+  const act = async (b, k) => {
     if (k === 'close') { openPanel(false); return; }
     if (k === 'mute-all') { for (const a of lastList) { if (a.ackable) { silenced[a.id] = FOREVER; delete standby[a.id]; visto.add(a.id); } else silenced[a.id] = Date.now() + SILENCE_MS; } render(); return; }
     if (k === 'open') { openPanel(true); return; }

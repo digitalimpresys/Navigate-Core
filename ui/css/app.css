@@ -842,7 +842,7 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .set-btn.danger { color: var(--bad); }
 .set-btn:disabled { opacity: 0.4; }
 .set-input { min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 16px; padding: 0 14px; width: 220px; }
-.dlg-back { position: fixed; inset: 0; background: rgba(0,0,0,0.2); display: grid; place-items: start center; padding-top: 12vh; z-index: 50; }
+.dlg-back { position: fixed; inset: 0; background: rgba(0,0,0,0.2); display: grid; place-items: start center; padding-top: 12vh; z-index: 80; } /* sopra la pagina Allarmi (60), sotto la tastiera (100) */
 .dlg { width: min(460px, 92vw); padding: 20px; border-radius: 22px; display: grid; gap: 14px; }
 .dlg-title { font-size: 18px; font-weight: 600; }
 .dlg-input { min-height: 54px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 18px; padding: 0 14px; }
