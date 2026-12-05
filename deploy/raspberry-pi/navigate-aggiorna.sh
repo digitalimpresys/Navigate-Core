@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Aggiornamento di Navigate Core senza compilare sul Pi (fase 7).
 #
-#   sudo navigate-aggiorna.sh                 ultima versione di main da GitHub
-#   sudo navigate-aggiorna.sh --ramo NOME     ultima versione di un ramo (prove)
+#   sudo navigate-aggiorna.sh                 ultima versione del canale in uso (all'inizio main)
+#   sudo navigate-aggiorna.sh --ramo NOME     ultima versione di un ramo (prove); il ramo diventa
+#                                             il canale per i prossimi aggiornamenti (anche dal Setup)
 #   sudo navigate-aggiorna.sh --versione v0.2.0
 #   sudo navigate-aggiorna.sh --file /media/gianni/USB/navigate-core-arm64.tar.gz
 #                                             da chiavetta (serve anche il .sha256 accanto)
@@ -10,7 +11,7 @@
 #   sudo navigate-aggiorna.sh --indietro      torna alla versione di prima
 #   sudo navigate-aggiorna.sh --avvio         (lo usa systemd all'accensione: vedi sotto)
 #   navigate-aggiorna.sh --richiesta FILE     (lo usa systemd quando si tocca un pulsante in
-#                                             Setup → Sistema: riga "<azione> <ramo>")
+#                                             Setup → Sistema: riga "<azione> [ramo]")
 #
 # Le versioni stanno in $APP/versioni/<commit>; /opt/navigate-core punta a quella in uso
 # ($APP/attuale). Il cambio è una rinomina: o vale la vecchia o la nuova, mai metà.
@@ -123,25 +124,31 @@ pulisci() {
 }
 
 # --- Opzioni -------------------------------------------------------------------------------
-SORGENTE=rete; TAG=navigate-main; FILE=''; AZIONE=installa
+# Canale: da dove arrivano gli aggiornamenti senza --ramo/--versione (ultimo scelto).
+CANALE="$APP/canale"
+TAG="$(cat "$CANALE" 2>/dev/null || true)"; [[ "$TAG" =~ ^[A-Za-z0-9._-]{1,90}$ ]] || TAG=navigate-main
+SORGENTE=rete; FILE=''; AZIONE=installa; SCELTO=
 # Richiesta dal Setup: si legge e si cancella subito; azione e ramo si controllano qui.
 if [ "${1:-}" = --richiesta ]; then
   RICH="${2:-}"; riga="$(head -c 200 "$RICH" 2>/dev/null | head -n1 || true)"; rm -f "$RICH"
   read -r az ramo _ <<< "$riga" || true
-  [[ "${ramo:-}" =~ ^[A-Za-z0-9._/-]{1,80}$ ]] && [[ "$ramo" != -* ]] && [[ "$ramo" != *..* ]] || ramo=main
+  [[ "${ramo:-}" =~ ^[A-Za-z0-9._/-]{1,80}$ ]] && [[ "$ramo" != -* ]] && [[ "$ramo" != *..* ]] || ramo=''
+  SCELTA=()
+  if [ -n "$ramo" ]; then
+    # i tag di versione (v0.2.0) non hanno il prefisso navigate-
+    if [[ "$ramo" =~ ^v[0-9] ]]; then SCELTA=(--versione "$ramo"); else SCELTA=(--ramo "$ramo"); fi
+  fi
   case "${az:-}" in
-    controlla) set -- --ramo "$ramo" --controlla ;;
-    installa) set -- --ramo "$ramo" ;;
+    controlla) set -- "${SCELTA[@]}" --controlla ;;
+    installa) set -- "${SCELTA[@]}" ;;
     indietro) set -- --indietro ;;
     *) die "Richiesta sconosciuta dal Setup: $riga" ;;
   esac
-  # i tag di versione (v0.2.0) non hanno il prefisso navigate-
-  [[ "$ramo" =~ ^v[0-9] ]] && [ "$1" = --ramo ] && set -- --versione "${@:2}"
 fi
 while [ $# -gt 0 ]; do
   case "$1" in
-    --ramo) TAG="navigate-${2//\//-}"; shift ;;
-    --versione) TAG="$2"; shift ;;
+    --ramo) TAG="navigate-${2//\//-}"; SCELTO=1; shift ;;
+    --versione) TAG="$2"; SCELTO=1; shift ;;
     --file) SORGENTE="file"; FILE="$2"; shift ;;
     --controlla) AZIONE=controlla ;;
     --indietro) AZIONE=indietro ;;
@@ -188,7 +195,7 @@ else
   stato scarico "Scarico la versione da $TAG"
   say "Scarico da $URL"
   curl -fsSL --retry 3 --max-time 30 -o "$DL/navigate-core-arm64.tar.gz.sha256" "$URL/navigate-core-arm64.tar.gz.sha256" \
-    || die "Non riesco a scaricare da GitHub (c'è Internet?)."
+    || die "Non riesco a scaricare $TAG da GitHub (manca Internet, o quella versione non esiste)."
   if [ "$AZIONE" = controlla ]; then
     # Il pacchetto non si scarica: basta confrontare con quello installato.
     if [ -f "$APP/attuale/.sha256" ] && [ "$(cut -d' ' -f1 "$APP/attuale/.sha256")" = "$(cut -d' ' -f1 "$DL/navigate-core-arm64.tar.gz.sha256")" ]; then
@@ -209,6 +216,7 @@ NUOVA="$(versione_di "$DL/navigate-core")"
 "$DL/navigate-core/bin/navigate-core" --help >/dev/null 2>&1 || die "Il core del pacchetto non parte su questo Pi."
 VECCHIA="$(in_uso)"
 if [ "$NUOVA" = "$VECCHIA" ]; then
+  [ -n "$SCELTO" ] && [ "$SORGENTE" = rete ] && echo "$TAG" > "$CANALE"
   stato aggiornato "La versione $NUOVA è già in uso" "$NUOVA"
   echo "La versione $NUOVA è già in uso."; rm -rf "$DL"; exit 0
 fi
@@ -223,5 +231,7 @@ sync -f "$APP"
 
 rc=0
 prova "$NUOVA" "$VECCHIA" || rc=1
+# Il canale scelto a mano diventa quello dei prossimi aggiornamenti.
+[ $rc -eq 0 ] && [ -n "$SCELTO" ] && [ "$SORGENTE" = rete ] && { echo "$TAG" > "$CANALE"; sync -f "$APP"; }
 pulisci
 exit $rc

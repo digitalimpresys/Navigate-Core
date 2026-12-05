@@ -312,7 +312,6 @@ const systemPage = initSystem({
   api: (method, path, body) => api(method, path, body),
   msg: (text, cls) => msg('system', text, cls),
   confirm: (text) => confirmBox(text, 'Conferma'),
-  branch: () => 'main',
 });
 const mapsPage = initMaps({
   get: () => maps,

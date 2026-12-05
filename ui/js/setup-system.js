@@ -39,6 +39,7 @@ export function initSystem(io) {
     const busy = st.pending || ['scarico', 'prova'].includes(s.fase);
     el.innerHTML = `
       <div class="sy-row"><span>Versione in uso</span><b>${esc(st.version || '—')}</b></div>
+      <div class="sy-row"><span>Canale degli aggiornamenti</span><b>${esc(st.channel || 'main')}</b></div>
       <div class="sy-row"><span>Versione precedente</span><b>${esc(st.previous || '—')}</b></div>
       <div class="sy-row"><span>Ultima operazione</span><span class="su-msg ${cls}">${s.messaggio ? `${mark} ${esc(s.messaggio)}${when ? ` · ${when}` : ''}` : '—'}</span></div>
       <div class="sy-btns">
@@ -57,7 +58,7 @@ export function initSystem(io) {
       ? 'Installare l\'ultima versione? Il core si riavvia (qualche secondo senza dati); se la versione nuova non parte, torna da sola a quella di adesso.'
       : 'Tornare alla versione precedente? Il core si riavvia.'))) return;
     let r = null;
-    try { r = await io.api('POST', '/api/v1/system/update', { action, branch: io.branch() }); } catch { r = null; }
+    try { r = await io.api('POST', '/api/v1/system/update', { action }); } catch { r = null; }
     if (!r?.ok) { io.msg(r?.json?.error || 'Richiesta non inviata', 'bad'); return; }
     io.msg('');
     setTimeout(refresh, 800);

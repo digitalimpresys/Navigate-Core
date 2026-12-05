@@ -57,6 +57,11 @@ async fn status() -> Json<Value> {
         "available": Path::new(UPDATER).exists(),
         "version": version,
         "previous": previous,
+        "channel": std::fs::read_to_string(Path::new(APP_DIR).join("canale"))
+            .ok()
+            .map(|s| s.trim().trim_start_matches("navigate-").to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "main".into()),
         "pending": request_file().exists(),
         "state": read_json(&Path::new(APP_DIR).join("stato.json")),
     }))
@@ -73,8 +78,9 @@ async fn request(headers: HeaderMap, JsonIn(body): JsonIn<Value>) -> Response {
         Some("back") => "indietro",
         _ => return bad("azione sconosciuta"),
     };
-    let branch = body.get("branch").and_then(Value::as_str).unwrap_or("main");
-    if !valid_ref(branch) {
+    // Senza ramo si usa il canale salvato sul Pi (l'ultimo scelto con --ramo, all'inizio main).
+    let branch = body.get("branch").and_then(Value::as_str).unwrap_or("");
+    if !branch.is_empty() && !valid_ref(branch) {
         return bad("nome del ramo non valido");
     }
     if !Path::new(UPDATER).exists() {
@@ -85,8 +91,11 @@ async fn request(headers: HeaderMap, JsonIn(body): JsonIn<Value>) -> Response {
         return bad("c'è già una richiesta in corso");
     }
     let tmp = f.with_extension("tmp");
-    let r = std::fs::write(&tmp, format!("{action} {branch}\n"))
-        .and_then(|_| std::fs::rename(&tmp, &f));
+    let r = std::fs::write(
+        &tmp,
+        format!("{action} {branch}").trim_end().to_string() + "\n",
+    )
+    .and_then(|_| std::fs::rename(&tmp, &f));
     match r {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => bad(&format!("richiesta non scritta: {e}")),
