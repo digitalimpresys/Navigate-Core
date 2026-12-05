@@ -8,9 +8,11 @@ KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6)"
 sudo /usr/local/sbin/navigate-kiosk-modo desktop 2>/dev/null || true
 sudo rm -f /etc/systemd/system/navigate-kiosk.service /etc/systemd/system/navigate-desktop.path /etc/systemd/system/navigate-desktop.service /usr/local/sbin/navigate-kiosk-modo /usr/local/sbin/navigate-attendi-schermo /usr/local/sbin/navigate-manutenzione
 sudo rm -rf /usr/local/share/navigate-core
-for svc in navigate-vision navigate-core navigate-ui navigate-aggiorna-avvio navigate-aggiorna; do
-  sudo systemctl disable --now navigate-aggiorna.path 2>/dev/null || true
-  sudo rm -f /etc/systemd/system/navigate-aggiorna.path
+for p in navigate-aggiorna navigate-copia; do
+  sudo systemctl disable --now "$p.path" 2>/dev/null || true
+  sudo rm -f "/etc/systemd/system/$p.path"
+done
+for svc in navigate-vision navigate-core navigate-ui navigate-aggiorna-avvio navigate-aggiorna navigate-copia; do
   sudo systemctl disable --now "$svc.service" 2>/dev/null || true
   sudo rm -f "/etc/systemd/system/$svc.service"
 done

@@ -77,6 +77,11 @@ sudo mv "$PREFIX/ui.new" "$PREFIX/ui"
 # Nome della versione per navigate-aggiorna: "locale-…" = installata da sorgente con questo script.
 echo "locale-$GIT_COMMIT" | sudo tee "$PREFIX/VERSION" >/dev/null
 sudo install -m 755 "$HERE/navigate-kiosk.sh" "$PREFIX/navigate-kiosk.sh"
+# Copia di scorta su SD dal Setup (Sistema): lo script viaggia con la versione.
+sudo install -d "$PREFIX/copia"
+sudo install -m 755 -t "$PREFIX/copia" "$HERE/copia-su-sd.sh" "$HERE/navigate-manutenzione.sh" \
+  "$HERE/navigate-aggiorna.sh" "$HERE/navigate-espandi-dati.sh"
+sudo install -m 644 "$HERE/navigate-espandi-dati.service" "$PREFIX/copia/"
 # Se lo script gira già come l'utente del kiosk non serve sudo (con sudo e use_pty
 # l'input in pipe può andare perso e i file risultano vuoti).
 as_user() { if [ "$(id -un)" = "$KIOSK_USER" ]; then "$@"; else sudo -u "$KIOSK_USER" -H "$@"; fi; }
@@ -119,12 +124,14 @@ fi
 
 # Aggiornamenti senza compilare (fase 7): navigate-aggiorna e il controllo all'accensione.
 sudo install -m 755 "$HERE/navigate-aggiorna.sh" /usr/local/sbin/navigate-aggiorna
-for u in navigate-aggiorna-avvio.service navigate-aggiorna.service navigate-aggiorna.path; do
+for u in navigate-aggiorna-avvio.service navigate-aggiorna.service navigate-aggiorna.path \
+         navigate-copia.service navigate-copia.path; do
   sudo install -m 644 "$HERE/$u" "/etc/systemd/system/$u"
 done
 sudo systemctl daemon-reload
 sudo systemctl enable navigate-aggiorna-avvio.service
 sudo systemctl enable --now navigate-aggiorna.path
+sudo systemctl enable --now navigate-copia.path
 
 # Registro di sistema che resta dopo un riavvio o un blackout (per capire cosa è successo),
 # al massimo 150 MB.

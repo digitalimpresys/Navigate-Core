@@ -16,6 +16,7 @@ mod camptz;
 mod camvideo;
 mod camvision;
 mod config;
+mod copia;
 mod derived;
 mod imu;
 mod imupair;
@@ -260,6 +261,7 @@ async fn main() {
         .merge(io::router())
         .merge(setup::router())
         .merge(aggiorna::router())
+        .merge(copia::router())
         .merge(imupair::router())
         .merge(onboard::router(onboard_app));
 

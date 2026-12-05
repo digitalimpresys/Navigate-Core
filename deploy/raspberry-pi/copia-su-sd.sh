@@ -13,6 +13,7 @@
 #   ... --si --dati-a-caldo --esclusioni-salvate --stato FILE
 #                                     come lo usa Setup → Sistema → Copia di scorta: niente domande,
 #                                     Navigate resta acceso, cartelle escluse = l'ultima volta a mano
+#   ... --richiesta FILE              (navigate-copia.service) legge il disco chiesto dal Setup
 # Restano sempre fuori: file di compilazione (*/target del core), cache (anche di apt), swap.
 #
 # La scheda nuova va in un lettore USB collegato al Pi. Il risultato:
@@ -37,10 +38,23 @@ stato() { [ -n "$STATO" ] || return 0
     && mv -f "$STATO.tmp" "$STATO"; }
 die() { echo "ERRORE: $*" >&2; stato errore "$*"; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "Serve sudo: sudo $0 $*"
+trap 'stato errore "Copia interrotta (riga $LINENO): guarda journalctl -u navigate-copia"' ERR
+
+# Richiesta dal Setup: nel file c'è solo il nome del disco (es. "sda"), da ricontrollare qui.
+if [ "${1:-}" = --richiesta ]; then
+  STATO=/var/lib/navigate-app/copia-stato.json
+  d="$(head -c 40 "${2:-/nessuno}" 2>/dev/null | tr -d '[:space:]')"
+  rm -f "${2:-/nessuno}"
+  [[ "$d" =~ ^sd[a-z]{1,2}$ ]] || die "Disco non valido: $d"
+  exec "$0" "/dev/$d" --si --dati-a-caldo --esclusioni-salvate --stato "$STATO"
+fi
+# Una copia alla volta.
+exec 9>/run/navigate-copia.lock
+flock -n 9 || die "C'è già una copia in corso."
 
 ROOTDEV="$(findmnt -no SOURCE /)"
 ROOTDISK="/dev/$(lsblk -no PKNAME "$ROOTDEV")"
-KIOSK_USER="${SUDO_USER:-gianni}"
+KIOSK_USER="${SUDO_USER:-$(id -nu 1000 2>/dev/null || echo gianni)}"
 KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6)"
 
 IMG=''
@@ -109,13 +123,15 @@ done
 command -v rsync >/dev/null || apt-get install -y rsync
 command -v sfdisk >/dev/null || die "Manca sfdisk (pacchetto fdisk)."
 command -v mkfs.vfat >/dev/null || apt-get install -y dosfstools
-USED_ROOT=$(( $(df -B1 --output=used / | tail -1) ))
+say "Calcolo lo spazio"
+USED_ROOT=$(( $(df -B1 --output=used "$SRC" | tail -1) ))
 USED_DATA=0
 for p in "${PERSIST[@]}"; do USED_DATA=$(( USED_DATA + $(du -sxb "$p" | cut -f1) )); done
 USED_ESCL=0
 for p in "${ESCLUDI[@]:-}"; do [ -n "$p" ] && USED_ESCL=$(( USED_ESCL + $(du -sxb "$p" | cut -f1) )); done
 GB=$((1024 ** 3))
-SYS=$(( USED_ROOT - USED_DATA - USED_ESCL ))
+# Con la sola lettura attiva i dati stanno già in /data, non nel sistema.
+if [ "$SRC" = / ]; then SYS=$(( USED_ROOT - USED_DATA - USED_ESCL )); else SYS=$(( USED_ROOT - USED_ESCL )); fi
 ROOT_GB=$(( SYS * 13 / 10 / GB + 4 ))   # 30% di margine + 4 GB
 [ "$ROOT_GB" -lt 12 ] && ROOT_GB=12
 if [ -n "$IMG" ]; then
@@ -200,7 +216,8 @@ EXCL=(--exclude=/proc/* --exclude=/sys/* --exclude=/dev/* --exclude=/run/* --exc
 for p in "${PERSIST[@]}"; do EXCL+=("--exclude=$p/*"); done
 for p in "${ESCLUDI[@]:-}"; do [ -n "$p" ] && EXCL+=("--exclude=$p"); done
 [ -n "$IMG" ] && EXCL+=("--exclude=$RAW" "--exclude=$IMG")
-rsync -aHAXx --numeric-ids --info=progress2 "${EXCL[@]}" "$SRC" "$T/"
+# 24 = file spariti durante la copia (registri, file temporanei): normale a sistema acceso.
+rsync -aHAXx --numeric-ids --info=progress2 "${EXCL[@]}" "$SRC" "$T/" || [ $? -eq 24 ]
 rsync -rt --modify-window=2 /boot/firmware/ "$T/boot/firmware/"
 
 # --- 4. Dati (con i servizi fermi, così sono coerenti) ---------------------------------------
@@ -212,7 +229,7 @@ FERMATI=()
 done
 for p in "${PERSIST[@]}"; do
   mkdir -p "$T/data/persist$p"
-  rsync -aHAX --numeric-ids "$p/" "$T/data/persist$p/"
+  rsync -aHAX --numeric-ids "$p/" "$T/data/persist$p/" || [ $? -eq 24 ]
   mkdir -p "$T$p"
 done
 for s in "${FERMATI[@]:-}"; do [ -n "$s" ] && systemctl start "$s"; done
