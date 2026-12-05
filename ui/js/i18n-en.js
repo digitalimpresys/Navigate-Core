@@ -182,6 +182,8 @@ export const EN = {
   'Taratura giroscopio': 'Gyro calibration',
   'Angolo vento reale': 'True wind angle',
   'Velocità obiettivo': 'Target speed',
+  'dritta': 'starboard',
+  'sinistra': 'port',
   'nodi · dalla polare': 'knots · from the polar',
   'Polare': 'Polar',
   '% della velocità obiettivo': '% of target speed',
