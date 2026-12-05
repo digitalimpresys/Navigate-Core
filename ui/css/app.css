@@ -315,6 +315,67 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pil-row .set-btn:disabled { opacity: .4; }
 .pil-msg { font-size: 13px; color: var(--text-2); min-height: 1em; }
 .pil-msg:empty { display: none; }
+.pil-open { margin-left: auto; width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); display: grid; place-items: center; }
+.pil-open .ic { width: 20px; height: 20px; }
+
+/* Pagina Pilota (tablet al timone) */
+.view-pilot.active { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 440px); gap: 14px; padding: 10px 14px 14px; position: relative; }
+.view-pilot.pv-off > .pv-compass, .view-pilot.pv-off > .pv-side { visibility: hidden; }
+.pv-compass { border-radius: 24px; position: relative; display: grid; place-items: center; min-height: 0; overflow: hidden; }
+.pv-svg { width: 100%; height: 100%; max-height: 100%; position: absolute; inset: 0; padding: 12px; }
+.pv-ring { fill: none; stroke: var(--line); stroke-width: 2; }
+.pv-rose { transition: transform .6s ease-out; }
+.pv-rose .tk { stroke: var(--text-3); stroke-width: 1.5; }
+.pv-rose .tk-l { stroke: var(--text); stroke-width: 3; }
+.pv-rose text { fill: var(--text-2); font-size: 20px; text-anchor: middle; dominant-baseline: middle; font-weight: 600; }
+.pv-rose text.cd { fill: var(--text); font-size: 26px; font-weight: 700; }
+.pv-lubber { fill: var(--text); }
+.pv-lub-line { stroke: var(--text); stroke-width: 2; opacity: .35; }
+.pv-crs { transition: transform .6s ease-out; }
+.pv-crs path { fill: var(--warn); }
+.pv-crs line { stroke: var(--warn); stroke-width: 3; stroke-dasharray: 8 6; }
+.pv-err { fill: none; stroke: var(--warn); stroke-width: 10; opacity: .45; stroke-linecap: round; }
+.pv-err.far { stroke: var(--bad); opacity: .7; }
+.pv-wind path { fill: var(--app-wind); }
+.pv-wind { transition: transform .6s ease-out; }
+.pv-center { position: relative; display: grid; justify-items: center; gap: 2px; text-align: center; pointer-events: none; }
+.pv-center .k { font-size: 13px; letter-spacing: .12em; color: var(--text-3); font-weight: 600; }
+.pv-hdg { font-size: clamp(56px, 9vw, 104px); line-height: 1; font-variant-numeric: tabular-nums; font-weight: 700; }
+.pv-crs-txt { font-size: 22px; color: var(--warn); font-variant-numeric: tabular-nums; }
+.pv-crs-txt .k { color: var(--text-3); font-size: 12px; }
+.pv-diff { font-size: 17px; color: var(--text-2); min-height: 1.2em; }
+.pv-side { display: grid; grid-template-rows: auto 1fr; gap: 14px; min-height: 0; }
+.pv-head { border-radius: 24px; padding: 16px 18px; display: grid; gap: 12px; align-content: start; }
+.pv-head .pil-sim { justify-self: start; }
+.pv-mode { justify-self: stretch; text-align: center; font-size: 30px; padding: 8px 10px; border-radius: 16px; letter-spacing: .08em; }
+.pv-rud .k { font-size: 12px; letter-spacing: .12em; color: var(--text-3); font-weight: 600; }
+.pv-rud .k b { color: var(--text); font-size: 18px; letter-spacing: 0; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.pv-rud-bar { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; margin-top: 6px; font-weight: 700; }
+.pv-rud-bar .s { color: var(--bad); }
+.pv-rud-bar .d { color: var(--good); }
+.pv-rud-track { position: relative; height: 18px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; }
+.pv-rud-zero { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text-2); }
+.pv-rud-fill { position: absolute; top: 0; bottom: 0; transition: left .3s, width .3s; }
+.pv-rud-fill.port { background: var(--bad); }
+.pv-rud-fill.stbd { background: var(--good); }
+.pv-alarm { font-size: 20px; text-align: center; padding: 8px 10px; }
+.pv-keys { border-radius: 24px; padding: 16px; display: grid; gap: 12px; align-content: center; }
+.pv-row2, .pv-row4 { display: grid; gap: 12px; }
+.pv-row2 { grid-template-columns: 1fr 1fr; }
+.pv-row4 { grid-template-columns: repeat(4, 1fr); }
+.pv-keys .set-btn { min-height: 76px; padding: 0 8px; font-size: 22px; font-weight: 600; border-radius: 18px; }
+.pv-row2 .set-btn { font-size: 18px; }
+.pv-keys .pv-standby, .pv-keys .pv-auto { min-height: 84px; font-size: 26px; }
+.pv-keys .set-btn:disabled { opacity: .35; }
+.pv-msg { font-size: 16px; text-align: center; }
+.pv-none { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100% - 28px)); border-radius: 24px; padding: 22px 26px; }
+.pv-none[hidden] { display: none; }
+.pv-none h2 { margin: 0 0 10px; font-size: 22px; }
+.pv-none p { margin: 0 0 10px; color: var(--text-2); line-height: 1.45; }
+.pv-none-tip { font-size: 14px; color: var(--text-3) !important; }
+@media (max-width: 900px) {
+  .view-pilot.active { grid-template-columns: 1fr; grid-template-rows: minmax(280px, 40vh) auto; overflow-y: auto; }
+}
 .wp-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 .wp-icon {
   width: 40px; height: 40px; border-radius: 12px;
@@ -452,8 +513,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .dock-btn {
   display: grid; justify-items: center; gap: 4px;
-  min-width: 96px; height: 66px; position: relative;
-  padding: 10px 12px 6px;
+  flex: 0 1 96px; min-width: 76px; height: 66px; position: relative;
+  padding: 10px 4px 6px; white-space: nowrap;
   border-radius: 18px;
   border: 1px solid transparent;
   background: transparent;

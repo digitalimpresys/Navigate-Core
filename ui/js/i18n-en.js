@@ -28,6 +28,7 @@ export const EN = {
   'Telecamere': 'Cameras',
   'Energia': 'Energy',
   'Ancora': 'Anchor',
+  'Pilota': 'Autopilot',
   'Pannello': 'Panel',
   'Impostazioni': 'Settings',
   'Plancia': 'Helm',

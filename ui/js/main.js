@@ -11,7 +11,7 @@ import { createMap, setSimulated } from './map.js';
 import { createRoutesView } from './routes.js';
 import { initOnScreenKeyboard } from './osk.js';
 import { initSafety } from './safety.js';
-import { initAutopilot } from './autopilot.js';
+import { initAutopilot, createPilotView } from './autopilot.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
 import { createAisView } from './aisview.js';
@@ -82,6 +82,7 @@ initOnScreenKeyboard();
 // ---------- Dock / app ----------
 let routesView = null, anchorView = null, boatsView = null, aisView = null;
 const camerasView = createCamerasView(document.querySelector('.view-cameras'));
+const pilotView = createPilotView(document.querySelector('.view-pilot'));
 const logbookView = createLogbookView(document.querySelector('.view-logbook'), { coreBase: () => coreBase });
 function openApp(name) {
   document.querySelectorAll('.dock-btn').forEach((b) => b.classList.toggle('active', b.dataset.app === name));
@@ -93,6 +94,7 @@ function openApp(name) {
   if (name === 'nav') realMap?.redraw();
   if (name === 'cameras') camerasView.show(); else camerasView.hide();
   if (name === 'logbook') logbookView.show(); else logbookView.hide();
+  if (name === 'pilot') pilotView.show(); else pilotView.hide();
 }
 document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => openApp(b.dataset.app)));
 if (params.get('app')) openApp(params.get('app'));
@@ -365,7 +367,7 @@ startDataSource(store.apply, (st) => {
     userdata.start();
     routesView = createRoutesView($('.view-routes:not(.view-anchor)'), { mapEl: $('#rt-map') });
     anchorView = createAnchorView($('.view-anchor'), { mapEl: $('#an-map'), coreBase: () => coreBase });
-    initAutopilot($('.view-nav .map-panel'));
+    initAutopilot($('.view-nav .map-panel'), { open: () => openApp('pilot') });
     boatsView = createBoatsView($('.view-boats'), {
       coreBase: () => coreBase,
       onUnread: (n) => { const b = $('#boats-badge'); b.hidden = !n; b.textContent = n; },
