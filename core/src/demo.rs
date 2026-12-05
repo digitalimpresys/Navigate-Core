@@ -12,12 +12,22 @@ use axum::routing::get;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tracing::info;
 
 use crate::bus::Bus;
 
 static ON: AtomicBool = AtomicBool::new(false);
+/// Velocità della dimostrazione (1 = tempo reale), come bit di un f64.
+static SCALE: AtomicU64 = AtomicU64::new(0);
+/// Velocità che si possono scegliere dal Setup.
+pub const SCALES: [f64; 4] = [1.0, 5.0, 10.0, 30.0];
+
+/// Quante volte più veloce del tempo reale va la dimostrazione.
+pub fn time_scale() -> f64 {
+    let v = f64::from_bits(SCALE.load(Ordering::Relaxed));
+    if v >= 1.0 { v } else { 1.0 }
+}
 static BUS: OnceLock<Arc<Bus>> = OnceLock::new();
 
 /// La dimostrazione è accesa.
@@ -25,7 +35,8 @@ pub fn active() -> bool {
     ON.load(Ordering::SeqCst)
 }
 
-pub fn init(bus: Arc<Bus>, on: bool) {
+pub fn init(bus: Arc<Bus>, on: bool, time_scale: f64) {
+    SCALE.store(time_scale.to_bits(), Ordering::Relaxed);
     let _ = BUS.set(bus);
     if on {
         info!(
@@ -63,7 +74,7 @@ pub fn refused() -> Response {
 }
 
 async fn get_demo() -> Json<Value> {
-    Json(json!({ "on": active() }))
+    Json(json!({ "on": active(), "timeScale": time_scale(), "scales": SCALES }))
 }
 
 async fn put_demo(headers: HeaderMap, Json(b): Json<Value>) -> Response {

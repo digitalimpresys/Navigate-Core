@@ -1,31 +1,84 @@
-//! Simulatore NMEA 0183: una barca a vela che fa il giro dell'isola inventata
-//! della carta demo. Genera frasi NMEA vere e le passa allo stesso parser dei
-//! sensori, così prova tutta la catena. Ha la priorità più bassa: un sensore
-//! reale vince sempre.
+//! Simulatore della modalità dimostrazione: una barca a vela che naviga nell'Arcipelago
+//! Toscano (Piombino, Elba, Capraia) sulla carta vera, con traffico intorno: traghetti,
+//! pescherecci, un mercantile e una barca a vela via AIS, barche amiche Navigate via LoRa e,
+//! a ogni giro, un motoscafo in rotta di collisione per mostrare l'allarme.
+//! Genera frasi NMEA vere (anche `!AIVDM`) e le passa allo stesso parser dei sensori, così
+//! prova tutta la catena. Ha la priorità più bassa: un sensore reale vince sempre.
+//! Si muove solo con la modalità dimostrazione accesa (vedi `demo`); le barche amiche entrano
+//! solo nella lista del core (ttl 0, segnate simulate): non vanno mai in aria.
 
 use crate::bus::{Bus, Source};
+use crate::lora::node::Node;
+use crate::lora::protocol::{NODE_BOAT, Position};
 use crate::nmea0183::sentence;
 use crate::sources::Input;
 use std::f64::consts::PI;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const PRIORITY: u8 = 250;
 pub const SOURCE_NAME: &str = "simulatore";
 
-const ORIGIN: (f64, f64) = (42.75, 10.3); // come ui/js/world.js
-const ROUTE: [(&str, f64, f64); 5] = [
-    ("Partenza", 0.0, 0.0),
-    ("Punta Nera", -1.5, 4.5),
-    ("Cala Azzurra", 2.5, 8.5),
-    ("Porto Lume", 8.6, 7.0),
-    ("Secca del Faro", 6.0, 1.8),
+/// Origine delle coordinate locali in miglia (x = est, y = nord).
+const ORIGIN: (f64, f64) = (42.9, 10.2);
+/// Giro della barca: nome, latitudine, longitudine.
+const ROUTE: [(&str, f64, f64); 7] = [
+    ("Piombino", 42.905, 10.500),
+    ("Canale di Piombino", 42.885, 10.450),
+    ("Capo Vita", 42.897, 10.400),
+    ("Portoferraio", 42.846, 10.340),
+    ("Capo d'Enfola", 42.852, 10.262),
+    ("Capraia", 43.050, 9.875),
+    ("Scoglio d'Africa", 42.960, 10.120),
 ];
+/// Tappa in cui arriva il motoscafo in rotta di collisione (da Capo d'Enfola verso Capraia).
+const COLLISION_LEG: usize = 5;
+/// Coste semplificate (lat, lon) per il fondale: Elba, Capraia, promontorio di Piombino.
+const ELBA: [(f64, f64); 18] = [
+    (42.876, 10.408),
+    (42.840, 10.425),
+    (42.815, 10.432),
+    (42.760, 10.405),
+    (42.712, 10.420),
+    (42.725, 10.330),
+    (42.745, 10.235),
+    (42.730, 10.155),
+    (42.775, 10.100),
+    (42.810, 10.135),
+    (42.808, 10.200),
+    (42.790, 10.250),
+    (42.826, 10.265),
+    (42.822, 10.310),
+    (42.815, 10.330),
+    (42.810, 10.360),
+    (42.835, 10.385),
+    (42.865, 10.395),
+];
+const CAPRAIA: [(f64, f64); 6] = [
+    (43.080, 9.820),
+    (43.050, 9.845),
+    (43.010, 9.830),
+    (42.990, 9.800),
+    (43.020, 9.790),
+    (43.060, 9.800),
+];
+const PIOMBINO: [(f64, f64); 8] = [
+    (43.100, 10.530),
+    (43.000, 10.480),
+    (42.960, 10.480),
+    (42.935, 10.485),
+    (42.920, 10.520),
+    (42.925, 10.560),
+    (42.960, 10.650),
+    (43.100, 10.650),
+];
+/// Isolotti: lat, lon, raggio in miglia.
+const ISLETS: [(f64, f64, f64); 2] = [(42.866, 10.475, 0.12), (42.856, 10.548, 0.12)];
 const VARIATION_DEG: f64 = 2.8; // declinazione magnetica est
 const TICK: Duration = Duration::from_millis(250);
 const RAD: f64 = PI / 180.0;
 
-pub fn spawn(bus: Arc<Bus>, time_scale: f64) -> Arc<Input> {
+pub fn spawn(bus: Arc<Bus>, node: Arc<Mutex<Node>>) -> Arc<Input> {
     let input = Input::new(
         bus.clone(),
         Source::new(SOURCE_NAME, PRIORITY),
@@ -34,6 +87,7 @@ pub fn spawn(bus: Arc<Bus>, time_scale: f64) -> Arc<Input> {
     let task = input.clone();
     tokio::spawn(async move {
         let mut boat = Boat::new();
+        let mut traffic = Traffic::new();
         let mut tick = tokio::time::interval(TICK);
         let mut n: u64 = 0;
         let mut was_on = false;
@@ -43,7 +97,11 @@ pub fn spawn(bus: Arc<Bus>, time_scale: f64) -> Arc<Input> {
             let on = crate::demo::active();
             if on != was_on {
                 task.set_connected(on, None);
-                if !on {
+                if on {
+                    // Ogni dimostrazione riparte da Piombino.
+                    boat = Boat::new();
+                    traffic = Traffic::new();
+                } else {
                     bus.release(SOURCE_NAME);
                 }
                 was_on = on;
@@ -51,9 +109,29 @@ pub fn spawn(bus: Arc<Bus>, time_scale: f64) -> Arc<Input> {
             if !on {
                 continue;
             }
-            boat.step(TICK.as_secs_f64() * time_scale.max(0.1));
+            let dt = TICK.as_secs_f64() * crate::demo::time_scale();
+            let leg_before = boat.wp;
+            boat.step(dt);
+            if boat.wp != leg_before && boat.wp == COLLISION_LEG {
+                traffic.intercept(&boat);
+            }
+            traffic.step(dt);
             for s in boat.sentences(n.is_multiple_of(4)) {
                 task.line(s.as_bytes());
+            }
+            // Traffico: AIS ogni 2 s (tempo vero), barche amiche ogni 5 s.
+            if n.is_multiple_of(8) {
+                for s in traffic.ais_sentences() {
+                    task.line(s.as_bytes());
+                }
+            }
+            if n.is_multiple_of(20) {
+                let packets = traffic.lora_packets();
+                let now = crate::lora::mono();
+                let mut nd = node.lock().unwrap_or_else(|e| e.into_inner());
+                for p in packets {
+                    nd.on_packet(&p, -85.0, now);
+                }
             }
             n += 1;
         }
@@ -83,14 +161,15 @@ struct Boat {
 
 impl Boat {
     fn new() -> Self {
+        let (x, y) = wp_xy(0);
         Self {
             t: 0.0,
-            x: -1.6,
-            y: 3.7,
-            hdg: 40.0,
-            hdg_noisy: 40.0,
-            stw: 6.0,
-            wp: 2,
+            x,
+            y,
+            hdg: 290.0,
+            hdg_noisy: 290.0,
+            stw: 5.5,
+            wp: 1,
             sog: 0.0,
             cog: 0.0,
             awa: 0.0,
@@ -106,16 +185,18 @@ impl Boat {
     fn step(&mut self, dt: f64) {
         self.t += dt;
         let t = self.t;
-        let tws = 13.5 + 2.2 * (t / 420.0).sin() + 0.8 * (t / 37.0).sin();
-        let twd = 300.0 + 6.0 * (t / 600.0).sin() + 2.0 * (t / 53.0).sin();
+        // Libeccio che rinforza e cala piano piano.
+        let tws =
+            14.0 + 4.0 * (t / 2400.0).sin() + 1.5 * (t / 300.0).sin() + 0.8 * (t / 37.0).sin();
+        let twd = 225.0 + 12.0 * (t / 3000.0).sin() + 3.0 * (t / 53.0).sin();
 
         // Pilota: punta al prossimo waypoint.
-        let (_, wx, wy) = ROUTE[self.wp];
+        let (wx, wy) = wp_xy(self.wp);
         let mut dist = (wx - self.x).hypot(wy - self.y);
         if dist < 0.08 {
             self.wp = (self.wp + 1) % ROUTE.len();
         }
-        let (_, wx, wy) = ROUTE[self.wp];
+        let (wx, wy) = wp_xy(self.wp);
         let (dx, dy) = (wx - self.x, wy - self.y);
         dist = dx.hypot(dy);
         let btw = (dx.atan2(dy) / RAD).rem_euclid(360.0);
@@ -124,12 +205,13 @@ impl Boat {
         let hdg = (self.hdg + 2.5 * (t / 9.0).sin() + 1.2 * (t / 3.1).sin()).rem_euclid(360.0);
 
         let twa = wrap(twd - hdg);
-        let target = (tws * polar(twa)).min(7.6);
+        // Troppo all'orza si va a motore (5,5 nodi).
+        let target = (tws * polar(twa)).clamp(5.5, 7.6);
         self.stw += (target - self.stw) * (dt / 20.0).min(1.0);
 
-        // Corrente leggera verso est.
-        let vx = self.stw * (hdg * RAD).sin() + 0.25;
-        let vy = self.stw * (hdg * RAD).cos() + 0.05;
+        // Corrente leggera verso nord-ovest.
+        let vx = self.stw * (hdg * RAD).sin() - 0.15;
+        let vy = self.stw * (hdg * RAD).cos() + 0.1;
         self.x += vx * dt / 3600.0;
         self.y += vy * dt / 3600.0;
 
@@ -143,14 +225,11 @@ impl Boat {
         self.cog = (vx.atan2(vy) / RAD).rem_euclid(360.0);
 
         // Profondità: bassa vicino alla costa e alle isole.
-        let land = [(3.0, 4.6, 1.3), (-3.2, -2.6, 0.5)]
-            .iter()
-            .map(|(cx, cy, r)| ((cx - self.x).hypot(cy - self.y) - r).max(0.0))
-            .fold((10.2 - self.x).max(0.0), f64::min);
-        self.depth = 2.6 + 48.0 * (1.0 - (-land / 1.3).exp()) + 0.15 * (t / 2.3).sin();
+        let land = dist_to_land(self.x, self.y);
+        self.depth = 3.2 + 95.0 * (1.0 - (-land / 1.6).exp()) + 0.3 * (t / 2.3).sin();
 
         // Errore di rotta rispetto alla tratta corrente (>0 = a dritta).
-        let (_, px, py) = ROUTE[(self.wp + ROUTE.len() - 1) % ROUTE.len()];
+        let (px, py) = wp_xy((self.wp + ROUTE.len() - 1) % ROUTE.len());
         let (lx, ly) = (wx - px, wy - py);
         let ll = lx.hypot(ly).max(1e-6);
         self.xte = ((self.x - px) * ly - (self.y - py) * lx) / ll;
@@ -173,8 +252,7 @@ impl Boat {
             let (la, ns) = nmea_coord(lat, 2, 'N', 'S');
             let (lo, ew) = nmea_coord(lon, 3, 'E', 'W');
             let sats = 11 + ((self.t / 300.0).sin() * 2.0).round() as i64;
-            let (_, wx, wy) = ROUTE[self.wp];
-            let (wlat, wlon) = to_lat_lon(wx, wy);
+            let (_, wlat, wlon) = ROUTE[self.wp];
             let (wla, wns) = nmea_coord(wlat, 2, 'N', 'S');
             let (wlo, wew) = nmea_coord(wlon, 3, 'E', 'W');
             let (prev, ..) = ROUTE[(self.wp + ROUTE.len() - 1) % ROUTE.len()];
@@ -240,6 +318,404 @@ fn polar(twa: f64) -> f64 {
         .unwrap_or(0.42)
 }
 
+fn wp_xy(i: usize) -> (f64, f64) {
+    let (_, lat, lon) = ROUTE[i];
+    from_lat_lon(lat, lon)
+}
+
+fn from_lat_lon(lat: f64, lon: f64) -> (f64, f64) {
+    let cos0 = (ORIGIN.0 * RAD).cos();
+    ((lon - ORIGIN.1) * 60.0 * cos0, (lat - ORIGIN.0) * 60.0)
+}
+
+/// Distanza dalla costa più vicina in miglia (0 a terra).
+fn dist_to_land(x: f64, y: f64) -> f64 {
+    let mut best = f64::MAX;
+    for poly in [&ELBA[..], &CAPRAIA[..], &PIOMBINO[..]] {
+        let pts: Vec<(f64, f64)> = poly.iter().map(|&(la, lo)| from_lat_lon(la, lo)).collect();
+        let mut inside = false;
+        for i in 0..pts.len() {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            if (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0 {
+                inside = !inside;
+            }
+            best = best.min(seg_dist((x, y), a, b));
+        }
+        if inside {
+            return 0.0;
+        }
+    }
+    for (la, lo, r) in ISLETS {
+        let (cx, cy) = from_lat_lon(la, lo);
+        best = best.min(((cx - x).hypot(cy - y) - r).max(0.0));
+    }
+    best
+}
+
+fn seg_dist(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+}
+
+// ---------------------------------------------------------------- traffico
+
+/// Una barca che segue un percorso (miglia locali) a velocità costante.
+struct Mover {
+    id: u32,
+    name: &'static str,
+    ship_type: u8,
+    /// AIS (true) o barca amica Navigate via LoRa (false)
+    ais: bool,
+    path: Vec<(f64, f64)>,
+    kn: f64,
+    /// avanti e indietro (traghetto) invece che in giro
+    shuttle: bool,
+    /// sosta in porto alle estremità (s, solo shuttle)
+    dwell: f64,
+    /// tempo simulato dall'inizio (s)
+    t: f64,
+    /// sparisce dopo questo tempo (s), per il motoscafo dell'allarme
+    until: Option<f64>,
+    seq: u8,
+}
+
+impl Mover {
+    fn new(
+        id: u32,
+        name: &'static str,
+        ship_type: u8,
+        ais: bool,
+        path: &[(f64, f64)],
+        kn: f64,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            ship_type,
+            ais,
+            path: path.iter().map(|&(la, lo)| from_lat_lon(la, lo)).collect(),
+            kn,
+            shuttle: false,
+            dwell: 0.0,
+            t: 0.0,
+            until: None,
+            seq: 0,
+        }
+    }
+
+    fn shuttle(mut self, dwell: f64, start: f64) -> Self {
+        self.shuttle = true;
+        self.dwell = dwell;
+        self.t = start;
+        self
+    }
+
+    fn start(mut self, t: f64) -> Self {
+        self.t = t;
+        self
+    }
+
+    /// Posizione (x, y), rotta (gradi) e velocità (nodi) adesso.
+    fn now(&self) -> (f64, f64, f64, f64) {
+        let segs: Vec<f64> = self
+            .path
+            .windows(2)
+            .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+            .collect();
+        let open: f64 = segs.iter().sum();
+        let closing = if self.shuttle {
+            0.0
+        } else {
+            let (a, b) = (self.path[self.path.len() - 1], self.path[0]);
+            (b.0 - a.0).hypot(b.1 - a.1)
+        };
+        let len = open + closing;
+        if len <= 0.0 {
+            return (self.path[0].0, self.path[0].1, 0.0, 0.0);
+        }
+        let travel = len / self.kn * 3600.0;
+        let (mut d, mut back, mut still) = (0.0, false, false);
+        if self.shuttle {
+            let cycle = 2.0 * (travel + self.dwell);
+            let p = self.t.rem_euclid(cycle);
+            if p < travel {
+                d = p / travel * len;
+            } else if p < travel + self.dwell {
+                d = len;
+                still = true;
+            } else if p < 2.0 * travel + self.dwell {
+                d = len - (p - travel - self.dwell) / travel * len;
+                back = true;
+            } else {
+                still = true;
+            }
+        } else {
+            d = self.t.rem_euclid(travel) / travel * len;
+        }
+        let mut pts = self.path.clone();
+        if !self.shuttle {
+            pts.push(self.path[0]);
+        }
+        for w in pts.windows(2) {
+            let l = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+            if d <= l || std::ptr::eq(w, pts.windows(2).last().unwrap_or(w)) {
+                let f = if l > 0.0 { (d / l).min(1.0) } else { 0.0 };
+                let (x, y) = (
+                    w[0].0 + f * (w[1].0 - w[0].0),
+                    w[0].1 + f * (w[1].1 - w[0].1),
+                );
+                let mut cog = ((w[1].0 - w[0].0).atan2(w[1].1 - w[0].1) / RAD).rem_euclid(360.0);
+                if back {
+                    cog = (cog + 180.0).rem_euclid(360.0);
+                }
+                return (x, y, cog, if still { 0.0 } else { self.kn });
+            }
+            d -= l;
+        }
+        let (x, y) = pts[pts.len() - 1];
+        (x, y, 0.0, 0.0)
+    }
+}
+
+struct Traffic {
+    movers: Vec<Mover>,
+}
+
+impl Traffic {
+    fn new() -> Self {
+        let ferry = [
+            (42.922, 10.540),
+            (42.905, 10.490),
+            (42.892, 10.420),
+            (42.862, 10.365),
+            (42.835, 10.342),
+            (42.818, 10.332),
+        ];
+        Self {
+            movers: vec![
+                // Traghetti Piombino - Portoferraio (sosta 15 minuti in porto)
+                Mover::new(247_100_001, "STELLA DEL CANALE", 60, true, &ferry, 15.0)
+                    .shuttle(900.0, 0.0),
+                Mover::new(247_100_002, "ISOLA D'ELBA", 60, true, &ferry, 15.0)
+                    .shuttle(900.0, 2700.0),
+                // Pescherecci a strascico, lenti
+                Mover::new(
+                    247_200_011,
+                    "SAN PIETRO",
+                    30,
+                    true,
+                    &[
+                        (42.920, 10.300),
+                        (42.935, 10.250),
+                        (42.915, 10.200),
+                        (42.900, 10.260),
+                    ],
+                    3.2,
+                ),
+                Mover::new(
+                    247_200_012,
+                    "NUOVA ALBA",
+                    30,
+                    true,
+                    &[
+                        (43.000, 9.960),
+                        (43.030, 9.920),
+                        (42.990, 9.900),
+                        (42.975, 9.950),
+                    ],
+                    3.0,
+                ),
+                Mover::new(
+                    247_200_013,
+                    "GABBIANO",
+                    30,
+                    true,
+                    &[
+                        (42.870, 10.240),
+                        (42.880, 10.180),
+                        (42.860, 10.150),
+                        (42.855, 10.220),
+                    ],
+                    2.8,
+                )
+                .start(1800.0),
+                // Mercantile al largo, da nord verso sud
+                Mover::new(
+                    636_000_021,
+                    "MEDITERRANEAN STAR",
+                    70,
+                    true,
+                    &[(43.250, 10.040), (42.550, 9.980)],
+                    12.0,
+                ),
+                // Barca a vela
+                Mover::new(
+                    247_300_031,
+                    "LIBECCIO",
+                    36,
+                    true,
+                    &[(42.930, 10.400), (42.980, 10.250), (42.900, 10.330)],
+                    5.5,
+                ),
+                // Barche amiche con Navigate (LoRa)
+                Mover::new(
+                    0x4E43_0001,
+                    "MARIA ROSA",
+                    0,
+                    false,
+                    &[(42.880, 10.330), (42.895, 10.300), (42.875, 10.290)],
+                    2.5,
+                ),
+                Mover::new(
+                    0x4E43_0002,
+                    "SCIROCCO",
+                    0,
+                    false,
+                    &[(42.950, 10.180), (42.990, 10.100), (42.960, 10.060)],
+                    4.0,
+                ),
+            ],
+        }
+    }
+
+    fn step(&mut self, dt: f64) {
+        for m in &mut self.movers {
+            m.t += dt;
+        }
+        self.movers.retain(|m| m.until.is_none_or(|u| m.t < u));
+    }
+
+    /// Un motoscafo a 1,5 miglia sulla dritta che punta dove sarà la barca fra 6 minuti.
+    fn intercept(&mut self, b: &Boat) {
+        self.movers.retain(|m| m.id != 247_900_099);
+        let lead = 360.0;
+        let fx = b.x + b.sog * lead / 3600.0 * (b.cog * RAD).sin();
+        let fy = b.y + b.sog * lead / 3600.0 * (b.cog * RAD).cos();
+        let side = (b.cog + 70.0) * RAD;
+        let (sx, sy) = (fx + 1.5 * side.sin(), fy + 1.5 * side.cos());
+        let kn = 1.5 / (lead / 3600.0);
+        // il percorso prosegue oltre l'incontro, poi sparisce
+        let (ex, ey) = (fx + (fx - sx) * 2.0, fy + (fy - sy) * 2.0);
+        let mut m = Mover::new(247_900_099, "RAPIDO", 37, true, &[], kn);
+        m.path = vec![(sx, sy), (ex, ey)];
+        m.shuttle = true;
+        m.dwell = 1e9;
+        m.until = Some(lead * 2.5);
+        self.movers.push(m);
+    }
+
+    fn ais_sentences(&self) -> Vec<String> {
+        self.movers
+            .iter()
+            .filter(|m| m.ais)
+            .map(|m| {
+                let (x, y, cog, kn) = m.now();
+                let (lat, lon) = to_lat_lon(x, y);
+                ais_type19(m.id, m.name, m.ship_type, lat, lon, kn, cog)
+            })
+            .collect()
+    }
+
+    fn lora_packets(&mut self) -> Vec<Vec<u8>> {
+        self.movers
+            .iter_mut()
+            .filter(|m| !m.ais)
+            .map(|m| {
+                let (x, y, cog, kn) = m.now();
+                let (lat, lon) = to_lat_lon(x, y);
+                m.seq = m.seq.wrapping_add(1);
+                Position {
+                    ttl: 0,
+                    id: m.id,
+                    seq: m.seq,
+                    flags: Position::flags_for(NODE_BOAT, true),
+                    lat,
+                    lon,
+                    cog,
+                    sog: kn,
+                    name: m.name.into(),
+                }
+                .pack()
+            })
+            .collect()
+    }
+}
+
+/// AIS tipo 19 (classe B estesa): posizione, nome e tipo di nave in una frase sola.
+fn ais_type19(
+    mmsi: u32,
+    name: &str,
+    ship_type: u8,
+    lat: f64,
+    lon: f64,
+    kn: f64,
+    cog: f64,
+) -> String {
+    let mut bits: Vec<bool> = Vec::with_capacity(312);
+    let mut put = |v: i64, n: usize| {
+        for i in (0..n).rev() {
+            bits.push((v >> i) & 1 == 1);
+        }
+    };
+    put(19, 6);
+    put(0, 2);
+    put(i64::from(mmsi), 30);
+    put(0, 8);
+    put((kn * 10.0).round() as i64, 10);
+    put(1, 1);
+    put((lon * 600_000.0).round() as i64, 28);
+    put((lat * 600_000.0).round() as i64, 27);
+    put(((cog * 10.0).round() as i64).rem_euclid(3600), 12);
+    put((cog.round() as i64).rem_euclid(360), 9);
+    put(
+        i64::from(
+            (SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+                % 60) as u8,
+        ),
+        6,
+    );
+    put(0, 4);
+    let up: Vec<u8> = name.to_uppercase().bytes().collect();
+    for i in 0..20 {
+        let c = up.get(i).copied().unwrap_or(b'@');
+        let v = match c {
+            b'@'..=b'_' => c - 64,
+            b' '..=b'?' => c,
+            _ => 32,
+        };
+        put(i64::from(v), 6);
+    }
+    put(i64::from(ship_type), 8);
+    put(0, 30);
+    put(1, 4);
+    put(0, 1);
+    put(1, 1);
+    put(0, 1);
+    put(0, 4);
+    let mut payload = String::new();
+    for chunk in bits.chunks(6) {
+        let mut v = 0u8;
+        for (i, b) in chunk.iter().enumerate() {
+            if *b {
+                v |= 1 << (5 - i);
+            }
+        }
+        payload.push((v + 48 + if v > 39 { 8 } else { 0 }) as char);
+    }
+    let body = format!("AIVDM,1,1,,B,{payload},0");
+    let ck = body.bytes().fold(0u8, |a, b| a ^ b);
+    format!("!{body}*{ck:02X}")
+}
+
 fn to_lat_lon(x: f64, y: f64) -> (f64, f64) {
     let cos0 = (ORIGIN.0 * RAD).cos();
     (ORIGIN.0 + y / 60.0, ORIGIN.1 + x / (60.0 * cos0))
@@ -296,6 +772,27 @@ mod tests {
         for s in b.sentences(true) {
             let u = parse(&s).unwrap_or_else(|e| panic!("{s}: {e:?}"));
             assert!(!u.is_empty(), "{s}");
+        }
+    }
+
+    #[test]
+    fn ais_targets_decode() {
+        let t = Traffic::new();
+        for s in t.ais_sentences() {
+            assert!(crate::ais::feed_0183(&s), "{s}");
+        }
+    }
+
+    #[test]
+    fn route_stays_at_sea() {
+        // la rotta della barca e quella dei traghetti non passano sopra le coste semplificate
+        for i in 0..ROUTE.len() {
+            let (a, b) = (wp_xy(i), wp_xy((i + 1) % ROUTE.len()));
+            for k in 0..=50 {
+                let f = k as f64 / 50.0;
+                let d = dist_to_land(a.0 + f * (b.0 - a.0), a.1 + f * (b.1 - a.1));
+                assert!(d > 0.15, "tappa {i}: {d:.2} miglia dalla costa a {f}");
+            }
         }
     }
 

@@ -367,11 +367,12 @@ startDataSource(store.apply, (st) => {
   if (!imuMount) loadImu();
   // simulator: true, false o null (non verificato: trattato come non reale e detto).
   const real = st.simulator === false;
-  chart.setDemo(st.simulator === true);
+  // La dimostrazione naviga sulla carta vera (Arcipelago Toscano): la carta disegnata resta
+  // solo per le anteprime senza core.
+  chart.setDemo(false);
   baseSim = st.simulator === true ? 'sim' : real ? false : 'unknown';
   setSimulated(g('sim.route')?.active || g('nav.position')?.sim === true ? 'sim' : baseSim);
-  // La carta inventata solo con il simulatore certo; se non si sa, carta vera con l'avviso.
-  if (st.live) useRealMap(st.simulator !== true);
+  if (st.live) useRealMap(true);
   if (st.live && !routesView) {
     userdata.start();
     routesView = createRoutesView($('.view-routes:not(.view-anchor)'), { mapEl: $('#rt-map') });
