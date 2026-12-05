@@ -3,7 +3,12 @@
 #
 #   sudo ./deploy/raspberry-pi/copia-su-sd.sh            mostra i dischi USB collegati
 #   sudo ./deploy/raspberry-pi/copia-su-sd.sh /dev/sda   copia su quel disco (lo CANCELLA)
-#   ... /dev/sda --escludi /home/gianni/vecchio --escludi /var/lib/navplotter
+#   sudo ./deploy/raspberry-pi/copia-su-sd.sh --immagine /home/gianni/navigate-sd.img.gz
+#                                     senza lettore USB: crea un file immagine da scrivere sulla
+#                                     SD con Raspberry Pi Imager (anche dall'iMac). Alla prima
+#                                     accensione la partizione dati si allarga a tutta la scheda.
+#                                     Serve anche come immagine per un Pi di scorta.
+#   ... --escludi /home/gianni/vecchio --escludi /var/lib/navplotter
 #                                     lascia fuori dalla copia cartelle che in barca non servono
 # Restano sempre fuori: file di compilazione (*/target del core), cache (anche di apt), swap.
 #
@@ -30,15 +35,21 @@ ROOTDISK="/dev/$(lsblk -no PKNAME "$ROOTDEV")"
 KIOSK_USER="${SUDO_USER:-gianni}"
 KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6)"
 
+IMG=''
 if [ $# -eq 0 ]; then
   echo "Dischi USB collegati (la scheda nuova deve essere uno di questi):"
   lsblk -dno NAME,SIZE,TRAN,MODEL | awk '$3=="usb"{print "  /dev/"$0}'
   echo; echo "Sistema attuale su $ROOTDISK (non si tocca)."
-  echo "Poi:  sudo $0 /dev/sdX"
+  echo "Poi:  sudo $0 /dev/sdX      oppure, senza lettore:  sudo $0 --immagine FILE.img.gz"
   exit 0
 fi
 
-DEV="$1"; shift
+if [ "$1" = --immagine ]; then
+  IMG="${2:-}"; [[ "$IMG" == *.img.gz ]] || die "Il file immagine deve finire in .img.gz"
+  IMG="$(realpath -m "$IMG")"; shift 2; DEV=''
+else
+  DEV="$1"; shift
+fi
 ESCLUDI=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -50,12 +61,14 @@ done
 for d in "$KIOSK_HOME"/navigate-core/core/target "$KIOSK_HOME"/.cache /root/.cache; do
   [ -e "$d" ] && ESCLUDI+=("$d")
 done
-[ -b "$DEV" ] || die "$DEV non è un disco."
-[ "$(lsblk -dno TYPE "$DEV")" = disk ] || die "Indica il disco intero (es. /dev/sda), non una partizione."
-[ "$DEV" != "$ROOTDISK" ] || die "$DEV è il disco da cui sta girando il Pi!"
-[ "$(lsblk -dno TRAN "$DEV")" = usb ] || die "$DEV non è un disco USB: per sicurezza copio solo su dischi USB."
-SIZE=$(( $(blockdev --getsize64 "$DEV") ))
-[ "$SIZE" -ge $((15 * 1024 ** 3)) ] || die "$DEV è troppo piccolo (servono almeno 16 GB)."
+if [ -z "$IMG" ]; then
+  [ -b "$DEV" ] || die "$DEV non è un disco."
+  [ "$(lsblk -dno TYPE "$DEV")" = disk ] || die "Indica il disco intero (es. /dev/sda), non una partizione."
+  [ "$DEV" != "$ROOTDISK" ] || die "$DEV è il disco da cui sta girando il Pi!"
+  [ "$(lsblk -dno TRAN "$DEV")" = usb ] || die "$DEV non è un disco USB: per sicurezza copio solo su dischi USB."
+  SIZE=$(( $(blockdev --getsize64 "$DEV") ))
+  [ "$SIZE" -ge $((15 * 1024 ** 3)) ] || die "$DEV è troppo piccolo (servono almeno 16 GB)."
+fi
 
 # --- Cosa va nella partizione dati ----------------------------------------------------------
 # Percorsi veri (senza collegamenti), solo quelli che esistono.
@@ -84,17 +97,32 @@ GB=$((1024 ** 3))
 SYS=$(( USED_ROOT - USED_DATA - USED_ESCL ))
 ROOT_GB=$(( SYS * 13 / 10 / GB + 4 ))   # 30% di margine + 4 GB
 [ "$ROOT_GB" -lt 12 ] && ROOT_GB=12
-DATA_GB=$(( SIZE / GB - ROOT_GB - 1 ))
-[ "$DATA_GB" -gt $(( USED_DATA * 3 / 2 / GB + 2 )) ] || die "La scheda è troppo piccola: sistema $ROOT_GB GB + dati $((USED_DATA / GB)) GB."
-
-echo "Scheda nuova: $DEV  $(lsblk -dno SIZE,MODEL "$DEV")"
+if [ -n "$IMG" ]; then
+  # Immagine piccola quanto basta: la partizione dati si allarga alla prima accensione.
+  DATA_GB=$(( USED_DATA * 13 / 10 / GB + 3 ))
+  SIZE=$(( (ROOT_GB + DATA_GB + 1) * GB ))
+  [ "$SIZE" -le $((57 * GB)) ] || die "L'immagine verrebbe $((SIZE / GB)) GB: non entra in una SD da 64 GB. Escludi altre cartelle con --escludi."
+  FREE=$(( $(df -B1 --output=avail "$(dirname "$IMG")" | tail -1) ))
+  [ "$FREE" -gt $(( (SYS + USED_DATA) * 16 / 10 )) ] || die "Poco spazio libero in $(dirname "$IMG") per creare l'immagine."
+  echo "Immagine: $IMG  (scheda da almeno 64 GB)"
+else
+  DATA_GB=$(( SIZE / GB - ROOT_GB - 1 ))
+  [ "$DATA_GB" -gt $(( USED_DATA * 3 / 2 / GB + 2 )) ] || die "La scheda è troppo piccola: sistema $ROOT_GB GB + dati $((USED_DATA / GB)) GB."
+  echo "Scheda nuova: $DEV  $(lsblk -dno SIZE,MODEL "$DEV")"
+fi
 echo "  sistema  $ROOT_GB GB  (da copiare: $(( SYS / GB )) GB; lasciati fuori: $(( USED_ESCL / GB )) GB)"
 echo "  dati     ~$DATA_GB GB  (in uso adesso: $(( USED_DATA / 1024 ** 2 )) MB)"
 echo "  nella partizione dati:"; printf '    %s\n' "${PERSIST[@]}"
 echo
-echo "TUTTO quello che c'è su $DEV verrà cancellato. La SD di adesso non si tocca."
-read -r -p "Per continuare scrivi il nome del disco ($(basename "$DEV")): " ok
-[ "$ok" = "$(basename "$DEV")" ] || die "Annullato."
+if [ -z "$IMG" ]; then
+  echo "TUTTO quello che c'è su $DEV verrà cancellato. La SD di adesso non si tocca."
+  read -r -p "Per continuare scrivi il nome del disco ($(basename "$DEV")): " ok
+  [ "$ok" = "$(basename "$DEV")" ] || die "Annullato."
+else
+  echo "Ci vuole circa un'ora. Il Pi resta usabile, ma per qualche minuto il core si ferma (copia dei dati)."
+  read -r -p "Continuo? (si/no) " ok
+  [ "$ok" = si ] || die "Annullato."
+fi
 
 # --- 1. Sistema di partenza pronto per la sola lettura ---------------------------------------
 say "Preparo questo sistema (overlayroot, aggiornamenti, manutenzione)"
@@ -107,6 +135,11 @@ install -m 755 "$HERE/navigate-aggiorna.sh" /usr/local/sbin/navigate-aggiorna
 /usr/local/sbin/navigate-aggiorna --prepara >/dev/null 2>&1 || true
 
 # --- 2. Partizioni ---------------------------------------------------------------------------
+if [ -n "$IMG" ]; then
+  RAW="${IMG%.gz}"
+  rm -f "$RAW"; truncate -s "$SIZE" "$RAW"
+  DEV="$(losetup -fP --show "$RAW")"
+fi
 say "Partizioni su $DEV"
 for m in $(lsblk -lno MOUNTPOINT "$DEV" | grep -v '^$' || true); do umount "$m"; done
 wipefs -a "$DEV" >/dev/null
@@ -129,7 +162,10 @@ mount "$(P 2)" "$T"
 mkdir -p "$T/boot/firmware" "$T/data"
 mount "$(P 1)" "$T/boot/firmware"
 mount "$(P 3)" "$T/data"
-pulisci() { sync; umount -R "$T" 2>/dev/null || true; rmdir "$T" 2>/dev/null || true; }
+pulisci() {
+  sync; umount -R "$T" 2>/dev/null || true; rmdir "$T" 2>/dev/null || true
+  [ -n "$IMG" ] && losetup -d "$DEV" 2>/dev/null || true
+}
 trap pulisci EXIT
 
 # --- 3. Sistema ------------------------------------------------------------------------------
@@ -139,6 +175,7 @@ EXCL=(--exclude=/proc/* --exclude=/sys/* --exclude=/dev/* --exclude=/run/* --exc
   --exclude=/data/* --exclude=/var/swap --exclude=/var/tmp/* --exclude=/var/cache/apt/*)
 for p in "${PERSIST[@]}"; do EXCL+=("--exclude=$p/*"); done
 for p in "${ESCLUDI[@]:-}"; do [ -n "$p" ] && EXCL+=("--exclude=$p"); done
+[ -n "$IMG" ] && EXCL+=("--exclude=$RAW" "--exclude=$IMG")
 rsync -aHAXx --numeric-ids --info=progress2 "${EXCL[@]}" / "$T/"
 rsync -rt --modify-window=2 /boot/firmware/ "$T/boot/firmware/"
 
@@ -190,10 +227,38 @@ fi
 # fsck sistemi da solo gli errori all'avvio, senza fermarsi a chiedere.
 grep -q 'fsck.repair' "$C" || sed -i '1s/$/ fsck.repair=yes/' "$C"
 
+# Immagine: alla prima accensione la partizione dati si allarga a tutta la scheda.
+if [ -n "$IMG" ]; then
+  install -m 755 "$HERE/navigate-espandi-dati.sh" "$T/usr/local/sbin/navigate-espandi-dati"
+  install -m 644 "$HERE/navigate-espandi-dati.service" "$T/etc/systemd/system/"
+  mkdir -p "$T/etc/systemd/system/multi-user.target.wants"
+  ln -sf /etc/systemd/system/navigate-espandi-dati.service "$T/etc/systemd/system/multi-user.target.wants/"
+  touch "$T/data/.espandi"
+fi
+
 [ "$(wc -l < "$C")" -le 1 ] || die "cmdline.txt della scheda nuova non è più una sola riga"
 echo "cmdline.txt: $(cat "$C")"
 sync
 
+if [ -n "$IMG" ]; then
+  pulisci; trap - EXIT
+  say "Compressione dell'immagine"
+  command -v pigz >/dev/null || apt-get install -y pigz >/dev/null 2>&1 || true
+  if command -v pigz >/dev/null; then pigz -1 -c "$RAW" > "$IMG.tmp"; else gzip -1 -c "$RAW" > "$IMG.tmp"; fi
+  mv "$IMG.tmp" "$IMG"; rm -f "$RAW"
+  chown "$KIOSK_USER": "$IMG" 2>/dev/null || true
+  say "Fatto"
+  cat <<MSG
+Immagine pronta: $IMG  ($(du -h "$IMG" | cut -f1))
+  1. copiala sull'iMac, ad esempio dal Terminale dell'iMac:
+       scp $KIOSK_USER@$(hostname):$IMG ~/Desktop/
+  2. Raspberry Pi Imager → Scegli sistema operativo → Usa file personalizzato → il file .img.gz
+     → scegli la microSD → NON usare le "personalizzazioni" (nome, Wi-Fi…: sono già dentro) → Scrivi
+  3. spegni il Pi (sudo poweroff), metti la SD nuova, riaccendi: al primo avvio la parte dati
+     si allarga da sola. La SD di adesso tienila come scorta.
+MSG
+  exit 0
+fi
 say "Fatto"
 cat <<MSG
 La scheda nuova è pronta. Adesso:
