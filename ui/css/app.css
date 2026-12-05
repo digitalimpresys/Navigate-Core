@@ -314,6 +314,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pil-win .pil-title, .pil-win.mini .pil-body, .pil-win.mini .pil-sim { display: none; }
 .pil-win.mini .pil-mini-v { display: inline; }
 .pil-ic-max, .pil-win.mini .pil-ic-min { display: none; }
+/* Finestrella telecamera (js/campip.js) */
+.cam-pip { position: fixed; right: 24px; top: 90px; z-index: 39; width: 340px; max-width: calc(100vw - 16px); border-radius: 18px; overflow: hidden; display: grid; box-shadow: var(--shadow); }
+.cam-pip[hidden] { display: none; }
+.cpp-head { padding: 8px 8px 8px 10px; gap: 8px; }
+.cpp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.cpp-video { position: relative; aspect-ratio: 16 / 9; background: #000; }
+.cpp-video img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cpp-msg { position: absolute; left: 8px; top: 6px; font-size: 12px; color: #ffd27a; text-shadow: 0 1px 3px rgba(0,0,0,.9); }
+.cpp-ptz { position: absolute; left: 6px; bottom: 6px; display: grid; grid-template-columns: repeat(3, 34px); grid-template-rows: repeat(3, 34px); gap: 3px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.cpp-ptz[hidden] { display: none; }
+.cpp-ptz .ptz-btn { border-radius: 10px; font-size: 13px; padding: 0; }
+.cpp-ptz .ptz-home { grid-area: 2 / 2; font-size: 10px; }
 .pil-win.mini .pil-ic-max { display: block; }
 .pil-win.mini.alarm { box-shadow: 0 0 0 3px var(--bad), var(--shadow); }
 .pil-card[hidden] { display: none; }

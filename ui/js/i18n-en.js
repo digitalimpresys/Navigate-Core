@@ -29,6 +29,8 @@ export const EN = {
   'Energia': 'Energy',
   'Ancora': 'Anchor',
   'Pilota': 'Autopilot',
+  'Finestrella': 'Mini window',
+  'Apri a tutto schermo': 'Open full screen',
   'Pannello': 'Panel',
   'Impostazioni': 'Settings',
   'Plancia': 'Helm',

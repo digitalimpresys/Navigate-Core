@@ -12,6 +12,7 @@ import { createRoutesView } from './routes.js';
 import { initOnScreenKeyboard } from './osk.js';
 import { initSafety } from './safety.js';
 import { initAutopilot, createPilotView } from './autopilot.js';
+import { createCamPip } from './campip.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
 import { createAisView } from './aisview.js';
@@ -81,7 +82,11 @@ initOnScreenKeyboard();
 
 // ---------- Dock / app ----------
 let routesView = null, anchorView = null, boatsView = null, aisView = null, pilotWin = null;
-const camerasView = createCamerasView(document.querySelector('.view-cameras'));
+const camPip = createCamPip({
+  openCameras: (id) => { camerasView.focus(id); openApp('cameras'); },
+  hiddenOn: () => document.querySelector('.view-cameras')?.classList.contains('active'),
+});
+const camerasView = createCamerasView(document.querySelector('.view-cameras'), { onPip: (c) => { camPip.open(c); openApp('nav'); } });
 const pilotView = createPilotView(document.querySelector('.view-pilot'));
 const logbookView = createLogbookView(document.querySelector('.view-logbook'), { coreBase: () => coreBase });
 function openApp(name) {
@@ -96,6 +101,7 @@ function openApp(name) {
   if (name === 'logbook') logbookView.show(); else logbookView.hide();
   if (name === 'pilot') pilotView.show(); else pilotView.hide();
   pilotWin?.refresh();
+  camPip.refresh();
 }
 document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => openApp(b.dataset.app)));
 if (params.get('app')) openApp(params.get('app'));
