@@ -38,6 +38,7 @@ mod polar;
 mod routesim;
 mod rtspauth;
 mod sdnotify;
+mod selector;
 mod setup;
 mod sim;
 mod sources;
@@ -198,6 +199,7 @@ async fn main() {
     meteo::spawn();
     autopilot::init(bus.clone());
     camalarm::spawn(bus.clone());
+    selector::spawn();
     // Simulazione lungo la rotta per le prove al tavolo: sempre spenta all'avvio.
     routesim::spawn(onboard_app.clone());
 
@@ -269,6 +271,7 @@ async fn main() {
         .merge(ais::router())
         .merge(routesim::router(onboard_app.clone()))
         .merge(demo::router())
+        .merge(selector::router())
         .merge(imu::router())
         .merge(io::router())
         .merge(setup::router())

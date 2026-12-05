@@ -224,7 +224,7 @@ function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
   $('#su-logout').hidden = false;
-  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render(); polarPage.render(); fillPilot();
+  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render(); polarPage.render(); fillPilot(); fillSelector();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
   showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
@@ -394,6 +394,26 @@ $('[data-save="polar"]').addEventListener('click', () => {
 });
 
 // Pilota automatico (stessa pagina): comandi permessi o no, pilota finto per le prove
+// Selettore batterie: due uscite M della 8DI8DO (sezione "selector", core/src/selector.rs).
+const SEL_OUTS = ['', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8'];
+const SEL_INS = ['', 'I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7', 'I8'];
+const SEL_OPTS = { engineOut: SEL_OUTS, houseOut: SEL_OUTS, engineIn: SEL_INS, houseIn: SEL_INS };
+function fillSelector() {
+  const v = cfg?.selector || {};
+  $('[data-sel="enabled"]').checked = v.enabled === true;
+  for (const [k, list] of Object.entries(SEL_OPTS)) {
+    $(`[data-sel="${k}"]`).innerHTML = list.map((o) => `<option value="${o}" ${(v[k] || '') === o ? 'selected' : ''}>${o || (k.endsWith('In') ? 'nessuna' : '—')}</option>`).join('');
+  }
+}
+document.querySelectorAll('[data-sel]').forEach((e) => e.addEventListener('change', () => markDirty('selector')));
+$('[data-save="selector"]').addEventListener('click', () => {
+  const v = { enabled: $('[data-sel="enabled"]').checked };
+  for (const k of Object.keys(SEL_OPTS)) v[k] = $(`[data-sel="${k}"]`).value || null;
+  if (v.enabled && (!v.engineOut || !v.houseOut)) return msg('selector', 'Scegli le due uscite', 'bad');
+  if (v.enabled && v.engineOut === v.houseOut) return msg('selector', 'Le due uscite devono essere diverse', 'bad');
+  save('selector', { selector: v });
+});
+
 function fillPilot() { $('[data-ap="commands"]').checked = cfg?.autopilot?.commands === true; }
 $('[data-ap="commands"]').addEventListener('change', () => markDirty('autopilot'));
 $('[data-save="autopilot"]').addEventListener('click', () => save('autopilot', { autopilot: { ...(cfg?.autopilot || {}), commands: $('[data-ap="commands"]').checked } }));

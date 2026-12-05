@@ -200,6 +200,17 @@
                 <p class="muted su-left su-ctl-note">Solo l'amministratore le accende e le spegne da qui. Al timone si vedono solo quelle che metti nel pannello di guida. Prima di spegnere si chiede conferma: un'uscita può alimentare router, switch o altre parti vitali.</p>
                 <div class="su-ctl-grid" id="su-ctl-grid"></div>
               </div>
+              <div class="su-card su-ctl-card" id="su-selector">
+                <div class="su-ctl-head"><span class="su-sub">Selettore batterie</span><span class="su-msg" data-msg="selector"></span><button class="set-btn primary" data-save="selector">Salva</button></div>
+                <p class="muted su-left su-ctl-note">Due uscite della 8DI8DO comandano i teleruttori della batteria motore e della batteria servizi; il selettore del pannello diventa vero. Le due batterie non vengono mai collegate insieme: per cambiare si spegne prima l'una, si aspetta la conferma e poi si accende l'altra. Le due uscite non si comandano più da sole. Se i teleruttori hanno un contatto ausiliario, portalo su un ingresso: il pannello mostra la posizione vera. Il Raspberry va alimentato prima del selettore, con un interruttore manuale di emergenza.</p>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 16px">
+                  <label class="su-check" style="grid-column:1/-1"><input type="checkbox" data-sel="enabled"><span>Usa il selettore comandato</span></label>
+                  <label class="su-field"><span>Teleruttore motore</span><select data-sel="engineOut"></select></label>
+                  <label class="su-field"><span>Teleruttore servizi</span><select data-sel="houseOut"></select></label>
+                  <label class="su-field"><span>Conferma motore (facoltativa)</span><select data-sel="engineIn"></select></label>
+                  <label class="su-field"><span>Conferma servizi (facoltativa)</span><select data-sel="houseIn"></select></label>
+                </div>
+              </div>
             </div>
             <div class="su-io su-inputs" id="su-io-in" hidden>
               <div class="su-card su-inlist" id="su-inlist"></div>

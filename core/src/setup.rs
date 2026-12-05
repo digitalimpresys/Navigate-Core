@@ -22,7 +22,7 @@ const ITER: u32 = 100_000;
 /// La sessione scade dopo 10 minuti senza richieste: ogni uso la rinnova.
 const SESSION: Duration = Duration::from_secs(10 * 60);
 /// Parti della configurazione che le pagine possono salvare (l'account no: ha le sue chiamate).
-const SECTIONS: [&str; 12] = [
+const SECTIONS: [&str; 13] = [
     "boat",
     "arch",
     "panel",
@@ -35,6 +35,7 @@ const SECTIONS: [&str; 12] = [
     "alarms",
     "polar",
     "autopilot",
+    "selector",
 ];
 const MAX_BODY: usize = 128 * 1024;
 
@@ -367,6 +368,11 @@ async fn put_setup(headers: HeaderMap, Json(b): Json<Value>) -> Response {
         }
         if !session_ok(s, &headers) {
             return denied();
+        }
+        if let Some(v) = b.get("selector")
+            && let Err(e) = crate::selector::parse(v)
+        {
+            return bad(&format!("Selettore batterie: {e}"));
         }
         if let Some(p) = b.get("polar")
             && let Err(e) = crate::polar::validate(p)
