@@ -11,6 +11,8 @@ import { createMap, setSimulated } from './map.js';
 import { createRoutesView } from './routes.js';
 import { initOnScreenKeyboard } from './osk.js';
 import { initSafety } from './safety.js';
+import { initAutopilot, createPilotView } from './autopilot.js';
+import { createCamPip } from './campip.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
 import { createAisView } from './aisview.js';
@@ -79,8 +81,13 @@ initKioskExit();
 initOnScreenKeyboard();
 
 // ---------- Dock / app ----------
-let routesView = null, anchorView = null, boatsView = null, aisView = null;
-const camerasView = createCamerasView(document.querySelector('.view-cameras'));
+let routesView = null, anchorView = null, boatsView = null, aisView = null, pilotWin = null;
+const camPip = createCamPip({
+  openCameras: (id) => { camerasView.focus(id); openApp('cameras'); },
+  hiddenOn: () => document.querySelector('.view-cameras')?.classList.contains('active'),
+});
+const camerasView = createCamerasView(document.querySelector('.view-cameras'), { onPip: (c) => { camPip.open(c); openApp('nav'); } });
+const pilotView = createPilotView(document.querySelector('.view-pilot'));
 const logbookView = createLogbookView(document.querySelector('.view-logbook'), { coreBase: () => coreBase });
 function openApp(name) {
   document.querySelectorAll('.dock-btn').forEach((b) => b.classList.toggle('active', b.dataset.app === name));
@@ -92,6 +99,9 @@ function openApp(name) {
   if (name === 'nav') realMap?.redraw();
   if (name === 'cameras') camerasView.show(); else camerasView.hide();
   if (name === 'logbook') logbookView.show(); else logbookView.hide();
+  if (name === 'pilot') pilotView.show(); else pilotView.hide();
+  pilotWin?.refresh();
+  camPip.refresh();
 }
 document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => openApp(b.dataset.app)));
 if (params.get('app')) openApp(params.get('app'));
@@ -198,6 +208,15 @@ const INSTRUMENTS = [
   ['Direzione vento', 'da', () => fmt.bearing(g('wind.twd'))],
   ['Vento apparente', 'nodi', () => fmt.knots(g('wind.aws'))],
   ['Angolo apparente', 'D = dritta · S = sinistra', () => fmt.relShort(g('wind.awa'))],
+  // Prestazioni sulla polare della barca (Setup → Barca), calcolate dal core
+  ['Velocità obiettivo', 'nodi · dalla polare', () => fmt.knots(g('perf.polarSpeed'))],
+  ['Polare', '% della velocità obiettivo', () => fmt.percent(g('perf.polarRatio'))],
+  ['VMG', 'nodi verso il vento (− = sottovento)', () => fmt.knots(g('perf.vmg'))],
+  ['Angolo migliore', () => {
+    const en = lang === 'en', down = Math.abs(g('perf.targetTwa')) > Math.PI / 2, sp = g('perf.targetSpeed');
+    return (down ? (en ? 'downwind' : 'di poppa') : (en ? 'upwind' : 'di bolina')) + (Number.isFinite(sp) ? ` · ${fmt.knots(sp)} ${en ? 'knots' : 'nodi'}` : '');
+  },
+    () => fmt.relShort(g('perf.targetTwa'))],
   ['Temp. acqua', '°C', () => { const v = g('env.waterTemp'); return Number.isFinite(v) ? v.toFixed(1) : '—'; }],
   ['Pressione', 'hPa', () => { const v = g('env.pressure'); return Number.isFinite(v) ? (v / 100).toFixed(1) : '—'; }],
 ];
@@ -355,9 +374,11 @@ startDataSource(store.apply, (st) => {
     userdata.start();
     routesView = createRoutesView($('.view-routes:not(.view-anchor)'), { mapEl: $('#rt-map') });
     anchorView = createAnchorView($('.view-anchor'), { mapEl: $('#an-map'), coreBase: () => coreBase });
+    pilotWin = initAutopilot(document.body, { open: () => openApp('pilot'), hiddenOn: () => document.querySelector('.view-pilot')?.classList.contains('active') });
     boatsView = createBoatsView($('.view-boats'), {
       coreBase: () => coreBase,
       onUnread: (n) => { const b = $('#boats-badge'); b.hidden = !n; b.textContent = n; },
+      onOpen: () => openApp('boats'),
     });
     aisView = createAisView($('.view-ais'), { onCount: (n) => { const b = $('#ais-badge'); b.hidden = !n; b.textContent = n; } });
     trafficDock();
@@ -373,7 +394,7 @@ function showMob(mob) {
   if (!mob || !Number.isFinite(mob.lat)) return;
   if (realOn) realMap.center(mob.lat, mob.lon);
 }
-const safety = initSafety({ showMob, openApp });
+const safety = initSafety({ showMob, openApp, camAlarm: (a) => camPip.alarm(a) });
 // Arrivati da un'altra pagina con "Mostra" o dopo un MOB: si centra appena arriva il punto.
 if (location.hash === '#mob') {
   openApp('nav');

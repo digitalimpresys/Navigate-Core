@@ -57,7 +57,22 @@
 /* ---------- A) Barca ---------- */
 .su-form { padding: 18px 20px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 16px; align-content: start; }
 .su-span2 { grid-column: span 2; }
+.su-span4 { grid-column: 1 / -1; }
+.su-pilot .su-note { margin: 0; }
 .su-form > .set-btn { grid-column: 1 / -1; justify-self: start; }
+.su-polar { padding: 18px 20px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 20px; align-items: start; }
+.su-polar .sp-side { display: grid; gap: 12px; min-width: 0; }
+.su-polar .su-note { margin: 0; }
+.sp-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.sp-row[hidden], .sp-file[hidden] { display: none; }
+.sp-file { display: grid; gap: 10px; }
+.sp-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.sp-import { display: inline-flex; align-items: center; cursor: pointer; }
+.sp-text { width: 100%; box-sizing: border-box; height: 170px; font: 13px/1.35 ui-monospace, monospace; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); resize: vertical; }
+.sp-sum { margin: 0; line-height: 1.45; color: var(--text-2); }
+.sp-sum.bad { color: var(--bad, #ef5350); }
+.sp-cv { width: 100%; height: 340px; display: block; }
+@media (max-width: 1100px) { .su-polar { grid-template-columns: 1fr; } .sp-cv { height: 280px; } }
 .su-boat-fig { width: min(520px, 100%); justify-self: center; margin-top: 6px; overflow: visible; }
 .sbf-water { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 6; opacity: 0.6; }
 .sbf-hull { fill: var(--panel-2); stroke: var(--text-2); stroke-width: 2; stroke-linejoin: round; }

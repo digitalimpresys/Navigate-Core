@@ -182,6 +182,40 @@ pub fn decode(pgn: u32, d: &[u8]) -> Option<Updates> {
                 out.push(("nav.roll", json!(v * 1e-4)));
             }
         }
+        // Pilota Raymarine (SeaTalk ng, anche dal convertitore SeaTalk 1): PGN proprietari
+        // del costruttore 1851, settore marino 4. Solo lettura: modo, rotta impostata, prua.
+        65379 | 65360 | 65359 => {
+            let id = u16::from_le_bytes([*d.first()?, *d.get(1)?]);
+            if id & 0x7ff != 1851 || id >> 13 != 4 {
+                return Some(out);
+            }
+            match pgn {
+                65379 => {
+                    let mode = match u16::from_le_bytes([*d.get(2)?, *d.get(3)?]) {
+                        0 => "standby",
+                        64 => "auto",
+                        256 => "vane",
+                        384 | 385 => "track",
+                        _ => return Some(out),
+                    };
+                    out.push(("autopilot.mode", json!(mode)));
+                }
+                _ => {
+                    // Prima la magnetica (quella della bussola del pilota), poi la vera.
+                    let v = u16_at(d, 5)
+                        .or_else(|| u16_at(d, 3))
+                        .map(|v| norm(v * 1e-4));
+                    let path = if pgn == 65360 {
+                        "autopilot.course"
+                    } else {
+                        "autopilot.heading"
+                    };
+                    if let Some(v) = v {
+                        out.push((path, json!(v)));
+                    }
+                }
+            }
+        }
         // Angolo di barra
         127245 => {
             if let Some(v) = i16_at(d, 4) {
@@ -368,6 +402,28 @@ mod tests {
         d[4..18].copy_from_slice(b"ST60 Wind     ");
         assert!(!is_simulator(126996, &d));
         assert!(!is_simulator(126996, &[0; 8]));
+    }
+
+    #[test]
+    fn raymarine_pilot() {
+        // 1851 | 4 << 13 = 0x873b
+        let u = decode(65379, &[0x3b, 0x87, 64, 0, 0, 0, 0xff, 0xff]).unwrap();
+        assert_eq!(u[0], ("autopilot.mode", json!("auto")));
+        let u = decode(65379, &[0x3b, 0x87, 0, 0, 0, 0, 0xff, 0xff]).unwrap();
+        assert_eq!(u[0], ("autopilot.mode", json!("standby")));
+        // rotta impostata: magnetica 1.5708 rad (0x3d5c ≈ 1.5708 → 15708)
+        let u = decode(65360, &[0x3b, 0x87, 1, 0xff, 0xff, 0x5c, 0x3d, 0xff]).unwrap();
+        assert_eq!(u[0].0, "autopilot.course");
+        assert!((u[0].1.as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-3, "rotta");
+        // solo la vera
+        let u = decode(65359, &[0x3b, 0x87, 1, 0x5c, 0x3d, 0xff, 0xff, 0xff]).unwrap();
+        assert_eq!(u[0].0, "autopilot.heading");
+        // altro costruttore: niente
+        assert!(
+            decode(65379, &[0x01, 0x80, 64, 0, 0, 0, 0xff, 0xff])
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@ import { t } from './i18n.js';
 
 const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-export function createCamerasView(root) {
+export function createCamerasView(root, { onPip } = {}) {
   const grid = root.querySelector('.cam-grid');
   let cams = [], big = null, on = false, timer = null;
 
@@ -40,6 +40,7 @@ export function createCamerasView(root) {
         <span class="cam-det"></span>
         <div class="cam-tools${c.ptz ? ' with-cone' : ''}">
           ${c.detect ? `<button class="cam-tool ${opt.boxes ? 'on' : ''}" data-tool="boxes">${esc(t('Riconoscimento'))}</button>` : ''}
+          ${onPip ? `<button class="cam-tool" data-tool="pip">${esc(t('Finestrella'))}</button>` : ''}
           <button class="cam-tool ${opt.night ? 'on' : ''}" data-tool="night">${esc(t('Vista notte'))}</button>
           <button class="cam-tool rec ${c.recording ? 'on' : ''}" data-tool="rec">${esc(recText(c))}</button>
         </div>
@@ -106,6 +107,7 @@ export function createCamerasView(root) {
       for (const x of grid.querySelectorAll('.cam[data-id]')) drawBoxes(x);
       return;
     }
+    if (k === 'pip' && c) { onPip?.(c); return; }
     if (k === 'rec' && c) {
       try {
         const r = await fetch(`/api/v1/cameras/${encodeURIComponent(id)}/record`, ptzBody({ on: !c.recording }));
@@ -310,6 +312,8 @@ export function createCamerasView(root) {
     big = big ? null : el.dataset.id; stopAll(); render();
   });
   return {
+    // apre la pagina con quella telecamera già grande (dalla finestrella)
+    focus(id) { big = id || null; if (on) { stopAll(); render(); } },
     async show() { on = true; noVideo.clear(); await load(); if (on) { render(); clearTimeout(timer); timer = setTimeout(poll, 5000); } },
     hide() { on = false; holdStop(); clearTimeout(timer); clearTimeout(objTimer); stopAll(); presetsShown.clear(); objs.clear(); grid.innerHTML = ''; },
   };

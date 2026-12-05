@@ -10,6 +10,7 @@
 
 import { LOCALE, lang, keep as keepText } from './i18n.js';
 import { choose, confirmBox, notice } from './dialogs.js';
+import { makeDraggable } from './drag.js';
 
 const D2R = Math.PI / 180;
 const SILENCE_MS = 120000;
@@ -113,7 +114,7 @@ export function initSafety(opts = {}) {
         <button class="set-btn" data-alarm="mute-all">Tacita tutti</button><button class="set-btn primary" data-alarm="close">Chiudi</button></div>
       <div class="ap-list"></div>
       <p class="ap-empty muted">Nessun allarme in corso.</p>
-      <p class="muted-s ap-note">Tacita: niente suono finché l'allarme dura. Standby: niente suono per 10 minuti, poi torna nella barra e suona. Elimina: lo toglie anche da qui finché la causa non finisce (se ritorna, suona di nuovo). L'uomo a mare ha i suoi pulsanti. Valgono solo su questo schermo.</p>
+      <p class="muted-s ap-note">Tacita: niente suono finché l'allarme dura. Standby: niente suono per 10 minuti, poi torna nella barra e suona. Elimina: lo toglie anche da qui per 2 minuti; se la causa c'è ancora torna nella barra e suona. L'uomo a mare ha i suoi pulsanti. Valgono solo su questo schermo.</p>
     </div>`;
   document.body.appendChild(panel);
   const openPanel = (on) => { panel.hidden = !on; render(); };
@@ -173,7 +174,11 @@ export function initSafety(opts = {}) {
   // ---------- Allarmi ----------
   const silenced = {}, lastSound = {}, seen = {};
   const arrivalSeen = new Set();   // avvisi di arrivo chiusi su questo schermo
-  const acked = new Set();         // allarmi "eliminati" su questo schermo (finché durano)
+  // Elimina: l'allarme sparisce da questo schermo per ACK_MS; se la causa c'è ancora torna e suona
+  // (scelta di Gianni, 5 dic 2026: prima restava via finché la causa non finiva).
+  const ACK_MS = 2 * 60 * 1000;
+  const acked = new Map();         // id → fino a quando è "eliminato" su questo schermo
+  const isAcked = (id) => (acked.get(id) || 0) > Date.now();
   const visto = new Set();         // "Visto": fuori dalla barra, restano nella pagina Allarmi
   const standby = {};              // id → fino a quando (poi tornano nella barra)
   // Tacita, Visto, Standby ed Elimina restano anche cambiando pagina (stesso schermo): si
@@ -182,14 +187,14 @@ export function initSafety(opts = {}) {
   try {
     const u = JSON.parse(localStorage.getItem(UI_KEY) || '{}');
     Object.assign(silenced, u.silenced || {}); Object.assign(standby, u.standby || {});
-    for (const id of u.acked || []) acked.add(id);
+    if (u.acked && !Array.isArray(u.acked)) for (const [id, t] of Object.entries(u.acked)) acked.set(id, t);
     for (const id of u.visto || []) visto.add(id);
     uiSaved = JSON.stringify(u);
   } catch { /* niente di salvato */ }
   function saveUi() {
     const now = Date.now();
     const sil = Object.fromEntries(Object.entries(silenced).filter(([, t]) => t > now));
-    const txt = JSON.stringify({ silenced: sil, standby, acked: [...acked], visto: [...visto] });
+    const txt = JSON.stringify({ silenced: sil, standby, acked: Object.fromEntries(acked), visto: [...visto] });
     if (txt === uiSaved) return;
     uiSaved = txt;
     try { localStorage.setItem(UI_KEY, txt); } catch { /* il browser non salva: vale solo per questa pagina */ }
@@ -477,11 +482,12 @@ export function initSafety(opts = {}) {
         ['ack', 'Elimina']];
       a.barBtns = [...extra.slice(0, 1), ['seen', 'Visto']];
     }
-    const vis = list.filter((a) => a.id !== 'sound' && !acked.has(a.id));
+    for (const [id, t] of acked) if (t <= Date.now()) { acked.delete(id); visto.delete(id); }
+    const vis = list.filter((a) => a.id !== 'sound' && !isAcked(a.id));
     lastList = vis;
     // Nella pagina una riga sola, la più urgente. MOB resta sempre; le altre finché non si tocca
     // "Visto" (o sono tacitate o in standby).
-    const inBar = (a) => a.id !== 'sound' && !acked.has(a.id) && (a.level === 'mob' || (!visto.has(a.id) && !(silenced[a.id] > now)));
+    const inBar = (a) => a.id !== 'sound' && !isAcked(a.id) && (a.level === 'mob' || (!visto.has(a.id) && !(silenced[a.id] > now)));
     const top = list.find(inBar);
     const n = vis.length;
     const more = n > 1 ? ` <span class="alarm-muted">· altri ${n - 1} nella pagina Allarmi</span>` : '';
@@ -504,7 +510,7 @@ export function initSafety(opts = {}) {
     document.body.classList.toggle('mob-active', list.some((a) => a.id.startsWith('mobx-')));
     for (const a of list) {
       const s = SOUNDS[a.sound || a.id];
-      if (!s || acked.has(a.id)) continue;
+      if (!s || isAcked(a.id)) continue;
       if (!seen[a.id]) { seen[a.id] = true; lastSound[a.id] = 0; }
       if (silenced[a.id] > now || now - (lastSound[a.id] || 0) < s.every) continue;
       lastSound[a.id] = now;
@@ -516,7 +522,8 @@ export function initSafety(opts = {}) {
     for (const id of Object.keys(seen)) if (!list.some((a) => a.id === id)) { delete seen[id]; if (known) delete silenced[id]; }
     if (known) for (const id of Object.keys(silenced)) if (!list.some((a) => a.id === id)) delete silenced[id];
     if (known) {
-      for (const set of [acked, visto]) for (const id of set) if (!list.some((a) => a.id === id)) set.delete(id);
+      for (const id of visto) if (!list.some((a) => a.id === id)) visto.delete(id);
+      for (const id of acked.keys()) if (!list.some((a) => a.id === id)) acked.delete(id);
       for (const id of Object.keys(standby)) if (!list.some((a) => a.id === id)) delete standby[id];
     }
     saveUi();
@@ -556,40 +563,46 @@ export function initSafety(opts = {}) {
   // ---------- Telecamera verso l'allarme (alarm.camera, dal core) ----------
   // Il core ha girato una telecamera verso l'allarme: riquadro col video e "Tacita" (per tutti gli
   // schermi: la telecamera torna dov'era). L'allarme vero resta nella barra, col suo suono.
+  // Finestrella come quella del pilota: si sposta dalla testata (js/drag.js) e si chiude con la ✕.
+  // Chiusa, resta chiusa su questo schermo per quell'allarme; la telecamera resta girata finché
+  // l'allarme non finisce (o qualcuno la gira a mano). "Telecamere" apre la pagina grande.
   let pop = null, popKey = '';
+  const popClosed = new Set();
+  function camSub(a) {
+    const side = (b) => (b == null ? '' : b < 5 || b > 355 ? 'a prua' : b < 175 ? 'a dritta' : b <= 185 ? 'a poppa' : 'a sinistra');
+    const b = a.bearing == null ? null : ((Math.round(a.bearing) % 360) + 360) % 360;
+    return `${a.cam.name}: ${b == null ? 'direzione non nota (manca prua o posizione)'
+      : !a.cam.reachable ? `${String(b).padStart(3, '0')}° ${side(b)}, fuori campo della telecamera`
+      : !a.cam.auto ? 'girata a mano' : `girata a ${String(b).padStart(3, '0')}° ${side(b)}`}`;
+  }
   function camPop() {
     const a = vals['alarm.camera'];
-    const show = a && a.cam && a.key && !offline();
+    const show = a && a.cam && a.key && !offline() && !popClosed.has(a.key);
+    // Nella plancia l'allarme va nella finestrella telecamera (js/campip.js): una sola finestra.
+    if (opts.camAlarm) { opts.camAlarm(show ? { key: a.key, cam: a.cam, title: `${a.title}${a.text ? ` · ${a.text}` : ''}`, sub: camSub(a) } : null); return; }
     if (!show) { if (pop) { pop.querySelector('img').src = ''; pop.remove(); pop = null; popKey = ''; } return; }
     if (!pop) {
       pop = document.createElement('div');
       pop.className = 'cam-alarm-pop';
       pop.setAttribute('role', 'alertdialog');
-      pop.innerHTML = `<div class="cap-head"><b class="cap-title"></b><span class="cap-sub"></span></div>
+      pop.innerHTML = `<div class="cap-head"><span class="pil-grip" aria-hidden="true"></span><div class="cap-txt"><b class="cap-title"></b><span class="cap-sub"></span></div>
+          <button class="pil-open cap-x" type="button" data-cap="close" aria-label="Chiudi"><svg viewBox="0 0 24 24" class="ic"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
         <div class="cap-video"><img alt=""></div>
-        <div class="cap-btns"><button class="set-btn" data-cap="open">Telecamere</button><button class="set-btn primary" data-cap="silence">Tacita</button></div>`;
+        <div class="cap-btns"><button class="set-btn" data-cap="open">Telecamere</button></div>`;
       document.body.appendChild(pop);
-      pop.addEventListener('click', async (e) => {
+      makeDraggable(pop, pop.querySelector('.cap-head'), 'nc.camPopWin').place();
+      pop.addEventListener('click', (e) => {
         const b = e.target.closest('[data-cap]'); if (!b) return;
-        const cur = vals['alarm.camera'];
         if (b.dataset.cap === 'open') { opts.openApp?.('cameras'); return; }
-        b.disabled = true;
-        try {
-          await fetch(`${core ? core.http : ''}/api/v1/camalarm/silence`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: cur?.key }) });
-          vals['alarm.camera'] = null; camPop();
-        } catch { b.disabled = false; }
+        if (b.dataset.cap === 'close') { const cur = vals['alarm.camera']; if (cur?.key) popClosed.add(cur.key); camPop(); }
       });
-      if (!opts.openApp) pop.querySelector('[data-cap="open"]').remove();
+      if (!opts.openApp) pop.querySelector('.cap-btns').remove();
     }
-    const side = (b) => (b == null ? '' : b < 5 || b > 355 ? 'a prua' : b < 175 ? 'a dritta' : b <= 185 ? 'a poppa' : 'a sinistra');
     pop.querySelector('.cap-title').textContent = `${a.title}${a.text ? ` · ${a.text}` : ''}`;
-    pop.querySelector('.cap-sub').textContent = `${a.cam.name}: ${a.bearing == null ? 'direzione non nota (manca prua o posizione)'
-      : !a.cam.reachable ? `${String(a.bearing).padStart(3, '0')}° ${side(a.bearing)}, fuori campo della telecamera`
-      : !a.cam.auto ? 'girata a mano' : `girata a ${String(a.bearing).padStart(3, '0')}° ${side(a.bearing)}`}`;
+    pop.querySelector('.cap-sub').textContent = camSub(a);
     if (popKey !== `${a.key}|${a.cam.id}`) {
       popKey = `${a.key}|${a.cam.id}`;
       pop.querySelector('img').src = `${core ? core.http : ''}/api/v1/cameras/${encodeURIComponent(a.cam.id)}/live`;
-      pop.querySelector('[data-cap="silence"]').disabled = false;
     }
   }
 
@@ -601,7 +614,7 @@ export function initSafety(opts = {}) {
     if (k === 'mute-all') { for (const a of lastList) { if (a.ackable) { silenced[a.id] = FOREVER; delete standby[a.id]; visto.add(a.id); } else silenced[a.id] = Date.now() + SILENCE_MS; } render(); return; }
     if (k === 'open') { openPanel(true); return; }
     const id = b.closest('[data-id]').dataset.id;
-    if (k === 'ack') { acked.add(id); delete standby[id]; render(); return; }
+    if (k === 'ack') { acked.set(id, Date.now() + ACK_MS); visto.add(id); delete standby[id]; delete silenced[id]; lastSound[id] = 0; render(); return; }
     if (k === 'seen') { visto.add(id); openPanel(true); return; }
     if (k === 'tacita') { silenced[id] = FOREVER; delete standby[id]; visto.add(id); render(); return; }
     if (k === 'unmute') { delete silenced[id]; render(); return; }

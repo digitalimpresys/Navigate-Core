@@ -1,6 +1,7 @@
 import { t as tr, LOCALE } from './i18n.js';
 import { notice } from './dialogs.js';
 import { decodeMvt, renderTile } from './vector.js';
+import { laylineInfo, laylinesFor } from './laylines.js';
 // Carta vera: mappe a tasselli (Web Mercator) su canvas, con barca, traccia, waypoint, rotta e
 // barche LoRa vicine. Mappe: "online" (OpenStreetMap, serve internet), "offline" (tasselli
 // z/x/y.jpg serviti dal core in /tiles, dalla cartella dati) o "nessuna" (sfondo semplice).
@@ -339,6 +340,26 @@ export function createMap(container, opts = {}) {
     // Linea verso la destinazione
     const dest = data.wps.find((p) => p.id === data.dest);
     if (dest && data.own) line([data.own, at(dest)], '#ff8a00', 2.5, [6, 6]);
+    // Laylines verso il waypoint (verde il bordo di dritta, rosso quello di sinistra)
+    const li = dest && data.own && Number.isFinite(data.own.lat) ? laylineInfo() : null;
+    if (li) {
+      const q = at(dest), o = data.own;
+      const cl = Math.cos(q.lat * D2R);
+      const dy = (o.lat - q.lat) * 111120, dx = (o.lon - q.lon) * 111120 * cl;
+      const btw = (Math.atan2(-dx, -dy) / D2R + 360) % 360;
+      const ll = laylinesFor(li, btw);
+      const lenM = Math.max(Math.hypot(dx, dy) * 1.6, 1852);
+      const [x0, y0] = proj(q.lat, q.lon);
+      for (const [brg, col, name] of [[ll.starboard, '#3fd07f', tr('dritta')], [ll.port, '#ff5d5d', tr('sinistra')]]) {
+        const la = q.lat + lenM * Math.cos(brg * D2R) / 111120, lo = q.lon + lenM * Math.sin(brg * D2R) / (111120 * cl);
+        const [x1, y1] = proj(la, lo);
+        c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1);
+        c.setLineDash([12, 7]); c.lineWidth = 4.5; c.strokeStyle = 'rgba(0,0,0,.35)'; c.stroke();
+        c.lineWidth = 2.5; c.strokeStyle = col; c.stroke(); c.setLineDash([]);
+        const f = Math.min(0.5, 110 / Math.max(1, Math.hypot(x1 - x0, y1 - y0)));
+        label(`layline ${name}`, x0 + (x1 - x0) * f + 6, y0 + (y1 - y0) * f - 6, col);
+      }
+    }
     // Cerchio di arrivo (0,05 NM, 50 m in simulazione): entrandoci la navigazione passa al waypoint successivo.
     if (dest && data.route.length > 1) {
       const q = at(dest); const [x, y] = proj(q.lat, q.lon);

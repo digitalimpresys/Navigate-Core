@@ -91,3 +91,13 @@ time_scale = 1.0
 # kind = "modbus"
 # connect = "192.168.50.11:502"
 # priority = 3
+
+# Pilota automatico su SeaTalk 1 (Autohelm ST4000): interfaccia che scambia i datagrammi come
+# righe $STALK (schedina firmware/seatalk-bridge o Digital Yacht ST-NMEA ISO). Le altre frasi
+# NMEA che manda vanno al bus come le altre sorgenti. I comandi si accendono in Setup → Barca.
+# [[source]]
+# name = "seatalk"
+# kind = "seatalk"
+# device = "/dev/serial/by-id/usb-..."
+# baud = 4800
+# priority = 3

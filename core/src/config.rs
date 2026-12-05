@@ -111,6 +111,14 @@ pub enum SourceKind {
     /// Scheda relè Modbus TCP (Waveshare Modbus POE ETH Relay 16CH, "modbus16relays"):
     /// `connect = "192.168.50.11:502"`. Pubblica `io.<nome>.do1…16`; il pannello la comanda.
     Modbus { connect: String },
+    /// Interfaccia SeaTalk 1 (pilota automatico e strumenti Raymarine/Autohelm vecchi) che
+    /// scambia i datagrammi come righe `$STALK`: la schedina `firmware/seatalk-bridge` o un
+    /// Digital Yacht ST-NMEA (ISO). `device = "/dev/serial/by-id/..."`, `baud` (4800).
+    Seatalk {
+        device: String,
+        #[serde(default = "default_baud")]
+        baud: u32,
+    },
 }
 
 fn default_can() -> String {
@@ -135,6 +143,7 @@ impl SourceKind {
             SourceKind::Can { interface } => format!("NMEA 2000 {interface}"),
             SourceKind::Io { connect } => format!("scheda I/O {connect}"),
             SourceKind::Modbus { connect } => format!("scheda I/O Modbus {connect}"),
+            SourceKind::Seatalk { device, baud } => format!("SeaTalk {device} @ {baud}"),
         }
     }
 }

@@ -17,6 +17,7 @@ import { initPower, defaultPower } from './setup-power.js';
 import { initMaps, defaultMaps } from './setup-maps.js';
 import { initCameras, defaultCameras } from './setup-cameras.js';
 import { initAlarms } from './setup-alarms.js';
+import { initPolar } from './setup-polar.js';
 import { initSystem } from './setup-system.js';
 
 const $ = (s) => document.querySelector(s);
@@ -112,7 +113,7 @@ let cfg = null;              // ultima lettura di /api/v1/setup
 let arch = clone(DEFAULT_ARCH);
 let panel = defaultPanel();
 let inputNames = {};
-let dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false };
+let dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false, polar: false, autopilot: false };
 let power = null;
 let maps = null;
 let cameras = null;
@@ -139,7 +140,7 @@ async function load() {
   maps.layers = { ...defaultMaps().layers, ...(maps.layers || {}) };
   cameras = cfg.cameras?.list ? clone(cfg.cameras) : defaultCameras();
   camerasPage.setSaved(cfg.cameras?.list);
-  dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false };
+  dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false, polar: false, autopilot: false };
   showMain();
 }
 
@@ -210,7 +211,7 @@ function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
   $('#su-logout').hidden = false;
-  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render();
+  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render(); polarPage.render(); fillPilot();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
   showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
@@ -225,6 +226,7 @@ function showPage(p) {
   if (p === 'maps') mapsPage.refresh();
   if (p === 'traffic') loadTraffic();
   if (p === 'alarms') { alarmsPage.render(); alarmsPage.refresh(); }
+  if (p === 'boat') { polarPage.redraw(); pilotState(); }
   if (p === 'cameras') camerasPage.refresh();
   if (p === 'system') systemPage.refresh();
 }
@@ -241,7 +243,7 @@ async function save(key, body) {
   let r;
   try { r = await api('PUT', '/api/v1/setup', body); } catch { r = null; }
   if (r?.status === 401) return denied();
-  if (!r?.ok) return msg(key, 'NON SALVATO: il core non ha risposto, riprova', 'bad');
+  if (!r?.ok) return msg(key, r?.json?.error ? `NON SALVATO: ${r.json.error}` : 'NON SALVATO: il core non ha risposto, riprova', 'bad');
   Object.assign(cfg, body); cacheSetup(cfg);
   dirty[key] = false;
   msg(key, preview ? '✓ salvato (anteprima: solo in questo schermo)' : '✓ salvato', 'good');
@@ -361,6 +363,41 @@ $('[data-save="boat"]').addEventListener('click', () => {
   if (boat.mmsi && !/^\d{9}$/.test(boat.mmsi)) return msg('boat', 'L\'MMSI ha 9 cifre (o lascialo vuoto)', 'bad');
   save('boat', { boat });
 });
+
+// Polare della barca (stessa pagina)
+const polarPage = initPolar({
+  get: () => cfg?.polar,
+  boat: () => cfg?.boat,
+  dirty: () => markDirty('polar'),
+  msg: (text, cls) => msg('polar', text, cls),
+});
+$('[data-save="polar"]').addEventListener('click', () => {
+  const polar = polarPage.value();
+  if (polar) save('polar', { polar });
+});
+
+// Pilota automatico (stessa pagina): comandi permessi o no, pilota finto per le prove
+function fillPilot() { $('[data-ap="commands"]').checked = cfg?.autopilot?.commands === true; }
+$('[data-ap="commands"]').addEventListener('change', () => markDirty('autopilot'));
+$('[data-save="autopilot"]').addEventListener('click', () => save('autopilot', { autopilot: { ...(cfg?.autopilot || {}), commands: $('[data-ap="commands"]').checked } }));
+let pilotSim = false;
+async function pilotState() {
+  let st = null;
+  if (!preview) { try { const r = await fetch('/api/v1/autopilot', { cache: 'no-store', signal: AbortSignal.timeout(5000) }); st = r.ok ? await r.json() : null; } catch { st = null; } }
+  pilotSim = !!st?.sim;
+  const s = st?.status;
+  $('#ap-state').textContent = !st ? 'Stato del pilota non disponibile (core non raggiungibile).'
+    : s?.linked ? `${st.sim ? 'Pilota finto' : 'Pilota collegato'}: ${String(s.mode).toUpperCase()}, prua ${Math.round(s.heading)}°.`
+      : st.interface ? 'Interfaccia SeaTalk configurata, ma il pilota non si sente: è acceso? È collegato al filo SeaTalk?'
+        : 'Nessuna interfaccia SeaTalk configurata nel core (sorgente kind = "seatalk" in /etc/navigate/core.toml).';
+  $('#ap-sim').textContent = pilotSim ? 'Spegni il pilota finto' : 'Accendi il pilota finto';
+}
+$('#ap-sim').addEventListener('click', async () => {
+  if (preview) return;
+  try { await fetch('/api/v1/autopilot/sim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: !pilotSim }) }); } catch { /* ignorato */ }
+  setTimeout(pilotState, 600);
+});
+setInterval(() => { if (!$('#su-main').hidden && location.hash === '#boat') pilotState(); }, 4000);
 
 // ---------- B) Architettura ----------
 function renderArch() {

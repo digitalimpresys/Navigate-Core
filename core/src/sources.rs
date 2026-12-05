@@ -422,6 +422,9 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
     if matches!(cfg.kind, SourceKind::Io { .. } | SourceKind::Modbus { .. }) {
         IO_BOARDS.lock().unwrap().push(input.clone());
     }
+    if matches!(cfg.kind, SourceKind::Seatalk { .. }) {
+        crate::autopilot::set_link(input.clone());
+    }
     let task = input.clone();
     let kind = cfg.kind.clone();
     tokio::spawn(async move {
@@ -432,6 +435,7 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
             SourceKind::Can { interface } => run_can(task, interface).await,
             SourceKind::Io { connect } => run_io(task, connect).await,
             SourceKind::Modbus { connect } => crate::modbus::run(task, connect).await,
+            SourceKind::Seatalk { device, baud } => run_seatalk(task, device, baud).await,
             SourceKind::Modem { .. } => unreachable!(),
         }
     });
@@ -455,6 +459,41 @@ async fn run_serial(input: Arc<Input>, device: String, baud: u32) {
             Ok(port) => {
                 input.set_connected(true, None);
                 let err = read_lines(port, &input, None).await;
+                input.set_connected(false, Some(format!("{device}: {err}")));
+            }
+            Err(e) => input.set_connected(false, Some(format!("{device}: {e}"))),
+        }
+        tokio::time::sleep(RETRY).await;
+    }
+}
+
+/// Interfaccia SeaTalk 1: righe `$STALK` al pilota (e i tasti verso di lui), il resto NMEA.
+async fn run_seatalk(input: Arc<Input>, device: String, baud: u32) {
+    use tokio_serial::SerialPortBuilderExt;
+    loop {
+        match tokio_serial::new(&device, baud).open_native_async() {
+            Ok(port) => {
+                input.set_connected(true, None);
+                let (rd, mut wr) = tokio::io::split(port);
+                let mut rx = input.open_commands();
+                let writer = tokio::spawn(async move {
+                    while let Some(line) = rx.recv().await {
+                        let out = format!("{line}\r\n");
+                        let w = wr.write_all(out.as_bytes());
+                        match tokio::time::timeout(Duration::from_secs(2), w).await {
+                            Ok(Ok(())) => {}
+                            _ => break,
+                        }
+                    }
+                });
+                let err = read_lines_with(rd, None, |l| {
+                    if !crate::autopilot::on_line(&input, l) {
+                        input.line(l);
+                    }
+                })
+                .await;
+                input.close_commands();
+                writer.abort();
                 input.set_connected(false, Some(format!("{device}: {err}")));
             }
             Err(e) => input.set_connected(false, Some(format!("{device}: {e}"))),

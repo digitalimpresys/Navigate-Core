@@ -486,7 +486,7 @@ sensori 1-Wire per temperature, switch PoE per le telecamere, router 4G/5G.
 - **SQLite in modalità WAL** + filesystem di sistema in sola lettura.
 - **Degrado elegante:** se manca un sensore, la UI lo mostra; il resto continua a funzionare.
 - **Rete:** il core ascolta solo sulla LAN di bordo; accesso remoto solo via VPN (WireGuard).
-- **Nessun comando attivo** (autopilota, relè) senza conferma esplicita sullo schermo.
+- **Nessun comando attivo** (relè) senza conferma esplicita sullo schermo. Pilota automatico: i tasti vanno subito come su un telecomando (scelta di Gianni, 5 dic 2026), ma solo con i comandi accesi nel Setup e il pilota collegato; la virata va tenuta premuta 1 s.
 - Navigate Core è un **ausilio alla navigazione**: non sostituisce le carte ufficiali né la
   guardia.
 
@@ -531,7 +531,7 @@ navigate-core/
 | **5** | Allarmi (fondale, ancora, AIS CPA/TCPA, batteria, GPS perso, arrivo al waypoint), AIS su carta con scheda al tocco; soglie in Setup → Allarmi (`core/src/alarms.rs`) | Allarme ancora funzionante in rada (**chiusa a banco il 4 dic 2026**: campanella e pagina Allarmi con Visto/Tacita/Standby/Elimina, voci nel giornale, AIS e LoRa separati nel dock; prova in rada nella fase 6; vento forte, temperatura motore e sentina rimandati) |
 | **6** | **Prove a bordo e in mare** di tutto quanto fatto nelle fasi 1–5 (decisione di Gianni, 4 dic 2026) | Elenco qui sotto, spuntato in barca |
 | **7** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout (**chiusa a banco il 5 dic 2026**: schermo a 23 s dalla SD, core con cane da guardia, aggiornamenti da GitHub con ritorno automatico, sistema in sola lettura con dati in `/data`, copia su SD/disco USB anche dal Setup, 19 blackout dal disco USB senza danni; da rifare su SSD USB e in barca nella fase 6) |
-| **8** | Integrazioni: autopilota (con conferma), meteo GRIB, polari e laylines | Da definire |
+| **8** | Integrazioni: polare (`core/src/polar.rs`), meteo Open-Meteo e file GRIB nel core (`meteo.rs`, `grib.rs`), laylines, rotta col meteo (isocrone), pilota automatico SeaTalk 1 (`autopilot.rs`) | Strumenti di prestazione e rotta col meteo sullo schermo, pilota comandabile (**chiusa a banco il 5 dic 2026**: polare in Setup → Barca con velocità obiettivo/VMG/%, previsione scaricata da sola sul Pi, GRIB1/GRIB2, laylines, isocrone anche offline; pagina e finestrella Pilota provate col pilota finto, stato anche da NMEA 2000 Raymarine. Restano: interfaccia comandi verso l'ST4000 da scegliere dopo l'adattatore Raymarine, modo Track, prova in mare nella fase 6) |
 
 Le fasi 1–5 si chiudono a banco: con simulatori (NMEA 0183, NMEA 2000, AIS, schede finte) e con
 l'hardware disponibile in casa. Tutte le prove in barca e in mare sono raccolte nella fase 6:
@@ -547,3 +547,5 @@ l'hardware disponibile in casa. Tutte le prove in barca e in mare sono raccolte 
 - Allarme ancora in rada e allarmi di fondale, batteria, GPS perso, arrivo al waypoint e AIS (fase 5).
 - Avvio del Raspberry con l'impianto di bordo (accensione, spegnimento, blackout); la versione
   definitiva del kiosk (fase 7, sistema protetto su SSD USB) si riprova in barca.
+- Pilota automatico ST4000 collegato davvero (stato e comandi), laylines e rotta col meteo in
+  navigazione (fase 8).
