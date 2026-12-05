@@ -223,6 +223,8 @@ pulisci() {
   for s in "${FERMATI[@]:-}"; do [ -n "$s" ] && systemctl start "$s"; done; FERMATI=()
   sync; umount -R "$T" 2>/dev/null || true; rmdir "$T" 2>/dev/null || true
   [ -n "$IMG" ] && losetup -d "$DEV" 2>/dev/null || true
+  # immagine a metà: via, occupa decine di GB
+  [ -n "$IMG" ] && [ -z "${TIENI_RAW:-}" ] && rm -f "${IMG%.gz}" || true
 }
 trap pulisci EXIT
 LIBERO=$(( $(df -B1 --output=avail "$T/data" | tail -1) ))
@@ -302,7 +304,7 @@ echo "cmdline.txt: $(cat "$C")"
 sync
 
 if [ -n "$IMG" ]; then
-  pulisci; trap - EXIT
+  TIENI_RAW=1; pulisci; trap - EXIT
   say "Compressione dell'immagine"
   command -v pigz >/dev/null || apt-get install -y pigz >/dev/null 2>&1 || true
   if command -v pigz >/dev/null; then pigz -1 -c "$RAW" > "$IMG.tmp"; else gzip -1 -c "$RAW" > "$IMG.tmp"; fi
