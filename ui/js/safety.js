@@ -10,6 +10,7 @@
 
 import { LOCALE, lang, keep as keepText } from './i18n.js';
 import { choose, confirmBox, notice } from './dialogs.js';
+import { makeDraggable } from './drag.js';
 
 const D2R = Math.PI / 180;
 const SILENCE_MS = 120000;
@@ -569,6 +570,7 @@ export function initSafety(opts = {}) {
         <div class="cap-video"><img alt=""></div>
         <div class="cap-btns"><button class="set-btn" data-cap="open">Telecamere</button><button class="set-btn primary" data-cap="silence">Tacita</button></div>`;
       document.body.appendChild(pop);
+      makeDraggable(pop, pop.querySelector('.cap-head'), 'nc.camPopWin').place();
       pop.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-cap]'); if (!b) return;
         const cur = vals['alarm.camera'];

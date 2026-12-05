@@ -297,7 +297,22 @@ button { font: inherit; color: inherit; cursor: pointer; }
   min-width: 300px;
 }
 /* Pilota automatico (js/autopilot.js) */
-.pil-card { position: absolute; right: 14px; bottom: 14px; border-radius: 20px; padding: 12px 14px; width: 300px; display: grid; gap: 8px; }
+.pil-card { position: fixed; right: 24px; bottom: 110px; z-index: 40; border-radius: 20px; padding: 10px 14px 12px; width: 300px; display: grid; gap: 8px; box-shadow: var(--shadow); }
+.pil-body { display: grid; gap: 8px; }
+.drag-handle { touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.dragging { opacity: .92; }
+.dragging .drag-handle { cursor: grabbing; }
+.pil-drag { gap: 8px; }
+.pil-grip { width: 6px; height: 22px; border-left: 2px dotted var(--text-3); border-right: 2px dotted var(--text-3); flex: none; }
+.pil-tools { margin-left: auto; display: flex; gap: 6px; }
+.pil-tools .pil-open { margin-left: 0; }
+.pil-mini-v { display: none; font-size: 20px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.pil-win.mini { width: auto; padding: 8px 10px; border-radius: 18px; }
+.pil-win.mini .pil-body, .pil-win.mini .pil-title, .pil-win.mini .pil-sim { display: none; }
+.pil-win.mini .pil-mini-v { display: inline; }
+.pil-ic-max, .pil-win.mini .pil-ic-min { display: none; }
+.pil-win.mini .pil-ic-max { display: block; }
+.pil-win.mini.alarm { box-shadow: 0 0 0 3px var(--bad), var(--shadow); }
 .pil-card[hidden] { display: none; }
 .pil-head { display: flex; align-items: center; gap: 10px; }
 .pil-title { font-size: 12px; letter-spacing: .1em; color: var(--text-3); font-weight: 600; text-transform: uppercase; }
@@ -315,7 +330,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pil-row .set-btn:disabled { opacity: .4; }
 .pil-msg { font-size: 13px; color: var(--text-2); min-height: 1em; }
 .pil-msg:empty { display: none; }
-.pil-open { margin-left: auto; width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); display: grid; place-items: center; }
+.pil-open { margin-left: auto; width: 40px; flex: none; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); display: grid; place-items: center; }
 .pil-open .ic { width: 20px; height: 20px; }
 
 /* Pagina Pilota (tablet al timone) */
@@ -615,7 +630,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .statusbar { grid-template-columns: 1fr auto; }
   #sb-temp, .chip-mock { display: none; }
   .wp-card { min-width: 0; right: 14px; }
-  .pil-card { top: 70px; bottom: auto; left: 14px; right: auto; }
+  .pil-card { bottom: 96px; right: 14px; }
 }
 
 /* ---------- Tastiera a schermo ---------- */
@@ -920,7 +935,8 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 /* Telecamera verso l'allarme */
 .cam-alarm-pop { position: fixed; right: 16px; bottom: 96px; z-index: 900; width: min(480px, calc(100vw - 32px)); border-radius: 18px; overflow: hidden;
   background: #0b1118; border: 2px solid #ff4b4b; box-shadow: 0 12px 40px rgba(0,0,0,.55); color: #e8eef5; }
-.cap-head { padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; background: rgba(255,75,75,.15); }
+.cap-head { padding: 10px 14px 10px 30px; position: relative; display: flex; flex-direction: column; gap: 2px; background: rgba(255,75,75,.15); }
+.cap-head::before { content: ''; position: absolute; left: 12px; top: 50%; width: 6px; height: 22px; margin-top: -11px; border-left: 2px dotted #cfe0f0; border-right: 2px dotted #cfe0f0; opacity: .7; }
 .cap-title { font-size: 15px; letter-spacing: .02em; }
 .cap-sub { font-size: 13px; color: #cfe0f0; }
 .cap-video { aspect-ratio: 16 / 9; background: #000; }

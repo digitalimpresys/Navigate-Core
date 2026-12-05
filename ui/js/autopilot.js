@@ -8,6 +8,7 @@
 import * as store from './store.js';
 import { lang } from './i18n.js';
 import { confirmBox, notice } from './dialogs.js';
+import { makeDraggable } from './drag.js';
 
 const L = (it, en) => (lang === 'en' ? en : it);
 const D = 180 / Math.PI;
@@ -113,14 +114,20 @@ function wire(el) {
 }
 function paintButtons(el) { el.querySelectorAll('[data-cmd]').forEach((b) => { b.disabled = !enabled(b.dataset.cmd); }); }
 
-// ---------- Riquadro sulla carta di Navigazione ----------
-export function initAutopilot(host, { open } = {}) {
+// ---------- Finestrella Pilota (in tutte le pagine, si sposta col dito) ----------
+// Si trascina dalla testata; il tasto "–" la riduce a una pastiglia (modo e prua) che si
+// riapre con un tocco; il tasto con le frecce apre la pagina Pilota. Posizione e stato si
+// ricordano per schermo (localStorage nc.pilotWin, js/drag.js). Nella pagina Pilota si nasconde.
+export function initAutopilot(host, { open, hiddenOn } = {}) {
   start();
   const el = document.createElement('div');
-  el.className = 'glass pil-card';
+  el.className = 'glass pil-card pil-win';
   el.hidden = true;
-  el.innerHTML = `<div class="pil-head"><span class="pil-title">${L('Pilota', 'Autopilot')}</span><b class="pil-mode">—</b><span class="pil-sim" hidden>${L('finto', 'simulated')}</span>
-      ${open ? `<button class="pil-open" type="button" aria-label="${L('Apri la pagina Pilota', 'Open the Autopilot page')}"><svg viewBox="0 0 24 24" class="ic"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button>` : ''}</div>
+  el.innerHTML = `<div class="pil-head pil-drag"><span class="pil-grip" aria-hidden="true"></span><span class="pil-title">${L('Pilota', 'Autopilot')}</span><b class="pil-mode">—</b><span class="pil-sim" hidden>${L('finto', 'simulated')}</span>
+      <span class="pil-mini-v" data-p="mini"></span>
+      <span class="pil-tools">${open ? `<button class="pil-open" type="button" data-act="open" aria-label="${L('Apri la pagina Pilota', 'Open the Autopilot page')}"><svg viewBox="0 0 24 24" class="ic"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button>` : ''}
+      <button class="pil-open" type="button" data-act="min" aria-label="${L('Riduci', 'Minimise')}"><svg viewBox="0 0 24 24" class="ic pil-ic-min"><path d="M5 12h14"/></svg><svg viewBox="0 0 24 24" class="ic pil-ic-max"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button></span></div>
+    <div class="pil-body">
     <div class="pil-vals"><div><span class="k">${L('ROTTA', 'COURSE')}</span><span class="v" data-p="course">—</span></div>
       <div><span class="k">${L('PRUA', 'HEADING')}</span><span class="v" data-p="heading">—</span></div>
       <div><span class="k">${L('TIMONE', 'RUDDER')}</span><span class="v" data-p="rudder">—</span></div></div>
@@ -128,28 +135,46 @@ export function initAutopilot(host, { open } = {}) {
     <div class="pil-row"><button class="set-btn" data-cmd="standby">Standby</button><button class="set-btn primary" data-cmd="auto">Auto</button></div>
     <div class="pil-row pil-steer"><button class="set-btn" data-cmd="-10">−10</button><button class="set-btn" data-cmd="-1">−1</button><button class="set-btn" data-cmd="+1">+1</button><button class="set-btn" data-cmd="+10">+10</button></div>
     <div class="pil-row"><button class="set-btn" data-cmd="tack-port">◀ ${L('Virata', 'Tack')}</button><button class="set-btn" data-cmd="tack-starboard">${L('Virata', 'Tack')} ▶</button></div>
-    <div class="pil-msg"></div>`;
+    <div class="pil-msg"></div></div>`;
   host.appendChild(el);
   const $ = (s) => el.querySelector(s);
-  if (open) $('.pil-open').addEventListener('click', open);
   wire(el);
+  const win = makeDraggable(el, $('.pil-drag'), 'nc.pilotWin', { onTap: () => { if (el.classList.contains('mini')) setMini(false); } });
+  el.classList.toggle('mini', !!win.get('min'));
+  function setMini(on) {
+    win.set('min', on);
+    el.classList.toggle('mini', on);
+    win.place();
+  }
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    if (b.dataset.act === 'open') open?.();
+    if (b.dataset.act === 'min') setMini(!el.classList.contains('mini'));
+  });
 
   pilot.views.add(() => {
-    el.hidden = !present();
+    const was = el.hidden;
+    el.hidden = !present() || !!hiddenOn?.();
     if (el.hidden) return;
+    if (was) win.place();
     const mode = store.get('autopilot.mode');
     $('.pil-mode').textContent = modeLabel(mode);
     $('.pil-mode').className = `pil-mode${modeOn(mode) ? ' on' : ''}`;
-    $('.pil-sim').hidden = !pilot.info.sim;
-    $('[data-p="course"]').textContent = mode === 'standby' ? '—' : deg(store.get('autopilot.course'));
+    $('.pil-sim').hidden = !pilot.info?.sim;
+    const crs = mode === 'standby' ? '—' : deg(store.get('autopilot.course'));
+    $('[data-p="course"]').textContent = crs;
     $('[data-p="heading"]').textContent = deg(store.get('autopilot.heading'));
+    $('[data-p="mini"]').textContent = mode === 'standby' || crs === '—' ? deg(store.get('autopilot.heading')) : crs;
     $('[data-p="rudder"]').textContent = rudderText(rudder());
     const al = alarmText();
     $('.pil-alarm').hidden = !al;
     $('.pil-alarm').textContent = al;
+    el.classList.toggle('alarm', !!al);
     paintButtons(el);
     $('.pil-msg').textContent = hint();
   });
+  return { refresh };
 }
 
 // ---------- Pagina Pilota (tablet al timone) ----------

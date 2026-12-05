@@ -80,7 +80,7 @@ initKioskExit();
 initOnScreenKeyboard();
 
 // ---------- Dock / app ----------
-let routesView = null, anchorView = null, boatsView = null, aisView = null;
+let routesView = null, anchorView = null, boatsView = null, aisView = null, pilotWin = null;
 const camerasView = createCamerasView(document.querySelector('.view-cameras'));
 const pilotView = createPilotView(document.querySelector('.view-pilot'));
 const logbookView = createLogbookView(document.querySelector('.view-logbook'), { coreBase: () => coreBase });
@@ -95,6 +95,7 @@ function openApp(name) {
   if (name === 'cameras') camerasView.show(); else camerasView.hide();
   if (name === 'logbook') logbookView.show(); else logbookView.hide();
   if (name === 'pilot') pilotView.show(); else pilotView.hide();
+  pilotWin?.refresh();
 }
 document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => openApp(b.dataset.app)));
 if (params.get('app')) openApp(params.get('app'));
@@ -367,7 +368,7 @@ startDataSource(store.apply, (st) => {
     userdata.start();
     routesView = createRoutesView($('.view-routes:not(.view-anchor)'), { mapEl: $('#rt-map') });
     anchorView = createAnchorView($('.view-anchor'), { mapEl: $('#an-map'), coreBase: () => coreBase });
-    initAutopilot($('.view-nav .map-panel'), { open: () => openApp('pilot') });
+    pilotWin = initAutopilot(document.body, { open: () => openApp('pilot'), hiddenOn: () => document.querySelector('.view-pilot')?.classList.contains('active') });
     boatsView = createBoatsView($('.view-boats'), {
       coreBase: () => coreBase,
       onUnread: (n) => { const b = $('#boats-badge'); b.hidden = !n; b.textContent = n; },
