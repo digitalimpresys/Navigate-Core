@@ -1,0 +1,12 @@
+[Unit]
+Description=Navigate Core - allarga la partizione dati alla prima accensione
+ConditionPathExists=/data/.espandi
+RequiresMountsFor=/data
+Before=navigate-core.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/navigate-espandi-dati
+
+[Install]
+WantedBy=multi-user.target

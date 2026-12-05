@@ -354,3 +354,11 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 .al-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .al-card .su-field { max-width: 260px; }
 .al-row .su-field { max-width: none; }
+
+/* Setup → Sistema */
+.sy-row { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+.sy-row > span:first-child { color: var(--text-2); }
+.sy-btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+#sy-update p, #sy-backup p { text-align: left; margin: 10px 0 0; }
+.sy-disk { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+.sy-disk > span { flex: 1; }

@@ -1,4 +1,5 @@
 // Uscita dal kiosk al desktop del Raspberry, senza tastiera:
+import "./version-watch.js";
 // - pulsante "Esci al desktop" in Plancia > Impostazioni
 // - pressione lunga (1,5 s) sul logo Navigate in alto a sinistra, da qualsiasi pagina
 // Il comando va al server locale, che fa chiudere Chromium allo script del kiosk.

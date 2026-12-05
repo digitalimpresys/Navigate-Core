@@ -1,0 +1,8 @@
+[Unit]
+Description=Navigate Core - aggiornamento chiesto dal Setup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/navigate-aggiorna --richiesta /run/navigate/aggiorna-richiesta
+# Il download può durare: nessun limite di tempo stretto.
+TimeoutStartSec=20min

@@ -43,6 +43,24 @@ fi
 echo "Chromium: $CHROMIUM"
 
 # --- 2. Interfaccia e servizio web ----------------------------------------
+# Con gli aggiornamenti della fase 7 /opt/navigate-core è un collegamento alla versione in uso
+# (/var/lib/navigate-app/attuale): l'installazione da sorgente diventa una versione a sé,
+# "locale-<commit>", e quella di prima resta come "precedente" (navigate-aggiorna --indietro).
+APPROOT=/var/lib/navigate-app
+if [ -L "$PREFIX" ]; then
+  LOCALE="locale-$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || echo x)"
+  ORA="$(basename "$(readlink "$APPROOT/attuale")")"
+  if [ "$ORA" != "$LOCALE" ]; then
+    say "Nuova versione locale $LOCALE (la $ORA resta come precedente)"
+    sudo rm -rf "$APPROOT/versioni/$LOCALE"
+    sudo cp -a "$APPROOT/versioni/$ORA" "$APPROOT/versioni/$LOCALE"
+    sudo rm -f "$APPROOT/versioni/$LOCALE/.sha256"
+    echo "$LOCALE" | sudo tee "$APPROOT/versioni/$LOCALE/VERSION" >/dev/null
+    sudo ln -sfn "versioni/$ORA" "$APPROOT/precedente.nuovo" && sudo mv -Tf "$APPROOT/precedente.nuovo" "$APPROOT/precedente"
+    sudo ln -sfn "versioni/$LOCALE" "$APPROOT/attuale.nuovo" && sudo mv -Tf "$APPROOT/attuale.nuovo" "$APPROOT/attuale"
+  fi
+fi
+
 say "Copia dell'interfaccia in $PREFIX/ui"
 sudo mkdir -p "$PREFIX"
 sudo rm -rf "$PREFIX/ui.new"
@@ -56,7 +74,14 @@ printf '{"commit":"%s","commitDate":"%s","installed":"%s","localChanges":%s}\n' 
   "$GIT_COMMIT" "$GIT_DATE" "$(date -Iseconds)" "$GIT_DIRTY" | sudo tee "$PREFIX/ui.new/version.json" >/dev/null
 sudo rm -rf "$PREFIX/ui"
 sudo mv "$PREFIX/ui.new" "$PREFIX/ui"
+# Nome della versione per navigate-aggiorna: "locale-…" = installata da sorgente con questo script.
+echo "locale-$GIT_COMMIT" | sudo tee "$PREFIX/VERSION" >/dev/null
 sudo install -m 755 "$HERE/navigate-kiosk.sh" "$PREFIX/navigate-kiosk.sh"
+# Copia di scorta su SD dal Setup (Sistema): lo script viaggia con la versione.
+sudo install -d "$PREFIX/copia"
+sudo install -m 755 -t "$PREFIX/copia" "$HERE/copia-su-sd.sh" "$HERE/navigate-manutenzione.sh" \
+  "$HERE/navigate-aggiorna.sh" "$HERE/navigate-espandi-dati.sh"
+sudo install -m 644 "$HERE/navigate-espandi-dati.service" "$PREFIX/copia/"
 # Se lo script gira già come l'utente del kiosk non serve sudo (con sudo e use_pty
 # l'input in pipe può andare perso e i file risultano vuoti).
 as_user() { if [ "$(id -un)" = "$KIOSK_USER" ]; then "$@"; else sudo -u "$KIOSK_USER" -H "$@"; fi; }
@@ -97,12 +122,53 @@ if [ -e /sys/class/net/can0 ]; then
   sudo systemctl start navigate-can0.service || echo "can0 non si accende: controlla con  ip -details link show can0" >&2
 fi
 
+# Aggiornamenti senza compilare (fase 7): navigate-aggiorna e il controllo all'accensione.
+sudo install -m 755 "$HERE/navigate-aggiorna.sh" /usr/local/sbin/navigate-aggiorna
+for u in navigate-aggiorna-avvio.service navigate-aggiorna.service navigate-aggiorna.path \
+         navigate-copia.service navigate-copia.path; do
+  sudo install -m 644 "$HERE/$u" "/etc/systemd/system/$u"
+done
+sudo systemctl daemon-reload
+sudo systemctl enable navigate-aggiorna-avvio.service
+sudo systemctl enable --now navigate-aggiorna.path
+sudo systemctl enable --now navigate-copia.path
+
+# Registro di sistema che resta dopo un riavvio o un blackout (per capire cosa è successo),
+# al massimo 150 MB.
+if [ ! -d /var/log/journal ]; then
+  sudo mkdir -p /var/log/journal /etc/systemd/journald.conf.d
+  printf '[Journal]\nStorage=persistent\nSystemMaxUse=150M\n' | sudo tee /etc/systemd/journald.conf.d/navigate.conf >/dev/null
+  sudo systemctl restart systemd-journald
+fi
+
+# Modalità dello schermo (fase 7): navigate-kiosk-modo produzione|desktop.
+sudo install -m 755 "$HERE/navigate-kiosk-modo.sh" /usr/local/sbin/navigate-kiosk-modo
+sudo install -m 755 "$HERE/navigate-attendi-schermo.sh" /usr/local/sbin/navigate-attendi-schermo
+sudo install -m 755 "$HERE/navigate-manutenzione.sh" /usr/local/sbin/navigate-manutenzione
+sudo install -D -m 644 -t /usr/local/share/navigate-core \
+  "$HERE/navigate-kiosk.service" "$HERE/navigate-desktop.path" "$HERE/navigate-desktop.service"
+if systemctl is-enabled -q navigate-kiosk.service 2>/dev/null; then
+  # già in produzione: si aggiorna il servizio dello schermo
+  sed "s/@USER@/$KIOSK_USER/" "$HERE/navigate-kiosk.service" | sudo tee /etc/systemd/system/navigate-kiosk.service >/dev/null
+  sudo install -m 644 "$HERE/navigate-desktop.path" "$HERE/navigate-desktop.service" /etc/systemd/system/
+  sudo systemctl daemon-reload
+fi
+
 SUPP_GROUPS="dialout"
 getent group bluetooth >/dev/null && SUPP_GROUPS="dialout bluetooth"
 sed -e "s/@PORT@/$PORT/g" -e "s/@GROUPS@/$SUPP_GROUPS/g" "$HERE/$SERVICE.service" | sudo tee "/etc/systemd/system/$SERVICE.service" >/dev/null
 sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE.service"
 sudo systemctl restart "$SERVICE.service"
+
+# Cane da guardia del Pi: se il sistema intero si blocca (niente risposta per 15 s), il chip del
+# Raspberry lo riavvia da solo. Vale dal prossimo riavvio (o subito con daemon-reexec).
+if [ -e /dev/watchdog ]; then
+  sudo mkdir -p /etc/systemd/system.conf.d
+  printf '[Manager]\nRuntimeWatchdogSec=15s\nRebootWatchdogSec=2min\n' | sudo tee /etc/systemd/system.conf.d/navigate-watchdog.conf >/dev/null
+  sudo systemctl daemon-reexec
+  echo "Cane da guardia del Pi: attivo (15 s)"
+fi
 
 # --- 2c. Riconoscimento oggetti delle telecamere (acceleratore Hailo) -------
 # Solo dove c'è un Hailo (/dev/hailo0) o se chiesto con NAVIGATE_VISION=1. Il software dell'Hailo
@@ -150,20 +216,20 @@ rm -f "$KIOSK_HOME"/.config/autostart/*navigate* 2>/dev/null || true
 if command -v labwc >/dev/null; then
   # Desktop labwc (Raspberry Pi OS da fine 2024)
   as_user mkdir -p "$(dirname "$LABWC")"
-  echo "$LAUNCH &  # navigate-kiosk" >> "$LABWC"
+  echo "$LAUNCH --avvio &  # navigate-kiosk" >> "$LABWC"
   echo "Avvio automatico: labwc ($LABWC)"
 elif [ -f "$WAYFIRE" ]; then
   # Desktop wayfire (Raspberry Pi OS Bookworm prima di fine 2024)
   if grep -q '^\[autostart\]' "$WAYFIRE"; then
-    as_user sed -i "/^\[autostart\]/a navigate_kiosk = $LAUNCH" "$WAYFIRE"
+    as_user sed -i "/^\[autostart\]/a navigate_kiosk = $LAUNCH --avvio" "$WAYFIRE"
   else
-    printf '\n[autostart]\nnavigate_kiosk = %s\n' "$LAUNCH" >> "$WAYFIRE"
+    printf '\n[autostart]\nnavigate_kiosk = %s --avvio\n' "$LAUNCH" >> "$WAYFIRE"
   fi
   echo "Avvio automatico: wayfire ($WAYFIRE)"
 else
   # Desktop X11/LXDE (immagini più vecchie)
   as_user mkdir -p "$(dirname "$LXDE")"
-  echo "@$LAUNCH" >> "$LXDE"
+  echo "@$LAUNCH --avvio" >> "$LXDE"
   echo "Avvio automatico: LXDE ($LXDE)"
 fi
 

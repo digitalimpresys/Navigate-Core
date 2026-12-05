@@ -3,6 +3,7 @@
 //! Legge i sensori (NMEA 0183 da seriale/USB, UDP, TCP), mantiene il bus dati e
 //! lo trasmette all'interfaccia touch via WebSocket. Serve anche i file della UI.
 
+mod aggiorna;
 mod ais;
 mod alarms;
 mod api;
@@ -15,6 +16,7 @@ mod camptz;
 mod camvideo;
 mod camvision;
 mod config;
+mod copia;
 mod derived;
 mod imu;
 mod imupair;
@@ -30,6 +32,7 @@ mod onboard;
 mod pmtiles;
 mod routesim;
 mod rtspauth;
+mod sdnotify;
 mod setup;
 mod sim;
 mod sources;
@@ -257,6 +260,8 @@ async fn main() {
         .merge(imu::router())
         .merge(io::router())
         .merge(setup::router())
+        .merge(aggiorna::router())
+        .merge(copia::router())
         .merge(imupair::router())
         .merge(onboard::router(onboard_app));
 
@@ -272,6 +277,8 @@ async fn main() {
         env!("CARGO_PKG_VERSION"),
         cfg.server.listen
     );
+    // systemd: "pronto" (il kiosk può partire) e cane da guardia.
+    sdnotify::ready(&cfg.server.listen);
     let shutdown = async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("SIGTERM");

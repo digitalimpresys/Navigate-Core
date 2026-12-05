@@ -1,0 +1,13 @@
+[Unit]
+Description=Navigate Core - controllo aggiornamento all'accensione
+# Se la corrente è mancata mentre si provava una versione nuova, rimette quella di prima
+# prima che parta il core.
+Before=navigate-core.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/navigate-aggiorna --avvio
+
+[Install]
+WantedBy=multi-user.target

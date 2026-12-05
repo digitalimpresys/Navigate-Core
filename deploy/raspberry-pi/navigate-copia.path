@@ -1,0 +1,9 @@
+[Unit]
+Description=Navigate Core - copie di scorta chieste dal Setup
+
+[Path]
+PathExists=/run/navigate/copia-richiesta
+Unit=navigate-copia.service
+
+[Install]
+WantedBy=multi-user.target

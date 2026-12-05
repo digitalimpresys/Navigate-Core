@@ -1,0 +1,10 @@
+[Unit]
+Description=Navigate Core - copia di scorta su SD/disco USB chiesta dal Setup
+
+[Service]
+Type=oneshot
+# Lo script viaggia con la versione di Navigate (si aggiorna con lei, anche col sistema protetto).
+ExecStart=/opt/navigate-core/copia/copia-su-sd.sh --richiesta /run/navigate/copia-richiesta
+TimeoutStartSec=infinity
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,35 @@
+[Unit]
+Description=Navigate Core - schermo di bordo a schermo intero (senza desktop)
+# Modalità "produzione" (fase 7): niente desktop, solo Chromium dentro cage (un compositore
+# Wayland minimo) su tty1, appena il core è pronto. "Esci al desktop" avvia lightdm, che
+# ferma questo servizio (Conflicts). Si attiva e disattiva con navigate-kiosk-modo.
+After=navigate-core.service systemd-user-sessions.service plymouth-quit-wait.service
+Wants=navigate-core.service
+Before=graphical.target
+Conflicts=getty@tty1.service lightdm.service
+ConditionPathExists=/dev/tty0
+# Riprova sempre (ogni 3 s). Niente apertura automatica del desktop: si "rubavano" lo schermo.
+StartLimitIntervalSec=0
+
+[Service]
+User=@USER@
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland
+Environment=NAVIGATE_KIOSK_CAGE=1
+ExecStart=/usr/bin/cage -s -- /opt/navigate-core/navigate-kiosk.sh
+Restart=always
+RestartSec=3
+# 77 = uscita voluta ("Esci al desktop"): non si riapre, così non toglie lo schermo al desktop.
+RestartPreventExitStatus=77
+
+[Install]
+WantedBy=graphical.target
