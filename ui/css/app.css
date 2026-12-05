@@ -296,6 +296,25 @@ button { font: inherit; color: inherit; cursor: pointer; }
   padding: 14px 16px;
   min-width: 300px;
 }
+/* Pilota automatico (js/autopilot.js) */
+.pil-card { position: absolute; right: 14px; bottom: 14px; border-radius: 20px; padding: 12px 14px; width: 300px; display: grid; gap: 8px; }
+.pil-card[hidden] { display: none; }
+.pil-head { display: flex; align-items: center; gap: 10px; }
+.pil-title { font-size: 12px; letter-spacing: .1em; color: var(--text-3); font-weight: 600; text-transform: uppercase; }
+.pil-mode { font-size: 15px; padding: 2px 10px; border-radius: 10px; background: var(--panel-2); color: var(--text-2); }
+.pil-mode.on { background: var(--good); color: #062; }
+.pil-sim { font-size: 12px; color: var(--warn); }
+.pil-vals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 10px; }
+.pil-vals > div { display: grid; }
+.pil-vals .k { font-size: 11px; color: var(--text-3); letter-spacing: .1em; font-weight: 600; }
+.pil-vals .v { font-size: 20px; font-variant-numeric: tabular-nums; }
+.pil-alarm { color: #fff; background: var(--bad); border-radius: 10px; padding: 4px 10px; font-weight: 600; }
+.pil-alarm[hidden] { display: none; }
+.pil-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.pil-row .set-btn { min-height: 46px; padding: 0 6px; }
+.pil-row .set-btn:disabled { opacity: .4; }
+.pil-msg { font-size: 13px; color: var(--text-2); min-height: 1em; }
+.pil-msg:empty { display: none; }
 .wp-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 .wp-icon {
   width: 40px; height: 40px; border-radius: 12px;
@@ -535,6 +554,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .statusbar { grid-template-columns: 1fr auto; }
   #sb-temp, .chip-mock { display: none; }
   .wp-card { min-width: 0; right: 14px; }
+  .pil-card { top: 70px; bottom: auto; left: 14px; right: auto; }
 }
 
 /* ---------- Tastiera a schermo ---------- */

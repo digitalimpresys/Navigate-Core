@@ -11,6 +11,7 @@ import { createMap, setSimulated } from './map.js';
 import { createRoutesView } from './routes.js';
 import { initOnScreenKeyboard } from './osk.js';
 import { initSafety } from './safety.js';
+import { initAutopilot } from './autopilot.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
 import { createAisView } from './aisview.js';
@@ -364,6 +365,7 @@ startDataSource(store.apply, (st) => {
     userdata.start();
     routesView = createRoutesView($('.view-routes:not(.view-anchor)'), { mapEl: $('#rt-map') });
     anchorView = createAnchorView($('.view-anchor'), { mapEl: $('#an-map'), coreBase: () => coreBase });
+    initAutopilot($('.view-nav .map-panel'));
     boatsView = createBoatsView($('.view-boats'), {
       coreBase: () => coreBase,
       onUnread: (n) => { const b = $('#boats-badge'); b.hidden = !n; b.textContent = n; },

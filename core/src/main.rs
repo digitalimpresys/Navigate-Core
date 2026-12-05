@@ -7,6 +7,7 @@ mod aggiorna;
 mod ais;
 mod alarms;
 mod api;
+mod autopilot;
 mod bgwrite;
 mod ble;
 mod bus;
@@ -190,6 +191,7 @@ async fn main() {
     alarms::spawn(bus.clone(), logbook.clone());
     meteo::init(data_dir.as_ref(), bus.clone());
     meteo::spawn();
+    autopilot::init(bus.clone());
     camalarm::spawn(bus.clone());
     // Simulazione lungo la rotta per le prove al tavolo: sempre spenta all'avvio.
     routesim::spawn(onboard_app.clone());
@@ -258,6 +260,7 @@ async fn main() {
         .merge(maps::router())
         .merge(polar::router())
         .merge(meteo::router())
+        .merge(autopilot::router())
         .merge(cameras::router())
         .merge(camvision::router())
         .merge(camalarm::router())

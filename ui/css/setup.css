@@ -57,6 +57,8 @@
 /* ---------- A) Barca ---------- */
 .su-form { padding: 18px 20px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 16px; align-content: start; }
 .su-span2 { grid-column: span 2; }
+.su-span4 { grid-column: 1 / -1; }
+.su-pilot .su-note { margin: 0; }
 .su-form > .set-btn { grid-column: 1 / -1; justify-self: start; }
 .su-polar { padding: 18px 20px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 20px; align-items: start; }
 .su-polar .sp-side { display: grid; gap: 12px; min-width: 0; }

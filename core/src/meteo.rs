@@ -400,7 +400,10 @@ async fn download_pts(pts: &[(f64, f64)], days: u32) -> Result<(i64, usize, Vec<
 /// Posizione vera della barca (non quella del simulatore).
 fn boat_position() -> Option<(f64, f64)> {
     let e = BUS.get()?.get("nav.position")?;
-    if now_ms().saturating_sub(e.ts) > 60_000 || &*e.src == crate::sim::SOURCE_NAME {
+    if now_ms().saturating_sub(e.ts) > 60_000
+        || &*e.src == crate::sim::SOURCE_NAME
+        || &*e.src == crate::routesim::SOURCE_NAME
+    {
         return None;
     }
     let (lat, lon) = (e.value["lat"].as_f64()?, e.value["lon"].as_f64()?);
