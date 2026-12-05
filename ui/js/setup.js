@@ -6,6 +6,7 @@
 import { LOCALE, T, keep } from './i18n.js';
 import { confirmBox } from './dialogs.js';
 import { initKioskExit } from './kiosk.js';
+import { initDemo } from './demo.js';
 import { initTheme } from './theme.js';
 import { initOnScreenKeyboard } from './osk.js';
 import {
@@ -28,6 +29,8 @@ const clone = (o) => JSON.parse(JSON.stringify(o ?? null));
 
 initTheme();
 initKioskExit();
+// Le funzioni di prova (pilota finto) si vedono solo in modalità dimostrazione.
+initDemo().then((on) => document.querySelectorAll('[data-demo-only]').forEach((e) => { e.hidden = !on; }));
 initOnScreenKeyboard();
 const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }); };
 tick(); setInterval(tick, 10000);
@@ -74,6 +77,7 @@ async function mockApi(method, path, body) {
   if (path === '/api/v1/alarms/test') return fake.session ? { ok: true, status: 200, json: { ok: true } } : { ok: false, status: 401, json: {} };
   if (path === '/api/v1/io') return { ok: true, status: 200, json: { master: { connected: true, di: '10010000', do: '00000000' } } };
   if (path === '/api/v1/state') return { ok: true, status: 200, json: { values: { 'wind.tws': { value: 7.9, src: 'n2k', fresh: true } } } };
+  if (path === '/api/v1/demo') { if (method === 'PUT') fake.demo = !!body?.on; return { ok: true, status: 200, json: { ok: true, on: !!fake.demo } }; }
   if (path === '/api/v1/system/status') return { ok: true, status: 200, json: mockStatus() };
   if (path.startsWith('/api/v1/ble') || path === '/api/v1/setup/victron-key') return mockBle(method, path, body);
   return { ok: false, status: 404, json: {} };

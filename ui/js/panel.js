@@ -8,6 +8,7 @@ import { initTheme } from './theme.js';
 import { SIDES, ICONS, displayName, displaySub, loadCircuits, cacheSetup, cachedSetup, boardOfOutput, DEFAULT_ARCH } from './circuits.js';
 const escH = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 import { startElectricalMock } from './electrical-source.js';
+import { initDemo, isDemo } from './demo.js';
 
 const $ = (s) => document.querySelector(s);
 const g = store.get;
@@ -61,6 +62,7 @@ const LIVE = location.protocol.startsWith('http') && new URLSearchParams(locatio
 let coreSources = new Set(['master']);
 const sourceOf = (id) => boardOfOutput(id, cachedSetup()?.arch || DEFAULT_ARCH)?.source ?? null;
 const isReal = (id) => LIVE && coreSources.has(sourceOf(id));
+await initDemo();
 const panel = startElectricalMock(store.apply, isReal);
 const outErr = new Map(); // uscita → [messaggio, scadenza]
 
@@ -159,9 +161,13 @@ function render() {
       row.querySelector('.c-amp').textContent = e && e[1] > Date.now() ? `⚠ ${e[0]}` : offline ? 'scheda non collegata' : on ? 'acceso' : 'spento';
       continue;
     }
-    row.querySelector('.c-amp').textContent = powered && Number.isFinite(amps) ? `${amps.toFixed(1)} A` : on ? 'senza alimentazione' : 'spento';
+    const noBoard = g(`elec.circuit.${id}.offline`) === true;
+    row.classList.toggle('offline', noBoard);
+    row.querySelector('.c-amp').textContent = noBoard ? 'scheda non collegata' : powered && Number.isFinite(amps) ? `${amps.toFixed(1)} A` : on ? 'senza alimentazione' : 'spento';
   }
-  const sel = g('elec.selector') ?? 'off';
+  // Il selettore batterie non è ancora letto da nessuna scheda: si mostra solo in dimostrazione.
+  document.querySelector('.selector-card').style.display = isDemo() ? '' : 'none';
+  const sel = g('elec.selector') ?? (isDemo() ? 'off' : 'house');
   const load = g('elec.load.current');
   const volt = g(sel === 'engine' ? 'elec.battery.engine.voltage' : 'elec.battery.house.voltage');
   ampGauge(load); voltGauge(volt);

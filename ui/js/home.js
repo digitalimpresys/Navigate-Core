@@ -7,6 +7,7 @@ import { initSafety } from './safety.js';
 import { initTheme, onTheme } from './theme.js';
 import { createBoat3D, LIGHTS, MODES } from './boat3d.js';
 import { startElectricalMock } from './electrical-source.js';
+import { initDemo } from './demo.js';
 import { startDataSource } from './source.js';
 
 const $ = (s) => document.querySelector(s);
@@ -105,7 +106,8 @@ $('#lp-list').innerHTML = LIGHTS.map((l) => `
     <span class="l-state">Spenta</span>
   </div>`).join('');
 
-// Lo stato delle luci arriva dal quadro elettrico (simulato; in seguito dal core).
+// Lo stato delle luci arriva dal quadro elettrico (simulato solo in dimostrazione).
+await initDemo();
 const panel = startElectricalMock(store.apply);
 // Combinazioni rapide: agiscono sui circuiti del quadro, come gli interruttori.
 const MODE_CIRCUITS = {

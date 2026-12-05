@@ -1843,8 +1843,6 @@ pub struct Onboard {
     pub anchor: Arc<AnchorStore>,
     pub mob: Arc<MobStore>,
     pub pos: Arc<PosTracker>,
-    /// il core usa il simulatore: le posizioni sono inventate
-    pub simulated: bool,
 }
 
 pub fn router(app: Onboard) -> Router {
@@ -2102,7 +2100,7 @@ pub async fn press_mob(app: &Onboard, b: Value) -> Value {
         .as_u64()
         .unwrap_or(0)
         .min(MOB_LATE_MS * 100);
-    point.sim = app.simulated || route_sim || app.pos.sim_at(ago) || b["posSim"] == true;
+    point.sim = crate::demo::active() || route_sim || app.pos.sim_at(ago) || b["posSim"] == true;
     // Una posizione vecchia, incerta o simulata resta sulla carta, ma non diventa la destinazione.
     let dest_ok = point.pos.is_some()
         && !point.uncertain
@@ -2313,7 +2311,7 @@ async fn anchor(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
     let cmd = match b["action"].as_str() {
         Some("drop") => {
             // Con il simulatore NMEA (modo dimostrazione) l'ancora resta provabile.
-            if crate::routesim::active() || (!app.simulated && app.pos.sim_at(0)) {
+            if crate::routesim::active() || (!crate::demo::active() && app.pos.sim_at(0)) {
                 return err(
                     StatusCode::CONFLICT,
                     "Posizione simulata (prova di rotta accesa o appena fermata): aspetta la posizione vera prima di calare l'ancora",
@@ -3112,7 +3110,6 @@ mod tests {
             anchor: AnchorStore::new(None),
             mob: MobStore::new(None),
             pos: Default::default(),
-            simulated: false,
         };
         let body = json!({ "id": A, "pressedAgoMs": 0, "lat": 43.7, "lon": 10.3, "fixAgeMs": 0 });
         let r1 = press_mob(&app, body.clone()).await;

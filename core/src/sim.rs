@@ -27,7 +27,7 @@ const RAD: f64 = PI / 180.0;
 
 pub fn spawn(bus: Arc<Bus>, time_scale: f64) -> Arc<Input> {
     let input = Input::new(
-        bus,
+        bus.clone(),
         Source::new(SOURCE_NAME, PRIORITY),
         "simulatore NMEA".into(),
     );
@@ -36,8 +36,21 @@ pub fn spawn(bus: Arc<Bus>, time_scale: f64) -> Arc<Input> {
         let mut boat = Boat::new();
         let mut tick = tokio::time::interval(TICK);
         let mut n: u64 = 0;
+        let mut was_on = false;
         loop {
             tick.tick().await;
+            // Solo con la modalità dimostrazione accesa; allo spegnimento i valori spariscono.
+            let on = crate::demo::active();
+            if on != was_on {
+                task.set_connected(on, None);
+                if !on {
+                    bus.release(SOURCE_NAME);
+                }
+                was_on = on;
+            }
+            if !on {
+                continue;
+            }
             boat.step(TICK.as_secs_f64() * time_scale.max(0.1));
             for s in boat.sentences(n.is_multiple_of(4)) {
                 task.line(s.as_bytes());
@@ -45,7 +58,6 @@ pub fn spawn(bus: Arc<Bus>, time_scale: f64) -> Arc<Input> {
             n += 1;
         }
     });
-    input.set_connected(true, None);
     input
 }
 

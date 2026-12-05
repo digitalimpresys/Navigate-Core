@@ -28,7 +28,6 @@ const FLUSH: Duration = Duration::from_millis(100);
 pub struct App {
     pub bus: Arc<Bus>,
     pub inputs: Arc<Vec<Arc<Input>>>,
-    pub simulator: bool,
     pub kiosk_exit_file: PathBuf,
     /// MOB anche dal WebSocket (non serve una connessione HTTP libera)
     pub onboard: Option<crate::onboard::Onboard>,
@@ -56,9 +55,15 @@ async fn info(State(app): State<App>) -> Json<Value> {
     Json(json!({
         "name": "Navigate Core",
         "version": env!("CARGO_PKG_VERSION"),
-        "simulator": app.simulator,
+        "simulator": crate::demo::active(),
+        "demo": crate::demo::active(),
         "routeSim": crate::routesim::active(),
-        "sources": app.inputs.iter().map(|i| i.view()).collect::<Vec<_>>(),
+        "sources": app
+            .inputs
+            .iter()
+            .filter(|i| crate::demo::active() || &*i.source.name != crate::sim::SOURCE_NAME)
+            .map(|i| i.view())
+            .collect::<Vec<_>>(),
     }))
 }
 

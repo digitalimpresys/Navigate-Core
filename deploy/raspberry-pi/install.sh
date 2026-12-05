@@ -96,7 +96,7 @@ if [ -n "$CARGO" ]; then
   sudo install -D -m 755 "$REPO/core/target/release/navigate-core" "$PREFIX/bin/navigate-core"
   sudo install -m 644 "$REPO/core/core.example.toml" "$PREFIX/core.example.toml"
   if [ ! -f /etc/navigate/core.toml ]; then
-    # Prima installazione: configurazione d'esempio (simulatore attivo, nessun sensore).
+    # Prima installazione: configurazione d'esempio (nessun sensore; la simulazione si accende dal Setup).
     sudo install -D -m 644 "$REPO/core/core.example.toml" /etc/navigate/core.toml
     echo "Configurazione creata: /etc/navigate/core.toml"
   else
@@ -267,7 +267,7 @@ if curl -fs "http://localhost:$PORT/" >/dev/null; then
   echo "Interfaccia attiva:   http://localhost:$PORT"
   [ -n "$IP" ] && echo "Dal tablet (Wi-Fi):   http://$IP:$PORT"
   if [ "$SERVICE" = navigate-core ]; then
-    echo "Sensori e simulatore:  /etc/navigate/core.toml  (poi: sudo systemctl restart navigate-core)"
+    echo "Sensori:  /etc/navigate/core.toml  (poi: sudo systemctl restart navigate-core)"
     echo "Log del core:          journalctl -u navigate-core -f"
   fi
 else

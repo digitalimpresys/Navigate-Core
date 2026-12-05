@@ -13,6 +13,30 @@ const FASI = {
 
 export function initSystem(io) {
   const root = $('#su-system');
+
+  // Modalità dimostrazione: GET/PUT /api/v1/demo (serve l'accesso del Setup).
+  let demo = null;
+  async function refreshDemo() {
+    let r = null;
+    try { r = await io.api('GET', '/api/v1/demo'); } catch { r = null; }
+    demo = r?.ok ? !!r.json?.on : null;
+    renderDemo();
+  }
+  function renderDemo(err) {
+    const el = root.querySelector('#sy-demo');
+    if (demo === null) { el.innerHTML = '<p class="muted">Il core non risponde…</p>'; return; }
+    el.innerHTML = `<div class="sp-btns"><span class="su-state ${demo ? 'warn' : 'good'}">${demo ? '● Accesa: gli schermi mostrano dati simulati' : '✓ Spenta: solo dati veri'}</span>
+      <button class="set-btn" id="sy-demo-btn">${demo ? 'Spegni la dimostrazione' : 'Accendi la dimostrazione'}</button></div>
+      ${err ? `<p class="bad">${esc(err)}</p>` : ''}`;
+    el.querySelector('#sy-demo-btn').addEventListener('click', async () => {
+      let r = null;
+      try { r = await io.api('PUT', '/api/v1/demo', { on: !demo }); } catch { r = null; }
+      if (!r?.ok) { renderDemo(r?.status === 401 ? 'Serve di nuovo l\'accesso al Setup' : 'Il core non ha risposto, riprova'); return; }
+      demo = !!r.json?.on;
+      renderDemo();
+    });
+  }
+  refreshDemo();
   let st = null;
   let timer = null;
 

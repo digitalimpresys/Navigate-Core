@@ -178,7 +178,7 @@ ricezione locale, perché l'orologio del Raspberry senza rete può essere sbagli
 Navigate/NavPlotter (stesso protocollo di Navplotter-Linux, docs/PROTOCOL.md): le barche vicine
 vanno sul bus come `ais.targets`, l'allarme di collisione come `lora.alarm`. In parallelo il core
 espone l'API JSON dei nodi (`/api/state`, `/api/config`, `/api/userdata`, `/api/messages`,
-`/api/track`, `/api/track.gpx`, `/meteo`, `/tiles/`), così la web app NavPlotter (`ui/navplotter/`)
+`/api/track`, `/api/track.gpx`, `/meteo`, `/tiles/`), così una web app NavPlotter (non più inclusa in Navigate Core dalla fase 10)
 e l'app Android funzionano senza modifiche. Waypoint, rotte e traccia restano in
 `/var/lib/navigate`.
 

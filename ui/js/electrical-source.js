@@ -12,6 +12,7 @@
 // che li tradurrà in uscite delle schede KC868-A16.
 
 import { loadCircuits, migrateIds, ROLES } from './circuits.js';
+import { isDemo } from './demo.js';
 
 const KEY = 'nc.panel.v2';
 const LIGHT_IDS = ['starboard', 'port', 'stern', 'steaming', 'anchor'];
@@ -27,6 +28,7 @@ function load() {
 
 /** Luci accese secondo il quadro salvato nel browser, senza avviare la simulazione (Plancia). */
 export function savedLights() {
+  if (!isDemo()) return new Set();
   const state = load(), circuits = loadCircuits();
   if (state.selector === 'off') return new Set();
   return new Set(circuits.filter((c) => c.role && state.on[c.id]).flatMap((c) => ROLES[c.role]?.lights ?? []));
@@ -39,8 +41,19 @@ export function startElectricalMock(onMessage, isReal = () => false) {
   let t = 0;
 
   function values() {
-    const live = state.selector !== 'off';
     const v = {};
+    // Fuori dalla dimostrazione niente di inventato: le uscite senza scheda risultano
+    // scollegate e tensioni, correnti e selettore arrivano solo dal core.
+    if (!isDemo()) {
+      for (const c of circuits) {
+        if (isReal(c.id)) continue;
+        v[`elec.circuit.${c.id}.on`] = false;
+        v[`elec.circuit.${c.id}.powered`] = false;
+        v[`elec.circuit.${c.id}.offline`] = true;
+      }
+      return v;
+    }
+    const live = state.selector !== 'off';
     let total = 0;
     for (const c of circuits) {
       if (isReal(c.id)) continue;
@@ -88,10 +101,11 @@ export function startElectricalMock(onMessage, isReal = () => false) {
     // Composizione del pannello cambiata nel Setup.
     reload() { circuits = loadCircuits(); onMessage({ type: 'delta', ts: Date.now(), values: values() }); },
     // Comandi: gli stessi che in seguito verranno inviati al core.
-    setCircuit(id, on) { state.on[id] = !!on; save(); },
-    setSelector(sel) { state.selector = sel; save(); },
+    setCircuit(id, on) { if (!isDemo()) return; state.on[id] = !!on; save(); },
+    setSelector(sel) { if (!isDemo()) return; state.selector = sel; save(); },
     // Accende/spegne i circuiti che hanno un certo ruolo (es. { nav: true, anchor: false }).
     setRoles(map) {
+      if (!isDemo()) return;
       for (const c of circuits) if (c.role in map) state.on[c.id] = !!map[c.role];
       save();
     },

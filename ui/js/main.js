@@ -21,6 +21,7 @@ import { createLogbookView } from './logbook.js';
 import * as userdata from './userdata.js';
 import { confirmBox, notice } from './dialogs.js';
 import { savedLights } from './electrical-source.js';
+import { initDemo } from './demo.js';
 // Vele alzate o ammainate come nella Home: giù con luce di fonda o fanale di via (motore) accesi.
 // Le luci vengono dal bus se ci sono, altrimenti dal quadro salvato in questo browser.
 let litCache = { t: 0, set: new Set() };
@@ -78,6 +79,7 @@ try { savedTheme = localStorage.getItem('nc.theme'); } catch { /* ignorato */ }
 setTheme(params.get('theme') || savedTheme || 'night');
 
 initKioskExit();
+initDemo();
 initOnScreenKeyboard();
 
 // ---------- Dock / app ----------

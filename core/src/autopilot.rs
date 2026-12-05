@@ -516,13 +516,23 @@ async fn post_command(Json(b): Json<Value>) -> Response {
     )
 }
 
-async fn post_sim(Json(b): Json<Value>) -> Json<Value> {
+/// Spegne il pilota finto (dimostrazione spenta).
+pub fn stop_demo() {
+    if SIM_ON.load(Ordering::SeqCst) {
+        stop_sim();
+    }
+}
+
+async fn post_sim(Json(b): Json<Value>) -> Response {
     if b["on"].as_bool() == Some(true) {
+        if !crate::demo::active() {
+            return crate::demo::refused();
+        }
         start_sim();
     } else {
         stop_sim();
     }
-    Json(json!({ "ok": true, "sim": SIM_ON.load(Ordering::SeqCst) }))
+    Json(json!({ "ok": true, "sim": SIM_ON.load(Ordering::SeqCst) })).into_response()
 }
 
 pub fn router() -> Router {

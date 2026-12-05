@@ -2,6 +2,7 @@
 // (/api/userdata, /api/track), che fa anche la navigazione: destinazione, DTW/BTW/XTE e
 // passaggio al waypoint successivo. Questa vista modifica solo l'elenco e la scelta.
 
+import { isDemo } from './demo.js';
 import * as store from './store.js';
 import { createMap, TILE_SOURCES, LAYERS, layerOn, layerAvailable, setLayer } from './map.js';
 import * as userdata from './userdata.js';
@@ -291,6 +292,8 @@ export function createRoutesView(root, { mapEl }) {
   function renderSim() {
     const st = store.get('sim.route');
     const on = !!st?.active;
+    // Solo in modalità dimostrazione (o se una prova è ancora accesa).
+    if (!on && !isDemo()) return '';
     const opt = (k, list, fmt) => `<select class="rt-select" data-sim="${k}">${list.map((v) => `<option value="${v}" ${String(simPrefs[k]) === String(v) ? 'selected' : ''}>${fmt(v)}</option>`).join('')}</select>`;
     const state = !on ? 'spenta' : st.note ? `ferma: ${esc(st.note)}` : st.arrived ? 'arrivata all\'ultimo waypoint' : st.paused ? 'in pausa' : `in navigazione a ${st.speedKn} nodi${st.timeScale > 1 ? `, ${st.timeScale}×` : ''}`;
     return `<div class="rt-card${on ? ' dest' : ''}"><div class="rt-title">Prova rotta (simulazione)${on ? ' <span class="rt-tag">accesa</span>' : ''}</div>

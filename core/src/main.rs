@@ -18,6 +18,7 @@ mod camvideo;
 mod camvision;
 mod config;
 mod copia;
+mod demo;
 mod derived;
 mod grib;
 mod imu;
@@ -56,8 +57,8 @@ Uso: navigate-core [opzioni]
   --config FILE   configurazione TOML (predefinita: /etc/navigate/core.toml)
   --ui DIR        cartella dell'interfaccia web da servire
   --listen ADDR   indirizzo di ascolto (es. 0.0.0.0:8080)
-  --sim           attiva il simulatore NMEA
-  --no-sim        disattiva il simulatore
+  --sim           parte in modalità dimostrazione (simulazioni accese)
+  --no-sim        (come senza opzioni: simulazioni spente)
   parse           legge frasi NMEA da stdin e stampa i valori (prova di un log)
   n2k             legge l'uscita di candump da stdin e stampa i valori NMEA 2000
 ";
@@ -112,7 +113,8 @@ async fn main() {
         }
     }
 
-    // Senza file di configurazione parte il simulatore, così l'interfaccia mostra qualcosa.
+    // Senza file di configurazione il core parte senza sorgenti: la simulazione si accende
+    // solo con la modalità dimostrazione (Setup → Sistema) o con --sim.
     let explicit = config_path.is_some();
     let path = config_path.unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG));
     let mut cfg = if explicit || path.exists() {
@@ -127,13 +129,15 @@ async fn main() {
             }
         }
     } else {
-        info!("nessuna configurazione in {DEFAULT_CONFIG}: parte il simulatore");
-        let mut c = config::Config::default();
-        c.simulator.enabled = true;
-        c
+        info!("nessuna configurazione in {DEFAULT_CONFIG}");
+        config::Config::default()
     };
-    if let Some(s) = sim {
-        cfg.simulator.enabled = s;
+    // La simulazione non si accende più dalla configurazione: solo dal Setup (modalità
+    // dimostrazione) o con --sim per le prove al tavolo.
+    if cfg.simulator.enabled && sim.is_none() {
+        info!(
+            "[simulator] enabled nella configurazione è ignorato: la simulazione si accende dal Setup (modalità dimostrazione)"
+        );
     }
     if let Some(l) = listen {
         cfg.server.listen = l;
@@ -185,7 +189,6 @@ async fn main() {
         anchor: onboard::AnchorStore::new(data_dir.as_ref()),
         mob: onboard::MobStore::new(data_dir.as_ref()),
         pos: Default::default(),
-        simulated: cfg.simulator.enabled,
     };
     onboard::spawn(onboard_app.clone());
     let logbook = logbook::Logbook::new(data_dir.as_ref(), bus.clone());
@@ -208,14 +211,10 @@ async fn main() {
         );
         inputs.push(sources::spawn(bus.clone(), s, &node));
     }
-    if cfg.simulator.enabled {
-        info!(
-            "simulatore NMEA attivo (scala tempo {})",
-            cfg.simulator.time_scale
-        );
-        inputs.push(sim::spawn(bus.clone(), cfg.simulator.time_scale));
-    }
-    if inputs.is_empty() {
+    // Barca simulata: sempre pronta, si muove solo in modalità dimostrazione.
+    demo::init(bus.clone(), sim == Some(true));
+    inputs.push(sim::spawn(bus.clone(), cfg.simulator.time_scale));
+    if inputs.len() == 1 {
         info!(
             "nessuna sorgente configurata: aggiungi un [[source]] in {}",
             path.display()
@@ -231,7 +230,6 @@ async fn main() {
     let app = api::App {
         bus,
         inputs: Arc::new(inputs),
-        simulator: cfg.simulator.enabled,
         kiosk_exit_file,
         onboard: Some(onboard_app.clone()),
     };
@@ -270,6 +268,7 @@ async fn main() {
         .merge(logbook::router(logbook))
         .merge(ais::router())
         .merge(routesim::router(onboard_app.clone()))
+        .merge(demo::router())
         .merge(imu::router())
         .merge(io::router())
         .merge(setup::router())
