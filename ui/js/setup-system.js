@@ -16,18 +16,29 @@ export function initSystem(io) {
 
   // Modalità dimostrazione: GET/PUT /api/v1/demo (serve l'accesso del Setup).
   let demo = null;
+  let scale = 1;
   async function refreshDemo() {
     let r = null;
     try { r = await io.api('GET', '/api/v1/demo'); } catch { r = null; }
     demo = r?.ok ? !!r.json?.on : null;
+    if (r?.ok && Number.isFinite(r.json?.timeScale)) scale = r.json.timeScale;
     renderDemo();
   }
   function renderDemo(err) {
     const el = root.querySelector('#sy-demo');
     if (demo === null) { el.innerHTML = '<p class="muted">Il core non risponde…</p>'; return; }
     el.innerHTML = `<div class="sp-btns"><span class="su-state ${demo ? 'warn' : 'good'}">${demo ? '● Accesa: gli schermi mostrano dati simulati' : '✓ Spenta: solo dati veri'}</span>
-      <button class="set-btn" id="sy-demo-btn">${demo ? 'Spegni la dimostrazione' : 'Accendi la dimostrazione'}</button></div>
+      <button class="set-btn" id="sy-demo-btn">${demo ? 'Spegni la dimostrazione' : 'Accendi la dimostrazione'}</button>
+      <label>Velocità <select class="set-select" id="sy-demo-scale" style="min-height:44px;font-size:16px;padding:0 10px;border-radius:10px">${[1, 5, 10, 30].map((v) => `<option value="${v}" ${v === scale ? 'selected' : ''}>${v === 1 ? 'tempo reale' : `${v}× più veloce`}</option>`).join('')}</select></label></div>
+      <p class="muted-s">La barca fa il giro del Golfo di Trieste (Trieste, Miramare, Sistiana, Grado, Pirano, Isola, Capodistria) con la bora, tra motonavi, mercantili, pescherecci e barche amiche; nella traversata da Grado a Pirano un motoscafo arriva in rotta di collisione. Il giro completo dura circa 6 ore e mezza a tempo reale, 13 minuti a 30×.</p>
       ${err ? `<p class="bad">${esc(err)}</p>` : ''}`;
+    el.querySelector('#sy-demo-scale').addEventListener('change', async (e) => {
+      const v = +e.target.value;
+      let r = null;
+      try { r = await io.api('PUT', '/api/v1/demo', { timeScale: v }); } catch { r = null; }
+      if (!r?.ok) { renderDemo(r?.status === 401 ? 'Serve di nuovo l\'accesso al Setup' : 'Velocità non salvata, riprova'); return; }
+      scale = v;
+    });
     el.querySelector('#sy-demo-btn').addEventListener('click', async () => {
       let r = null;
       try { r = await io.api('PUT', '/api/v1/demo', { on: !demo }); } catch { r = null; }

@@ -1,7 +1,8 @@
-//! Simulatore della modalità dimostrazione: una barca a vela che naviga nell'Arcipelago
-//! Toscano (Piombino, Elba, Capraia) sulla carta vera, con traffico intorno: traghetti,
-//! pescherecci, un mercantile e una barca a vela via AIS, barche amiche Navigate via LoRa e,
-//! a ogni giro, un motoscafo in rotta di collisione per mostrare l'allarme.
+//! Simulatore della modalità dimostrazione: una barca a vela che naviga nel Golfo di Trieste
+//! (Trieste, Miramare, Sistiana, Grado, Pirano, Isola, Capodistria) sulla carta vera, con
+//! traffico intorno: motonavi, un catamarano veloce, mercantili, pescherecci e una barca a vela
+//! via AIS, barche amiche Navigate via LoRa e, a ogni giro, un motoscafo in rotta di collisione
+//! per mostrare l'allarme.
 //! Genera frasi NMEA vere (anche `!AIVDM`) e le passa allo stesso parser dei sensori, così
 //! prova tutta la catena. Ha la priorità più bassa: un sensore reale vince sempre.
 //! Si muove solo con la modalità dimostrazione accesa (vedi `demo`); le barche amiche entrano
@@ -20,61 +21,53 @@ pub const PRIORITY: u8 = 250;
 pub const SOURCE_NAME: &str = "simulatore";
 
 /// Origine delle coordinate locali in miglia (x = est, y = nord).
-const ORIGIN: (f64, f64) = (42.9, 10.2);
+const ORIGIN: (f64, f64) = (45.65, 13.55);
 /// Giro della barca: nome, latitudine, longitudine.
-const ROUTE: [(&str, f64, f64); 7] = [
-    ("Piombino", 42.905, 10.500),
-    ("Canale di Piombino", 42.885, 10.450),
-    ("Capo Vita", 42.897, 10.400),
-    ("Portoferraio", 42.846, 10.340),
-    ("Capo d'Enfola", 42.852, 10.262),
-    ("Capraia", 43.050, 9.875),
-    ("Scoglio d'Africa", 42.960, 10.120),
+const ROUTE: [(&str, f64, f64); 9] = [
+    ("Trieste", 45.645, 13.735),
+    ("Miramare", 45.700, 13.690),
+    ("Sistiana", 45.755, 13.610),
+    ("Punta Sdobba", 45.705, 13.545),
+    ("Grado", 45.655, 13.390),
+    ("Pirano", 45.535, 13.545),
+    ("Isola", 45.552, 13.650),
+    ("Capodistria", 45.568, 13.700),
+    ("Punta Sottile", 45.615, 13.690),
 ];
-/// Tappa in cui arriva il motoscafo in rotta di collisione (da Capo d'Enfola verso Capraia).
+/// Tappa in cui arriva il motoscafo in rotta di collisione (traversata da Grado a Pirano).
 const COLLISION_LEG: usize = 5;
-/// Coste semplificate (lat, lon) per il fondale: Elba, Capraia, promontorio di Piombino.
-const ELBA: [(f64, f64); 18] = [
-    (42.876, 10.408),
-    (42.840, 10.425),
-    (42.815, 10.432),
-    (42.760, 10.405),
-    (42.712, 10.420),
-    (42.725, 10.330),
-    (42.745, 10.235),
-    (42.730, 10.155),
-    (42.775, 10.100),
-    (42.810, 10.135),
-    (42.808, 10.200),
-    (42.790, 10.250),
-    (42.826, 10.265),
-    (42.822, 10.310),
-    (42.815, 10.330),
-    (42.810, 10.360),
-    (42.835, 10.385),
-    (42.865, 10.395),
+/// Costa semplificata (lat, lon) per il fondale: da Lignano a Trieste e giù fino a Salvore,
+/// chiusa dalla parte di terra.
+const COAST: [(f64, f64); 25] = [
+    (45.670, 13.120),
+    (45.672, 13.390),
+    (45.690, 13.450),
+    (45.725, 13.555),
+    (45.780, 13.560),
+    (45.773, 13.600),
+    (45.765, 13.630),
+    (45.730, 13.685),
+    (45.702, 13.712),
+    (45.675, 13.738),
+    (45.648, 13.758),
+    (45.612, 13.718),
+    (45.580, 13.735),
+    (45.550, 13.722),
+    (45.545, 13.690),
+    (45.540, 13.660),
+    (45.530, 13.605),
+    (45.528, 13.565),
+    (45.510, 13.570),
+    (45.493, 13.493),
+    (45.400, 13.500),
+    (45.400, 13.950),
+    (45.950, 13.950),
+    (45.950, 13.100),
+    (45.670, 13.100),
 ];
-const CAPRAIA: [(f64, f64); 6] = [
-    (43.080, 9.820),
-    (43.050, 9.845),
-    (43.010, 9.830),
-    (42.990, 9.800),
-    (43.020, 9.790),
-    (43.060, 9.800),
-];
-const PIOMBINO: [(f64, f64); 8] = [
-    (43.100, 10.530),
-    (43.000, 10.480),
-    (42.960, 10.480),
-    (42.935, 10.485),
-    (42.920, 10.520),
-    (42.925, 10.560),
-    (42.960, 10.650),
-    (43.100, 10.650),
-];
-/// Isolotti: lat, lon, raggio in miglia.
-const ISLETS: [(f64, f64, f64); 2] = [(42.866, 10.475, 0.12), (42.856, 10.548, 0.12)];
-const VARIATION_DEG: f64 = 2.8; // declinazione magnetica est
+/// Secche: lat, lon, raggio in miglia (Mula di Muggia davanti a Grado).
+const SHOALS: [(f64, f64, f64); 1] = [(45.662, 13.430, 0.9)];
+const VARIATION_DEG: f64 = 4.2; // declinazione magnetica est
 const TICK: Duration = Duration::from_millis(250);
 const RAD: f64 = PI / 180.0;
 
@@ -98,7 +91,7 @@ pub fn spawn(bus: Arc<Bus>, node: Arc<Mutex<Node>>) -> Arc<Input> {
             if on != was_on {
                 task.set_connected(on, None);
                 if on {
-                    // Ogni dimostrazione riparte da Piombino.
+                    // Ogni dimostrazione riparte da Trieste.
                     boat = Boat::new();
                     traffic = Traffic::new();
                 } else {
@@ -166,8 +159,8 @@ impl Boat {
             t: 0.0,
             x,
             y,
-            hdg: 290.0,
-            hdg_noisy: 290.0,
+            hdg: 320.0,
+            hdg_noisy: 320.0,
             stw: 5.5,
             wp: 1,
             sog: 0.0,
@@ -225,8 +218,17 @@ impl Boat {
         self.cog = (vx.atan2(vy) / RAD).rem_euclid(360.0);
 
         // Profondità: bassa vicino alla costa e alle isole.
+        // Il golfo è basso (al massimo ~25 m), con la secca della Mula di Muggia.
         let land = dist_to_land(self.x, self.y);
-        self.depth = 3.2 + 95.0 * (1.0 - (-land / 1.6).exp()) + 0.3 * (t / 2.3).sin();
+        let shoal = SHOALS
+            .iter()
+            .map(|&(la, lo, r)| {
+                let (cx, cy) = from_lat_lon(la, lo);
+                ((cx - self.x).hypot(cy - self.y) / r).min(1.0)
+            })
+            .fold(1.0, f64::min);
+        self.depth = (2.5 + 21.0 * (1.0 - (-land / 2.2).exp())) * (0.25 + 0.75 * shoal)
+            + 0.2 * (t / 2.3).sin();
 
         // Errore di rotta rispetto alla tratta corrente (>0 = a dritta).
         let (px, py) = wp_xy((self.wp + ROUTE.len() - 1) % ROUTE.len());
@@ -331,7 +333,7 @@ fn from_lat_lon(lat: f64, lon: f64) -> (f64, f64) {
 /// Distanza dalla costa più vicina in miglia (0 a terra).
 fn dist_to_land(x: f64, y: f64) -> f64 {
     let mut best = f64::MAX;
-    for poly in [&ELBA[..], &CAPRAIA[..], &PIOMBINO[..]] {
+    for poly in [&COAST[..]] {
         let pts: Vec<(f64, f64)> = poly.iter().map(|&(la, lo)| from_lat_lon(la, lo)).collect();
         let mut inside = false;
         for i in 0..pts.len() {
@@ -344,10 +346,6 @@ fn dist_to_land(x: f64, y: f64) -> f64 {
         if inside {
             return 0.0;
         }
-    }
-    for (la, lo, r) in ISLETS {
-        let (cx, cy) = from_lat_lon(la, lo);
-        best = best.min(((cx - x).hypot(cy - y) - r).max(0.0));
     }
     best
 }
@@ -489,46 +487,61 @@ struct Traffic {
 
 impl Traffic {
     fn new() -> Self {
-        let ferry = [
-            (42.922, 10.540),
-            (42.905, 10.490),
-            (42.892, 10.420),
-            (42.862, 10.365),
-            (42.835, 10.342),
-            (42.818, 10.332),
-        ];
         Self {
             movers: vec![
-                // Traghetti Piombino - Portoferraio (sosta 15 minuti in porto)
-                Mover::new(247_100_001, "STELLA DEL CANALE", 60, true, &ferry, 15.0)
-                    .shuttle(900.0, 0.0),
-                Mover::new(247_100_002, "ISOLA D'ELBA", 60, true, &ferry, 15.0)
-                    .shuttle(900.0, 2700.0),
+                // Motonave Trieste - Sistiana (sosta 10 minuti) e catamarano veloce per Pirano
+                Mover::new(
+                    247_100_001,
+                    "MOTONAVE MIRAMARE",
+                    60,
+                    true,
+                    &[(45.648, 13.745), (45.700, 13.700), (45.755, 13.625)],
+                    13.0,
+                )
+                .shuttle(600.0, 0.0),
+                Mover::new(
+                    247_100_002,
+                    "FRECCIA DEL GOLFO",
+                    40,
+                    true,
+                    &[(45.645, 13.742), (45.600, 13.680), (45.532, 13.558)],
+                    25.0,
+                )
+                .shuttle(1200.0, 900.0),
+                // Mercantile e cisterna che entrano verso Trieste e la rada
+                Mover::new(
+                    636_000_021,
+                    "ADRIATIC TRADER",
+                    70,
+                    true,
+                    &[(45.450, 13.400), (45.560, 13.560), (45.625, 13.665)],
+                    10.0,
+                )
+                .shuttle(3600.0, 0.0),
+                Mover::new(
+                    636_000_022,
+                    "BALTIC SPIRIT",
+                    80,
+                    true,
+                    &[(45.450, 13.380), (45.570, 13.540), (45.610, 13.665)],
+                    9.0,
+                )
+                .shuttle(5400.0, 2400.0),
                 // Pescherecci a strascico, lenti
                 Mover::new(
                     247_200_011,
-                    "SAN PIETRO",
+                    "SAN GIUSTO",
                     30,
                     true,
-                    &[
-                        (42.920, 10.300),
-                        (42.935, 10.250),
-                        (42.915, 10.200),
-                        (42.900, 10.260),
-                    ],
+                    &[(45.630, 13.400), (45.620, 13.480), (45.600, 13.450)],
                     3.2,
                 ),
                 Mover::new(
                     247_200_012,
-                    "NUOVA ALBA",
+                    "NUOVA SPERANZA",
                     30,
                     true,
-                    &[
-                        (43.000, 9.960),
-                        (43.030, 9.920),
-                        (42.990, 9.900),
-                        (42.975, 9.950),
-                    ],
+                    &[(45.560, 13.520), (45.580, 13.470), (45.550, 13.450)],
                     3.0,
                 ),
                 Mover::new(
@@ -536,31 +549,17 @@ impl Traffic {
                     "GABBIANO",
                     30,
                     true,
-                    &[
-                        (42.870, 10.240),
-                        (42.880, 10.180),
-                        (42.860, 10.150),
-                        (42.855, 10.220),
-                    ],
+                    &[(45.660, 13.550), (45.680, 13.600), (45.640, 13.620)],
                     2.8,
                 )
                 .start(1800.0),
-                // Mercantile al largo, da nord verso sud
-                Mover::new(
-                    636_000_021,
-                    "MEDITERRANEAN STAR",
-                    70,
-                    true,
-                    &[(43.250, 10.040), (42.550, 9.980)],
-                    12.0,
-                ),
                 // Barca a vela
                 Mover::new(
                     247_300_031,
-                    "LIBECCIO",
+                    "BORA",
                     36,
                     true,
-                    &[(42.930, 10.400), (42.980, 10.250), (42.900, 10.330)],
+                    &[(45.680, 13.650), (45.720, 13.620), (45.660, 13.600)],
                     5.5,
                 ),
                 // Barche amiche con Navigate (LoRa)
@@ -569,7 +568,7 @@ impl Traffic {
                     "MARIA ROSA",
                     0,
                     false,
-                    &[(42.880, 10.330), (42.895, 10.300), (42.875, 10.290)],
+                    &[(45.630, 13.520), (45.650, 13.480), (45.610, 13.470)],
                     2.5,
                 ),
                 Mover::new(
@@ -577,7 +576,7 @@ impl Traffic {
                     "SCIROCCO",
                     0,
                     false,
-                    &[(42.950, 10.180), (42.990, 10.100), (42.960, 10.060)],
+                    &[(45.710, 13.580), (45.690, 13.500), (45.675, 13.560)],
                     4.0,
                 ),
             ],
@@ -792,6 +791,27 @@ mod tests {
                 let f = k as f64 / 50.0;
                 let d = dist_to_land(a.0 + f * (b.0 - a.0), a.1 + f * (b.1 - a.1));
                 assert!(d > 0.15, "tappa {i}: {d:.2} miglia dalla costa a {f}");
+            }
+        }
+    }
+
+    #[test]
+    fn traffic_stays_at_sea() {
+        let t = Traffic::new();
+        for m in &t.movers {
+            for w in m.path.windows(2) {
+                for k in 0..=50 {
+                    let f = k as f64 / 50.0;
+                    let d = dist_to_land(
+                        w[0].0 + f * (w[1].0 - w[0].0),
+                        w[0].1 + f * (w[1].1 - w[0].1),
+                    );
+                    assert!(
+                        d > 0.05 || k == 0 || k == 50,
+                        "{}: {d:.2} miglia dalla costa",
+                        m.name
+                    );
+                }
             }
         }
     }

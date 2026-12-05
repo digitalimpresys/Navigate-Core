@@ -10,6 +10,9 @@ import { startElectricalMock } from './electrical-source.js';
 import { initDemo } from './demo.js';
 import { startDataSource } from './source.js';
 
+// Prima di tutto: si sa se il core è in modalità dimostrazione (simulazioni accese o no).
+await initDemo();
+
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 
@@ -107,7 +110,6 @@ $('#lp-list').innerHTML = LIGHTS.map((l) => `
   </div>`).join('');
 
 // Lo stato delle luci arriva dal quadro elettrico (simulato solo in dimostrazione).
-await initDemo();
 const panel = startElectricalMock(store.apply);
 // Combinazioni rapide: agiscono sui circuiti del quadro, come gli interruttori.
 const MODE_CIRCUITS = {

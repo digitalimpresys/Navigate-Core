@@ -30,7 +30,7 @@ function badge() {
   b.id = 'demo-badge';
   b.textContent = 'DEMO';
   b.title = 'Modalità dimostrazione: dati simulati';
-  b.style.cssText = 'position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483000;'
+  b.style.cssText = 'position:fixed;top:50px;left:50%;transform:translateX(-50%);z-index:2147483000;'
     + 'pointer-events:none;padding:2px 14px;border-radius:999px;background:#e0a100;color:#000;'
     + 'font:800 15px/1.4 system-ui,sans-serif;letter-spacing:.2em;box-shadow:0 1px 6px rgba(0,0,0,.4)';
   (document.body || document.documentElement).appendChild(b);

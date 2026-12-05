@@ -10,6 +10,9 @@ const escH = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 import { startElectricalMock } from './electrical-source.js';
 import { initDemo, isDemo } from './demo.js';
 
+// Prima di tutto: si sa se il core è in modalità dimostrazione (simulazioni accese o no).
+await initDemo();
+
 const $ = (s) => document.querySelector(s);
 const g = store.get;
 
@@ -62,7 +65,6 @@ const LIVE = location.protocol.startsWith('http') && new URLSearchParams(locatio
 let coreSources = new Set(['master']);
 const sourceOf = (id) => boardOfOutput(id, cachedSetup()?.arch || DEFAULT_ARCH)?.source ?? null;
 const isReal = (id) => LIVE && coreSources.has(sourceOf(id));
-await initDemo();
 const panel = startElectricalMock(store.apply, isReal);
 const outErr = new Map(); // uscita → [messaggio, scadenza]
 

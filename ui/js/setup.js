@@ -77,7 +77,10 @@ async function mockApi(method, path, body) {
   if (path === '/api/v1/alarms/test') return fake.session ? { ok: true, status: 200, json: { ok: true } } : { ok: false, status: 401, json: {} };
   if (path === '/api/v1/io') return { ok: true, status: 200, json: { master: { connected: true, di: '10010000', do: '00000000' } } };
   if (path === '/api/v1/state') return { ok: true, status: 200, json: { values: { 'wind.tws': { value: 7.9, src: 'n2k', fresh: true } } } };
-  if (path === '/api/v1/demo') { if (method === 'PUT') fake.demo = !!body?.on; return { ok: true, status: 200, json: { ok: true, on: !!fake.demo } }; }
+  if (path === '/api/v1/demo') {
+    if (method === 'PUT') { if ('on' in body) fake.demo = !!body.on; if (body.timeScale) fake.scale = body.timeScale; }
+    return { ok: true, status: 200, json: { ok: true, on: !!fake.demo, timeScale: fake.scale || 1 } };
+  }
   if (path === '/api/v1/system/status') return { ok: true, status: 200, json: mockStatus() };
   if (path.startsWith('/api/v1/ble') || path === '/api/v1/setup/victron-key') return mockBle(method, path, body);
   return { ok: false, status: 404, json: {} };
