@@ -40,6 +40,8 @@ struct Store {
     dir: Option<PathBuf>,
     grid: Option<Arc<Value>>,
     grib: Option<Arc<Value>>,
+    /// Previsione lungo l'ultima rotta pianificata (pagina Pianifica).
+    plan: Option<Arc<Value>>,
     /// Ultimo tentativo di scarico: (ora ms, errore se è andato male).
     last_try: Option<(u64, Option<String>)>,
 }
@@ -77,10 +79,12 @@ pub fn init(data_dir: Option<&PathBuf>, bus: Arc<Bus>) {
         .as_ref()
         .and_then(|d| read_json(&d.join("previsione.json")));
     let grib = dir.as_ref().and_then(|d| read_json(&d.join("grib.json")));
+    let plan = dir.as_ref().and_then(|d| read_json(&d.join("piano.json")));
     with(|s| {
         s.dir = dir;
         s.grid = grid;
         s.grib = grib;
+        s.plan = plan;
     });
     let _ = BUS.set(bus);
 }
@@ -237,14 +241,14 @@ fn as_list(v: Value) -> Vec<Value> {
 }
 
 /// Coordinate con tre decimali per l'URL di Open-Meteo.
-fn ll(pts: &[(f64, f64)]) -> String {
+fn ll(pts: &[(f64, f64)], days: u32) -> String {
     let lat: Vec<String> = pts.iter().map(|p| format!("{:.3}", p.0)).collect();
     let lon: Vec<String> = pts
         .iter()
         .map(|p| format!("{:.3}", wrap_lon(p.1)))
         .collect();
     format!(
-        "?latitude={}&longitude={}&timeformat=unixtime&forecast_days={DAYS}",
+        "?latitude={}&longitude={}&timeformat=unixtime&forecast_days={days}",
         lat.join(","),
         lon.join(",")
     )
@@ -348,9 +352,21 @@ async fn download(a: Area) -> Result<Value, String> {
         .iter()
         .flat_map(|la| lons.iter().map(move |lo| (*la, *lo)))
         .collect();
+    let (t0, nt, cells) = download_pts(&pts, DAYS).await?;
+    let k = 1000.0;
+    Ok(json!({
+        "lats": lats.iter().map(|x| (x * k).round() / k).collect::<Vec<_>>(),
+        "lons": lons.iter().map(|x| (x * k).round() / k).collect::<Vec<_>>(),
+        "t0": t0, "nt": nt, "dt": H, "cells": cells, "at": now_ms(),
+        "src": "open-meteo",
+    }))
+}
+
+/// Previsione ora per ora per una lista di punti (vento e, a gruppi di 40, mare).
+async fn download_pts(pts: &[(f64, f64)], days: u32) -> Result<(i64, usize, Vec<Value>), String> {
     let wind_url = format!(
         "https://api.open-meteo.com/v1/forecast{}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,cape,precipitation&wind_speed_unit=kn",
-        ll(&pts)
+        ll(pts, days)
     );
     let wind = as_list(curl_json(&wind_url).await?);
     if wind.len() != pts.len() {
@@ -362,7 +378,7 @@ async fn download(a: Area) -> Result<Value, String> {
     for group in pts.chunks(40) {
         let url = format!(
             "https://marine-api.open-meteo.com/v1/marine{}&hourly=ocean_current_velocity,ocean_current_direction,wave_height",
-            ll(group)
+            ll(group, days)
         );
         let got = match curl_json(&url).await {
             Ok(v) => Ok(v),
@@ -378,14 +394,7 @@ async fn download(a: Area) -> Result<Value, String> {
             Err(_) => sea.extend(std::iter::repeat_n(None, group.len())),
         }
     }
-    let (t0, nt, cells) = cells_from(&wind, &sea)?;
-    let k = 1000.0;
-    Ok(json!({
-        "lats": lats.iter().map(|x| (x * k).round() / k).collect::<Vec<_>>(),
-        "lons": lons.iter().map(|x| (x * k).round() / k).collect::<Vec<_>>(),
-        "t0": t0, "nt": nt, "dt": H, "cells": cells, "at": now_ms(),
-        "src": "open-meteo",
-    }))
+    cells_from(&wind, &sea)
 }
 
 /// Posizione vera della barca (non quella del simulatore).
@@ -606,6 +615,78 @@ async fn post_grib(Query(q): Query<HashMap<String, String>>, body: Bytes) -> Res
     }
 }
 
+/// Previsione lungo una rotta (pagina Pianifica): i punti attorno alla rotta, scaricati dal
+/// Raspberry e tenuti per tutti gli schermi. Si può anche lasciare quella scaricata da uno schermo.
+async fn post_points(Json(b): Json<Value>) -> Response {
+    let key: String = b["key"].as_str().unwrap_or("").chars().take(4000).collect();
+    let Some(list) = b["pts"]
+        .as_array()
+        .filter(|l| !l.is_empty() && l.len() <= 600)
+    else {
+        return err(StatusCode::BAD_REQUEST, "punti non validi");
+    };
+    let samples: Vec<Value> = list
+        .iter()
+        .filter_map(|p| {
+            let (lat, lon) = (p["lat"].as_f64()?, p["lon"].as_f64()?);
+            (lat.abs() <= 85.0 && lon.abs() <= 540.0)
+                .then(|| json!({ "lat": lat, "lon": lon, "leg": p["leg"] }))
+        })
+        .collect();
+    if samples.len() != list.len() {
+        return err(StatusCode::BAD_REQUEST, "punti non validi");
+    }
+    let days = b["days"].as_u64().unwrap_or(7).clamp(1, 16) as u32;
+    let pts: Vec<(f64, f64)> = samples
+        .iter()
+        .map(|p| {
+            (
+                p["lat"].as_f64().unwrap_or(0.0),
+                p["lon"].as_f64().unwrap_or(0.0),
+            )
+        })
+        .collect();
+    let res = {
+        let _g = BUSY.lock().await;
+        download_pts(&pts, days).await
+    };
+    match res {
+        Ok((t0, nt, cells)) => {
+            let v = json!({
+                "key": key, "samples": samples, "t0": t0, "nt": nt, "dt": H,
+                "cells": cells, "at": now_ms(), "src": "open-meteo",
+            });
+            save_file("piano.json", &v);
+            let r = grid_response(&v);
+            with(|s| s.plan = Some(Arc::new(v)));
+            r
+        }
+        Err(e) => err(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+async fn get_points() -> Response {
+    match with(|s| s.plan.clone()) {
+        Some(v) => grid_response(&v),
+        None => err(StatusCode::NOT_FOUND, "nessuna previsione lungo una rotta"),
+    }
+}
+
+async fn put_points(Json(v): Json<Value>) -> Response {
+    let ok = v["cells"]
+        .as_array()
+        .is_some_and(|c| !c.is_empty() && c.len() <= 600)
+        && v["samples"].as_array().map(Vec::len) == v["cells"].as_array().map(Vec::len)
+        && v["t0"].is_i64()
+        && v["key"].is_string();
+    if !ok {
+        return err(StatusCode::BAD_REQUEST, "previsione non valida");
+    }
+    save_file("piano.json", &v);
+    with(|s| s.plan = Some(Arc::new(v)));
+    Json(json!({ "ok": true })).into_response()
+}
+
 async fn delete_grib() -> Json<Value> {
     set_grib(None);
     Json(json!({ "ok": true }))
@@ -616,6 +697,10 @@ pub fn router() -> Router {
         .route("/api/v1/meteo", routing::get(status))
         .route("/api/v1/meteo/grid", routing::get(get_grid).put(put_grid))
         .route("/api/v1/meteo/area", routing::post(post_area))
+        .route(
+            "/api/v1/meteo/points",
+            routing::get(get_points).post(post_points).put(put_points),
+        )
         .route(
             "/api/v1/meteo/grib",
             routing::post(post_grib).delete(delete_grib),

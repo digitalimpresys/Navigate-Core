@@ -490,14 +490,14 @@ export function createMeteo(env) {
   mapBox.appendChild(tip);
   tip.addEventListener('click', (e) => { if (e.target.closest('[data-mx="tip-close"]')) tip.hidden = true; });
 
-  const coversLL = (lat, lon) => grid && lat >= grid.lats[0] && lat <= grid.lats[grid.lats.length - 1] && lon >= grid.lons[0] && lon <= grid.lons[grid.lons.length - 1];
+  const coversLL = (lat, lon, g = grid) => !!g && lat >= g.lats[0] && lat <= g.lats[g.lats.length - 1] && lon >= g.lons[0] && lon <= g.lons[g.lons.length - 1];
   function coversView(v = lastView) {
     if (!v || !v.w) return true;
     const a = v.ll(0, 0), b = v.ll(v.w, v.h);
     return !!grid && coversLL(a.lat, a.lon) && coversLL(b.lat, b.lon);
   }
-  function gridAt(lat, lon, f) {
-    const g = grid, nla = g.lats.length, nlo = g.lons.length;
+  function gridAt(lat, lon, f, g = grid) {
+    const nla = g.lats.length, nlo = g.lons.length;
     const fy = (lat - g.lats[0]) / (g.lats[nla - 1] - g.lats[0]) * (nla - 1), fx = (lon - g.lons[0]) / (g.lons[nlo - 1] - g.lons[0]) * (nlo - 1);
     if (!(fy >= 0 && fy <= nla - 1 && fx >= 0 && fx <= nlo - 1)) return null;
     const y0 = Math.min(Math.floor(fy), nla - 2), x0 = Math.min(Math.floor(fx), nlo - 2), ky = fy - y0, kx = fx - x0;
@@ -861,7 +861,6 @@ export function createMeteo(env) {
     if (pts.length < 2) return;
     const key = routeKey(pts);
     savePlan();
-    const have = planData && planData.key === key && !!planData.cells?.[0]?.wc;
     const run = () => {
       plan.name = r.name; plan.routeId = r.id;
       const o = { stw: plan.stw, sail: plan.sail, beat: plan.beat, corr: plan.corr, polar: plan.sail && plan.useP ? getPolar() : null, eff: plan.eff / 100 };
@@ -883,21 +882,56 @@ export function createMeteo(env) {
       };
       setTimeout(() => next(0), 0);
     };
+    const samples = samplesOf(pts);
+    const from = (d) => (d.src === 'grib' ? `${L('Vento dal file GRIB', 'Wind from the GRIB file')} ${esc(d.name || '')}` : `${L('Previsioni del', 'Forecast of')} ${fmtAge(d.at)}`);
+    const use = (d, msg) => { planData = d; save('planData', d); planBusy = false; planMsg = msg || from(d); run(); };
+    // Col file GRIB scelto nella scheda Meteo si pianifica con quello, se copre la rotta
+    if (onGrib()) {
+      const d = planFromGrid(gribGrid, samples, key);
+      if (d) { use(d); return; }
+    }
+    const have = planData && planData.key === key && planData.src !== 'grib' && !!planData.cells?.[0]?.wc;
     // Una previsione di meno di tre ore per la stessa rotta si riusa senza scaricare
-    if (have && (!download || Date.now() - planData.at < 3 * H * 1000)) { planMsg = `${L('Previsioni del', 'Forecast of')} ${fmtAge(planData.at)}`; run(); return; }
+    if (have && (!download || Date.now() - planData.at < 3 * H * 1000)) { planMsg = from(planData); run(); return; }
     if (!download && !have) return;
     planBusy = true; refresh();
-    const samples = samplesOf(pts);
-    forecast(samples, 7).then((d) => {
-      planData = Object.assign(d, { key, samples: samples.map((s) => ({ lat: s.lat, lon: s.lon, leg: s.leg })) });
-      save('planData', planData);
-      planBusy = false; planMsg = `${L('Previsioni del', 'Forecast of')} ${fmtAge(planData.at)}`; run();
-    }, () => {
-      planBusy = false;
-      planMsg = have ? `${L('Senza internet: uso le previsioni del', 'No internet: using the forecast of')} ${fmtAge(planData.at)}`
-        : L('Previsioni non scaricate: serve internet sul Raspberry o su questo schermo.', 'Forecast not downloaded: internet needed on the Raspberry or on this screen.');
-      if (have) run(); else refresh();
+    const body = { key, days: 7, pts: samples.map((s) => ({ lat: s.lat, lon: s.lon, leg: s.leg })) };
+    // Prima il Raspberry (la tiene per tutti gli schermi), poi lo schermo da solo
+    coreJSON('/api/v1/meteo/points', { method: 'POST', body }, 120000)
+      .catch((e) => forecast(samples, 7).then((d) => {
+        const v = Object.assign(d, { key, dt: H, samples: body.pts, src: 'open-meteo' });
+        if (e.core) coreJSON('/api/v1/meteo/points', { method: 'PUT', body: v }).catch(() => {});
+        return v;
+      }))
+      .then((d) => use(d), async () => {
+        // Senza internet: quella del Raspberry per questa rotta, quella dello schermo, o la griglia
+        const kept = await coreJSON('/api/v1/meteo/points').catch(() => null);
+        const old = [kept, have ? planData : null].filter((x) => x && x.key === key).sort((a, b) => b.at - a.at)[0];
+        if (old) { use(old, `${L('Senza internet: uso le previsioni del', 'No internet: using the forecast of')} ${fmtAge(old.at)}`); return; }
+        const g = planFromGrid(gribGrid, samples, key) || planFromGrid(omGrid, samples, key);
+        if (g) { use(g, `${L('Senza internet', 'No internet')}: ${from(g)}`); return; }
+        planBusy = false;
+        planMsg = L('Previsioni non scaricate: serve internet sul Raspberry o su questo schermo, o un file GRIB che copra la rotta (scheda Meteo).', 'Forecast not downloaded: internet needed on the Raspberry or on this screen, or a GRIB file covering the route (Weather tab).');
+        refresh();
+      });
+  }
+  // Previsione lungo la rotta presa da una griglia (file GRIB o previsione della zona), se copre
+  // tutti i punti: serve in mare senza internet.
+  function planFromGrid(g, samples, key) {
+    if (!g || !samples.every((s) => coversLL(s.lat, s.lon, g))) return null;
+    const n = g.nt, cells = samples.map((s) => {
+      const c = { wu: [], wv: [], wg: [], cu: [], cv: [], wh: [], wc: [], cape: [], pr: [] };
+      for (let k = 0; k < n; k++) {
+        const x = gridAt(s.lat, s.lon, k, g);
+        c.wu.push(x ? Math.round(x.u * 10) / 10 : null); c.wv.push(x ? Math.round(x.v * 10) / 10 : null);
+        c.wg.push(x && x.g != null ? Math.round(x.g * 10) / 10 : null);
+        c.cu.push(x && x.cu != null ? x.cu : null); c.cv.push(x && x.cv != null ? x.cv : null);
+        c.wh.push(x && x.wh != null ? x.wh : null); c.wc.push(x && x.wc != null ? x.wc : null);
+        c.cape.push(x && x.cape != null ? x.cape : null); c.pr.push(x && x.pr != null ? x.pr : null);
+      }
+      return c;
     });
+    return { key, samples: samples.map((s) => ({ lat: s.lat, lon: s.lon, leg: s.leg })), t0: g.t0, nt: n, dt: g.dt || H, cells, at: g.at, src: g.src, name: g.name };
   }
   function showPlanOnMap() {
     const r = plan.res;
