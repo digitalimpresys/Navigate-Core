@@ -10,8 +10,8 @@ import { startElectricalMock } from './electrical-source.js';
 import { initDemo } from './demo.js';
 import { startDataSource } from './source.js';
 
-// Prima di tutto: si sa se il core è in modalità dimostrazione (simulazioni accese o no).
-await initDemo();
+// Prima di tutto: modalità dimostrazione (ultimo stato visto, verificato subito col core).
+initDemo();
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);

@@ -36,23 +36,25 @@ function badge() {
   (document.body || document.documentElement).appendChild(b);
 }
 
-/** Da chiamare (e aspettare) prima di avviare le parti che possono simulare. */
+const KEY = 'nc.demo';
+
+/** Da chiamare prima di avviare le parti che possono simulare. Non fa aspettare la pagina: usa
+ *  l'ultimo stato visto su questo schermo e lo controlla col core subito dopo; se era cambiato
+ *  la pagina si ricarica da sola. */
 export function initDemo() {
   if (started) return started;
-  started = (async () => {
-    if (!LOCAL) {
-      // All'avvio si aspetta il core al massimo ~8 s: senza risposta si parte senza simulazioni.
-      for (let i = 0; i < 2; i++) {
-        const v = await read();
-        if (v !== null) { on = v; break; }
-      }
-      setInterval(async () => {
-        const v = await read();
-        if (v !== null && v !== on) location.reload();
-      }, 5000);
-    }
-    if (document.body) badge(); else addEventListener('DOMContentLoaded', badge);
-    return on;
-  })();
+  if (!LOCAL) {
+    try { on = localStorage.getItem(KEY) === '1'; } catch { on = false; }
+    const check = async () => {
+      const v = await read();
+      if (v === null) return;
+      try { localStorage.setItem(KEY, v ? '1' : '0'); } catch { /* ignorato */ }
+      if (v !== on) location.reload();
+    };
+    check();
+    setInterval(check, 5000);
+  }
+  if (document.body) badge(); else addEventListener('DOMContentLoaded', badge);
+  started = Promise.resolve(on);
   return started;
 }
