@@ -10,6 +10,9 @@
 #                                     Serve anche come immagine per un Pi di scorta.
 #   ... --escludi /home/gianni/vecchio --escludi /var/lib/navplotter
 #                                     lascia fuori dalla copia cartelle che in barca non servono
+#   ... --si --dati-a-caldo --esclusioni-salvate --stato FILE
+#                                     come lo usa Setup → Sistema → Copia di scorta: niente domande,
+#                                     Navigate resta acceso, cartelle escluse = l'ultima volta a mano
 # Restano sempre fuori: file di compilazione (*/target del core), cache (anche di apt), swap.
 #
 # La scheda nuova va in un lettore USB collegato al Pi. Il risultato:
@@ -26,8 +29,13 @@
 
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
-die() { echo "ERRORE: $*" >&2; exit 1; }
+say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; stato lavoro "$*"; }
+STATO=''
+json_str() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
+stato() { [ -n "$STATO" ] || return 0
+  printf '{"fase":"%s","messaggio":%s,"quando":"%s"}\n' "$1" "$(json_str "$2")" "$(date -Iseconds)" > "$STATO.tmp" \
+    && mv -f "$STATO.tmp" "$STATO"; }
+die() { echo "ERRORE: $*" >&2; stato errore "$*"; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "Serve sudo: sudo $0 $*"
 
 ROOTDEV="$(findmnt -no SOURCE /)"
@@ -50,13 +58,26 @@ if [ "$1" = --immagine ]; then
 else
   DEV="$1"; shift
 fi
-ESCLUDI=()
+ESCLUDI=(); SI=''; A_CALDO=''; SALVATE=''
+SALVA_ESCL=/var/lib/navigate-app/copia-escludi
 while [ $# -gt 0 ]; do
   case "$1" in
     --escludi) [ -e "${2:-}" ] || die "Non esiste: ${2:-}"; ESCLUDI+=("$(realpath "$2")"); shift 2 ;;
+    --si) SI=1; shift ;;
+    --dati-a-caldo) A_CALDO=1; shift ;;
+    --esclusioni-salvate) SALVATE=1; shift ;;
+    --stato) STATO="${2:-}"; shift 2 ;;
     *) die "Opzione sconosciuta: $1" ;;
   esac
 done
+if [ -n "$SALVATE" ]; then
+  while IFS= read -r l; do [ -e "$l" ] && ESCLUDI+=("$l"); done < "$SALVA_ESCL" 2>/dev/null || true
+elif [ ${#ESCLUDI[@]} -gt 0 ]; then
+  mkdir -p "$(dirname "$SALVA_ESCL")"; printf '%s\n' "${ESCLUDI[@]}" > "$SALVA_ESCL"
+fi
+# Sistema protetto (overlayroot attivo): si copia il sistema "vero" sotto lo strato in RAM.
+SRC=/
+if findmnt -no TARGET /media/root-ro >/dev/null 2>&1; then SRC=/media/root-ro/; fi
 # Sempre fuori: compilazioni del core (si rifanno o arrivano da GitHub) e cache.
 for d in "$KIOSK_HOME"/navigate-core/core/target "$KIOSK_HOME"/.cache /root/.cache; do
   [ -e "$d" ] && ESCLUDI+=("$d")
@@ -114,7 +135,9 @@ echo "  sistema  $ROOT_GB GB  (da copiare: $(( SYS / GB )) GB; lasciati fuori: $
 echo "  dati     ~$DATA_GB GB  (in uso adesso: $(( USED_DATA / 1024 ** 2 )) MB)"
 echo "  nella partizione dati:"; printf '    %s\n' "${PERSIST[@]}"
 echo
-if [ -z "$IMG" ]; then
+if [ -n "$SI" ]; then
+  :
+elif [ -z "$IMG" ]; then
   echo "TUTTO quello che c'è su $DEV verrà cancellato. La SD di adesso non si tocca."
   read -r -p "Per continuare scrivi il nome del disco ($(basename "$DEV")): " ok
   [ "$ok" = "$(basename "$DEV")" ] || die "Annullato."
@@ -127,6 +150,7 @@ fi
 # --- 1. Sistema di partenza pronto per la sola lettura ---------------------------------------
 say "Preparo questo sistema (overlayroot, aggiornamenti, manutenzione)"
 if ! dpkg -s overlayroot >/dev/null 2>&1; then
+  [ "$SRC" = / ] || die "Manca overlayroot: passa in manutenzione (navigate-manutenzione on)."
   apt-get install -y overlayroot   # da solo non cambia niente: serve il parametro in cmdline.txt
 fi
 ls /boot/firmware/initramfs* >/dev/null 2>&1 || die "Manca l'initramfs in /boot/firmware: serve per la sola lettura."
@@ -176,13 +200,14 @@ EXCL=(--exclude=/proc/* --exclude=/sys/* --exclude=/dev/* --exclude=/run/* --exc
 for p in "${PERSIST[@]}"; do EXCL+=("--exclude=$p/*"); done
 for p in "${ESCLUDI[@]:-}"; do [ -n "$p" ] && EXCL+=("--exclude=$p"); done
 [ -n "$IMG" ] && EXCL+=("--exclude=$RAW" "--exclude=$IMG")
-rsync -aHAXx --numeric-ids --info=progress2 "${EXCL[@]}" / "$T/"
+rsync -aHAXx --numeric-ids --info=progress2 "${EXCL[@]}" "$SRC" "$T/"
 rsync -rt --modify-window=2 /boot/firmware/ "$T/boot/firmware/"
 
 # --- 4. Dati (con i servizi fermi, così sono coerenti) ---------------------------------------
 say "Copia dei dati di Navigate"
 FERMATI=()
-for s in navigate-core navigate-vision tailscaled; do
+# Dal Setup Navigate resta acceso: i suoi file si scrivono sempre interi (temporaneo + rinomina).
+[ -n "$A_CALDO" ] || for s in navigate-core navigate-vision tailscaled; do
   systemctl is-active -q "$s" && { systemctl stop "$s"; FERMATI+=("$s"); }
 done
 for p in "${PERSIST[@]}"; do
@@ -260,6 +285,7 @@ MSG
   exit 0
 fi
 say "Fatto"
+stato fatto "Copia di scorta pronta su $DEV ($(date '+%d/%m %H:%M'))"
 cat <<MSG
 La scheda nuova è pronta. Adesso:
   1. sudo poweroff
