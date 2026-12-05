@@ -39,6 +39,18 @@ function getJSON(url) {
   return fetch('/meteo?url=' + encodeURIComponent(url), { signal: AbortSignal.timeout(25000) }).then(json).catch(viaWeb);
 }
 
+// Chiamata al core; un errore porta core = true se il core ha risposto (per esempio senza internet).
+function coreJSON(path, o = {}, ms = 15000) {
+  const init = { method: o.method || 'GET', cache: 'no-store', signal: AbortSignal.timeout(ms) };
+  if (o.body !== undefined) { init.body = JSON.stringify(o.body); init.headers = { 'Content-Type': 'application/json' }; }
+  return fetch(path, init).then((r) => r.json().catch(() => ({})).then((j) => {
+    if (r.ok) return j;
+    const e = new Error((j && (j.error || j.reason)) || 'HTTP ' + r.status);
+    e.core = r.status !== 404 && r.status !== 405;
+    throw e;
+  }));
+}
+
 // ---------- previsioni ----------
 // Per una lista di punti: vento, raffiche, corrente e onde ora per ora. Vento e corrente come vettori
 // (u verso est, v verso nord, dove va l'aria o l'acqua), così si possono mediare nel tempo e nello spazio.
@@ -90,7 +102,7 @@ function forecast(pts, days) {
   });
 }
 // Indice orario (frazionario) di t in una previsione, o null fuori
-function tIdx(d, t) { const f = (t - d.t0) / H; return f < 0 || f > d.nt - 1 ? null : f; }
+function tIdx(d, t) { const f = (t - d.t0) / (d.dt || H); return f < 0 || f > d.nt - 1 ? null : f; }
 function lin(arr, f) {
   if (!arr) return null;
   if (arr.length === 1) return arr[0];
@@ -103,16 +115,17 @@ function cellAt(c, f) {
   if (u == null || v == null) return null;
   const cu = lin(c.cu, f), cv = lin(c.cv, f);
   const wc = c.wc ? c.wc[Math.min(c.wc.length - 1, Math.round(f))] : null;
-  return { u, v, g: lin(c.wg, f), cu: cu == null || cv == null ? null : cu, cv: cu == null || cv == null ? null : cv, wh: lin(c.wh, f),
+  return { u, v, g: lin(c.wg, f), ps: lin(c.ps, f), cu: cu == null || cv == null ? null : cu, cv: cu == null || cv == null ? null : cv, wh: lin(c.wh, f),
     wc: wc == null ? null : wc, cape: lin(c.cape, f), pr: lin(c.pr, f) };
 }
 // Media pesata di alcuni campioni; corrente e onde solo dove il modello del mare le dà
 function blend(list) {
-  const o = { u: 0, v: 0, g: 0, cu: 0, cv: 0, wh: 0, cape: 0, pr: 0, wc: null }, wt = { w: 0, g: 0, c: 0, h: 0, k: 0, p: 0 };
+  const o = { u: 0, v: 0, g: 0, ps: 0, cu: 0, cv: 0, wh: 0, cape: 0, pr: 0, wc: null }, wt = { w: 0, g: 0, s: 0, c: 0, h: 0, k: 0, p: 0 };
   for (const [s, k] of list) {
     if (!s || k <= 0) continue;
     o.u += s.u * k; o.v += s.v * k; wt.w += k;
     if (s.g != null) { o.g += s.g * k; wt.g += k; }
+    if (s.ps != null) { o.ps += s.ps * k; wt.s += k; }
     if (s.cu != null) { o.cu += s.cu * k; o.cv += s.cv * k; wt.c += k; }
     if (s.wh != null) { o.wh += s.wh * k; wt.h += k; }
     if (s.cape != null) { o.cape += s.cape * k; wt.k += k; }
@@ -121,7 +134,7 @@ function blend(list) {
     if (s.wc != null && k > 0.15) o.wc = Math.max(o.wc == null ? 0 : o.wc, s.wc);
   }
   if (!wt.w) return null;
-  return { u: o.u / wt.w, v: o.v / wt.w, g: wt.g ? o.g / wt.g : null, cu: wt.c ? o.cu / wt.c : null, cv: wt.c ? o.cv / wt.c : null, wh: wt.h ? o.wh / wt.h : null,
+  return { u: o.u / wt.w, v: o.v / wt.w, g: wt.g ? o.g / wt.g : null, ps: wt.s ? o.ps / wt.s : null, cu: wt.c ? o.cu / wt.c : null, cv: wt.c ? o.cv / wt.c : null, wh: wt.h ? o.wh / wt.h : null,
     cape: wt.k ? o.cape / wt.k : null, pr: wt.p ? o.pr / wt.p : null, wc: o.wc };
 }
 // Rischio temporali: 0 niente, 1 aria instabile o rovesci, 2 temporale, 3 temporale forte o grandine
@@ -461,8 +474,9 @@ export const _test = { simulate, simulateIso, genPolar, parsePolar, formatPolar,
  */
 export function createMeteo(env) {
   const { map, panel, mapBox } = env;
-  let grid = load('grid');
-  const mx = { layer: load('layer') || null, last: load('last') || 'wind', time: nowHour(), busy: false, tried: 0, err: null, noCur: false };
+  // Previsione scaricata (Open-Meteo, tenuta dal Raspberry per tutti gli schermi) e file GRIB aperto.
+  let omGrid = load('grid'), gribGrid = null, gribInfo = null, grid = omGrid;
+  const mx = { src: load('src') === 'grib' ? 'grib' : 'om', layer: load('layer') || null, last: load('last') || 'wind', time: nowHour(), busy: false, tried: 0, err: null, noCur: false };
   const plan = Object.assign({ route: null, dep: null, stw: 5, sail: false, iso: true, beat: 45, corr: 1, useP: true, eff: 90, lwl: 8.5, kind: 'cruiser' }, load('plan') || {});
   plan.show = false; plan.res = null; plan.alts = null; plan.name = '';
   let planData = load('planData');
@@ -493,24 +507,71 @@ export function createMeteo(env) {
   // Previsione per l'area della carta (un terzo in più per lato), se la carta esce dall'area o se ha più di 3 ore
   function ensureGrid(force) {
     const v = lastView;
-    if (mx.busy || !v || !v.w) return;
+    if (onGrib() || mx.busy || !v || !v.w) return;
     const fresh = grid && Date.now() - grid.at < 3 * H * 1000 && coversView(v);
     if (!force && (fresh || (mx.err && Date.now() - mx.tried < 60000) || Date.now() - mx.tried < 3000)) return;
     const a = v.ll(-v.w / 3, -v.h / 3), b = v.ll(v.w * 4 / 3, v.h * 4 / 3);
+    const area = { s: Math.min(a.lat, b.lat), n: Math.max(a.lat, b.lat), w: Math.min(a.lon, b.lon), e: Math.max(a.lon, b.lon), force: !!force };
+    mx.busy = true; mx.tried = Date.now(); mx.err = null; refresh();
+    const done = (g) => { omGrid = g; save('grid', g); pick(); mx.busy = false; clampTime(); refresh(); map.redraw(); };
+    const fail = (e) => { mx.busy = false; mx.err = String((e && e.message) || e); refresh(); };
+    // Prima il Raspberry: scarica e tiene la previsione per tutti gli schermi
+    coreJSON('/api/v1/meteo/area', { method: 'POST', body: area }, 60000).then(done, (e) => {
+      // Senza core (anteprima) o senza internet sul Raspberry: lo schermo prova da solo
+      // e, se ci riesce, lascia la previsione al Raspberry.
+      browserGrid(area).then((g) => {
+        done(g);
+        if (e.core) coreJSON('/api/v1/meteo/grid', { method: 'PUT', body: g }).catch(() => {});
+      }, () => fail(e.core ? e : new Error(L('niente internet', 'no internet'))));
+    });
+  }
+  function browserGrid(area) {
     const n = 10, lats = [], lons = [];
-    for (let i = 0; i < n; i++) { lats.push(b.lat + (a.lat - b.lat) * i / (n - 1)); lons.push(a.lon + (b.lon - a.lon) * i / (n - 1)); }
+    for (let i = 0; i < n; i++) { lats.push(area.s + (area.n - area.s) * i / (n - 1)); lons.push(area.w + (area.e - area.w) * i / (n - 1)); }
     const pts = [];
     for (const la of lats) for (const lo of lons) pts.push({ lat: la, lon: lo });
-    mx.busy = true; mx.tried = Date.now(); mx.err = null; refresh();
-    forecast(pts, 4).then((d) => {
-      grid = { lats: lats.map((x) => Math.round(x * 1000) / 1000), lons: lons.map((x) => Math.round(x * 1000) / 1000), t0: d.t0, nt: d.nt, cells: d.cells, at: d.at };
-      save('grid', grid);
-      mx.busy = false; clampTime(); refresh(); map.redraw();
-    }, (e) => { mx.busy = false; mx.err = String((e && e.message) || e); refresh(); });
+    return forecast(pts, 4).then((d) => ({ lats: lats.map((x) => Math.round(x * 1000) / 1000), lons: lons.map((x) => Math.round(x * 1000) / 1000), t0: d.t0, nt: d.nt, dt: H, cells: d.cells, at: d.at, src: 'open-meteo' }));
+  }
+  // Griglia mostrata: il GRIB se scelto e aperto, altrimenti la previsione scaricata
+  const onGrib = () => mx.src === 'grib' && !!gribGrid;
+  function pick() {
+    grid = onGrib() ? gribGrid : omGrid;
+    if (onGrib() && mx.layer && mx.layer !== 'wind') mx.layer = 'wind';
+  }
+  // Allinea lo schermo al Raspberry: previsione più recente scaricata da lui (anche da solo, per la
+  // zona della barca) e file GRIB aperto da qualunque schermo.
+  let syncing = false;
+  function sync() {
+    if (syncing) return;
+    syncing = true;
+    coreJSON('/api/v1/meteo').then(async (st) => {
+      let changed = false;
+      if (st.grid && (!omGrid || st.grid.at > omGrid.at)) {
+        const g = await coreJSON('/api/v1/meteo/grid').catch(() => null);
+        if (g) { omGrid = g; save('grid', g); changed = true; }
+      }
+      if (st.grib && (!gribGrid || gribGrid.at !== st.grib.at)) {
+        const g = await coreJSON('/api/v1/meteo/grid?src=grib').catch(() => null);
+        if (g) { gribGrid = g; gribInfo = st.grib; changed = true; }
+      } else if (!st.grib && gribGrid) { gribGrid = null; gribInfo = null; changed = true; }
+      if (changed) { pick(); clampTime(); refresh(); map.redraw(); }
+    }).catch(() => {}).finally(() => { syncing = false; });
+  }
+  sync();
+  setInterval(() => { if (mx.layer || kind) sync(); }, 5 * 60 * 1000);
+  function openGrib(f) {
+    if (f.size > 40 * 1024 * 1024) { mx.gribMsg = L('File troppo grande (al massimo 40 MB)', 'File too large (40 MB at most)'); refresh(); return; }
+    mx.gribMsg = L('Leggo il file…', 'Reading the file…'); refresh();
+    fetch('/api/v1/meteo/grib?name=' + encodeURIComponent(f.name), { method: 'POST', body: f, signal: AbortSignal.timeout(120000) })
+      .then((r) => r.json().then((j) => { if (!r.ok || !j.ok) throw new Error(j.error || 'HTTP ' + r.status); return j; }))
+      .then(() => { mx.gribMsg = ''; mx.src = 'grib'; save('src', 'grib'); gribGrid = null; sync(); }, (e) => { mx.gribMsg = L('File non letto: ', 'File not read: ') + e.message; refresh(); });
+  }
+  function dropGrib() {
+    coreJSON('/api/v1/meteo/grib', { method: 'DELETE' }).catch(() => {}).finally(() => { gribGrid = null; gribInfo = null; mx.src = 'om'; save('src', 'om'); pick(); refresh(); map.redraw(); });
   }
   function clampTime() {
     if (!grid) return;
-    const lo = Math.max(grid.t0, nowHour() - H), hi = grid.t0 + (grid.nt - 1) * H;
+    const lo = Math.max(grid.t0, nowHour() - H), hi = grid.t0 + (grid.nt - 1) * (grid.dt || H);
     mx.time = Math.max(lo, Math.min(hi, mx.time));
   }
   function setLayer(k) {
@@ -611,10 +672,11 @@ export function createMeteo(env) {
     const lines = [`${L('Vento', 'Wind')} <b>${windKn(s).toFixed(0)} kn</b> ${L('da', 'from')} ${card8(windFrom(s))} (${pad3(windFrom(s))}°)${s.g != null ? ` · ${L('raffiche', 'gusts')} ${s.g.toFixed(0)} kn` : ''}`];
     if (s.cu != null) lines.push(`${L('Corrente', 'Current')} ${dec(curKn(s))} kn ${L('verso', 'towards')} ${card8(curTo(s))} (${pad3(curTo(s))}°)`);
     if (s.wh != null) lines.push(`${L('Onda', 'Waves')} ${dec(s.wh)} m`);
+    if (s.ps != null) lines.push(`${L('Pressione', 'Pressure')} ${Math.round(s.ps)} hPa`);
     const sl = stormLvl(s);
     if (sl || (s.pr || 0) >= 0.1 || s.cape != null) lines.push((sl ? `<b class="${sl > 1 ? 'mx-bad' : 'mx-warn'}">${stormTxt(sl)}</b> · ` : '') + `${L('pioggia', 'rain')} ${dec(s.pr || 0)} mm/h${s.cape != null ? ` · CAPE ${Math.round(s.cape)} J/kg` : ''}`);
     tip.innerHTML = `<div class="mx-tip-head"><b>${esc(fmtWhen(mx.time))}</b><button class="set-btn" data-mx="tip-close">×</button></div>${lines.map((x) => `<div>${x}</div>`).join('')}
-      <div class="rt-hint">${ll.lat.toFixed(4)}, ${ll.lon.toFixed(4)} · ${L('previsione Open-Meteo del', 'Open-Meteo forecast of')} ${esc(fmtAge(grid.at))}</div>`;
+      <div class="rt-hint">${ll.lat.toFixed(4)}, ${ll.lon.toFixed(4)} · ${onGrib() ? 'GRIB ' + gribName() : `${L('previsione Open-Meteo del', 'Open-Meteo forecast of')} ${esc(fmtAge(grid.at))}`}</div>`;
     tip.hidden = false;
     return true;
   }
@@ -623,13 +685,15 @@ export function createMeteo(env) {
   const timeRange = () => {
     // con il piano sulla carta la barra va dalla partenza all'arrivo (un'ora prima e dopo)
     if (plan.show && plan.res) return [Math.floor(plan.res.dep / H) * H - H, Math.ceil(plan.res.end / H) * H + H];
-    return grid ? [Math.max(grid.t0, nowHour() - H), grid.t0 + (grid.nt - 1) * H] : null;
+    return grid ? [Math.max(grid.t0, nowHour() - H), grid.t0 + (grid.nt - 1) * (grid.dt || H)] : null;
   };
+  // Passo della barra: un'ora, o quello del file GRIB (spesso 3 ore)
+  const tStep = () => (plan.show && plan.res ? H : (grid && grid.dt) || H);
   function timeBar() {
     const rg = timeRange();
     if (!rg) return '';
     return `<div class="mx-time"><button class="set-btn" data-mx="prev">◀</button><b class="mx-when">${esc(fmtWhen(mx.time))}</b><button class="set-btn" data-mx="next">▶</button></div>
-      <input type="range" class="mx-slide" min="${rg[0]}" max="${rg[1]}" step="3600" value="${mx.time}">`;
+      <input type="range" class="mx-slide" min="${rg[0]}" max="${rg[1]}" step="${tStep()}" value="${mx.time}">`;
   }
   function planOnMapNote() {
     if (!(plan.show && plan.res)) return '';
@@ -644,7 +708,12 @@ export function createMeteo(env) {
     if (mx.layer === 'wind') return [[5, '< 8'], [10, '8-14'], [16, '14-20'], [22, '20-27'], [30, '> 27']].map((x) => `<span><i style="background:${windCol(x[0])}"></i>${x[1]}</span>`).join('') + '<span>kn</span>';
     return '';
   }
+  const gribName = () => esc((gribInfo && gribInfo.name) || (gribGrid && gribGrid.name) || 'GRIB') + (gribGrid && gribGrid.model ? ' · ' + esc(gribGrid.model) : '');
   function statusNote() {
+    if (onGrib() && grid) {
+      const end = grid.t0 + (grid.nt - 1) * (grid.dt || H), past = end * 1000 < Date.now();
+      return `GRIB ${gribName()} · ${L('fino a', 'until')} ${esc(fmtWhen(end))}${past ? ` <b class="mx-warn">(${L('scaduto', 'expired')})</b>` : ''}${!coversView() ? ' · ' + L('la carta esce dall\'area del file', 'the chart goes beyond the file area') : ''}`;
+    }
     if (mx.layer === 'current' && mx.noCur && !mx.busy) return L('Nessun dato di corrente per quest\'area: tocca Aggiorna per riscaricare', 'No current data for this area: tap Refresh to download again');
     if (mx.busy) return L('Scarico le previsioni…', 'Downloading the forecast…');
     if (mx.err) return grid ? `<b class="mx-warn">${L('Senza internet', 'No internet')}</b>: ${L('previsioni del', 'forecast of')} ${esc(fmtAge(grid.at))}` : `<b class="mx-warn">${L('Nessuna previsione: serve internet sul Raspberry o su questo schermo', 'No forecast yet: internet needed on the Raspberry or on this screen')}</b>`;
@@ -655,14 +724,24 @@ export function createMeteo(env) {
   }
 
   // ---------- scheda Meteo ----------
+  function sourceRow() {
+    if (!gribGrid) return '';
+    const b = (k, t) => `<button data-mx="src" data-k="${k}" class="${(onGrib() ? 'grib' : 'om') === k ? 'on' : ''}">${t}</button>`;
+    return `<div class="seg mx-src">${b('om', L('Previsione scaricata', 'Downloaded forecast'))}${b('grib', L('File GRIB', 'GRIB file'))}</div>`;
+  }
   function renderMeteo() {
     const b = (k, t) => `<button data-mx="layer" data-k="${k}" class="${mx.layer === k ? 'on' : ''}">${t}</button>`;
     return `<div class="rt-card"><div class="rt-title">${L('Meteo sulla carta', 'Weather on the chart')}</div>
-      <div class="seg mx-layers">${b('wind', L('Vento', 'Wind'))}${b('current', L('Corrente', 'Current'))}${b('storm', L('Temporali', 'Storms'))}${b('', L('Spento', 'Off'))}</div>
+      ${sourceRow()}
+      <div class="seg mx-layers">${b('wind', L('Vento', 'Wind'))}${onGrib() ? '' : b('current', L('Corrente', 'Current')) + b('storm', L('Temporali', 'Storms'))}${b('', L('Spento', 'Off'))}</div>
       ${mx.layer ? timeBar() + `<div class="mx-leg">${legend()}</div>` : ''}
       ${planOnMapNote()}
-      <div class="mx-note"><span>${statusNote()}</span>${mx.layer ? `<button class="set-btn" data-mx="refresh" ${mx.busy ? 'disabled' : ''}>${L('Aggiorna', 'Refresh')}</button>` : ''}</div>
-      <div class="rt-hint">${L('Tocca il mare sulla carta per vento, corrente e onda in quel punto. Le previsioni restano nello schermo: senza internet si vedono le ultime, con la loro data.', 'Tap the sea on the chart for wind, current and waves at that point. The forecast stays on this screen: with no internet the last one is shown, with its date.')}</div></div>
+      <div class="mx-note"><span>${statusNote()}</span>${mx.layer && !onGrib() ? `<button class="set-btn" data-mx="refresh" ${mx.busy ? 'disabled' : ''}>${L('Aggiorna', 'Refresh')}</button>` : ''}</div>
+      <div class="rt-hint">${L('Tocca il mare sulla carta per vento, corrente e onda in quel punto. Il Raspberry scarica da solo le previsioni della zona della barca quando ha internet e le tiene per tutti gli schermi: senza internet si vedono le ultime, con la loro data.', 'Tap the sea on the chart for wind, current and waves at that point. The Raspberry downloads the forecast for the boat\'s area by itself when it has internet and keeps it for every screen: with no internet the last one is shown, with its date.')}</div></div>
+      <div class="rt-card"><div class="rt-title">${L('File GRIB', 'GRIB file')}</div>
+      <div class="rt-btns"><label class="set-btn mx-file">${L('Apri file GRIB', 'Open GRIB file')}<input type="file" data-mx="grib-file" hidden></label>
+      ${gribGrid ? `<button class="set-btn" data-mx="grib-drop">${L('Togli il file', 'Remove the file')}</button>` : ''}</div>
+      <div class="rt-hint">${esc(mx.gribMsg || '') || (gribGrid ? `${gribName()} · ${L('aperto il', 'opened on')} ${esc(fmtAge(gribGrid.at))}` : L('Per esempio da Saildocs, XyGrib, Windy o PredictWind (GRIB1 o GRIB2, vento a 10 m). Si apre su tutti gli schermi.', 'For example from Saildocs, XyGrib, Windy or PredictWind (GRIB1 or GRIB2, 10 m wind). It opens on every screen.'))}</div></div>
       <div class="rt-hint">${L('Previsioni Open-Meteo: un aiuto, non sostituiscono bollettini e carte ufficiali.', 'Open-Meteo forecasts: an aid, they do not replace official bulletins and charts.')}</div>`;
   }
 
@@ -850,6 +929,7 @@ export function createMeteo(env) {
   panel.addEventListener('change', (e) => {
     if (!kind) return;
     const el = e.target, k = el.dataset.pl;
+    if (el.dataset.mx === 'grib-file') { const f = el.files && el.files[0]; el.value = ''; if (f) openGrib(f); return; }
     if (el.dataset.mx === 'pol-file') {
       const f = el.files && el.files[0];
       if (f) f.text().then((txt) => { try { save('polar', formatPolar(parsePolar(txt))); polAfter(L('Importata: ', 'Imported: ') + f.name); } catch (err) { polMsg = L('File non riconosciuto: ', 'File not recognised: ') + err.message; refresh(); } });
@@ -876,8 +956,10 @@ export function createMeteo(env) {
     if (!b) return;
     const a = b.dataset.mx;
     if (a === 'layer') setLayer(b.dataset.k || null);
-    else if (a === 'prev') setTime(mx.time - H);
-    else if (a === 'next') setTime(mx.time + H);
+    else if (a === 'prev') setTime(mx.time - tStep());
+    else if (a === 'next') setTime(mx.time + tStep());
+    else if (a === 'src') { mx.src = b.dataset.k === 'grib' && gribGrid ? 'grib' : 'om'; save('src', mx.src); pick(); clampTime(); refresh(); map.redraw(); }
+    else if (a === 'grib-drop') dropGrib();
     else if (a === 'refresh') { if (!lastView) map.redraw(); ensureGrid(true); }
     else if (a === 'plan-off') { plan.show = false; refresh(); map.redraw(); }
     else if (a === 'compute') compute(true);

@@ -18,12 +18,14 @@ mod camvision;
 mod config;
 mod copia;
 mod derived;
+mod grib;
 mod imu;
 mod imupair;
 mod io;
 mod logbook;
 mod lora;
 mod maps;
+mod meteo;
 mod modbus;
 mod navplotter_api;
 mod nmea0183;
@@ -186,6 +188,8 @@ async fn main() {
     let logbook = logbook::Logbook::new(data_dir.as_ref(), bus.clone());
     logbook::spawn(logbook.clone());
     alarms::spawn(bus.clone(), logbook.clone());
+    meteo::init(data_dir.as_ref(), bus.clone());
+    meteo::spawn();
     camalarm::spawn(bus.clone());
     // Simulazione lungo la rotta per le prove al tavolo: sempre spenta all'avvio.
     routesim::spawn(onboard_app.clone());
@@ -253,6 +257,7 @@ async fn main() {
         .merge(navplotter_api::router(nav))
         .merge(maps::router())
         .merge(polar::router())
+        .merge(meteo::router())
         .merge(cameras::router())
         .merge(camvision::router())
         .merge(camalarm::router())
