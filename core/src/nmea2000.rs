@@ -10,7 +10,9 @@ use serde_json::json;
 use std::collections::HashMap;
 
 /// PGN che viaggiano in più frame ("fast packet") fra quelli che ci interessano.
-const FAST: &[u32] = &[126996, 129029, 129038, 129039, 129794, 129809, 129810];
+const FAST: &[u32] = &[
+    126996, 127489, 129029, 129038, 129039, 129794, 129809, 129810,
+];
 /// Un fast packet incompleto si butta dopo questo tempo.
 const FAST_TIMEOUT_MS: u64 = 750;
 
@@ -135,6 +137,7 @@ fn temperature(out: &mut Updates, source: u8, kelvin: Option<f64>) {
     match source {
         0 => out.push(("env.waterTemp", json!(c))),
         1 => out.push(("env.airTemp", json!(c))),
+        3 => out.push(("env.engineRoomTemp", json!(c))),
         _ => {}
     }
 }
@@ -220,6 +223,57 @@ pub fn decode(pgn: u32, d: &[u8]) -> Option<Updates> {
         127245 => {
             if let Some(v) = i16_at(d, 4) {
                 out.push(("nav.rudder", json!(v * 1e-4)));
+            }
+        }
+        // Motore, dati rapidi: giri (solo il primo motore, istanza 0)
+        127488 => {
+            if *d.first()? == 0
+                && let Some(v) = u16_at(d, 1)
+            {
+                out.push(("engine.rpm", json!(v * 0.25)));
+            }
+        }
+        // Motore, parametri (fast packet): temperature, pressione olio, ore, avvisi del motore.
+        // Solo il primo motore (istanza 0). Temperature in °C come il resto del core.
+        127489 => {
+            if *d.first()? != 0 {
+                return Some(out);
+            }
+            if let Some(v) = u16_at(d, 1) {
+                out.push(("engine.oilPressure", json!(v * 100.0)));
+            }
+            if let Some(k) = u16_at(d, 3) {
+                out.push(("engine.oilTemp", json!(k * 0.1 - K0)));
+            }
+            if let Some(k) = u16_at(d, 5) {
+                out.push(("engine.coolantTemp", json!(k * 0.01 - K0)));
+            }
+            if let Some(v) = i16_at(d, 7) {
+                out.push(("engine.alternatorVoltage", json!(v * 0.01)));
+            }
+            if let Some(v) = i16_at(d, 9) {
+                out.push(("engine.fuelRate", json!(v * 0.1)));
+            }
+            if let Some(v) = u32_at(d, 11) {
+                out.push(("engine.hours", json!(v / 3600.0)));
+            }
+            // Avvisi del motore (stato 1): 0 controllo motore, 1 temperatura alta, 2 olio basso.
+            if let Some(&lo) = d.get(18)
+                && d.get(19).is_some_and(|&hi| !(lo == 0xff && hi == 0xff))
+            {
+                out.push(("engine.overTemp", json!(lo & 0x02 != 0)));
+                out.push(("engine.lowOilPressure", json!(lo & 0x04 != 0)));
+                out.push(("engine.checkEngine", json!(lo & 0x01 != 0)));
+            }
+        }
+        // Livello dei serbatoi: solo il carburante (tipo 0), primo serbatoio, in % (0-100)
+        127505 => {
+            let b = *d.first()?;
+            if b & 0x0f == 0
+                && b >> 4 == 0
+                && let Some(v) = i16_at(d, 1)
+            {
+                out.push(("tanks.fuel.level", json!(v * 0.004)));
             }
         }
         // Batteria (istanza 0 = servizi)
@@ -395,6 +449,31 @@ mod tests {
     }
 
     #[test]
+    fn motore() {
+        // 1800 giri/min = 7200 × 0,25
+        let u = decode(127488, &[0, 0x20, 0x1c, 0xff, 0xff, 0x7f, 0xff, 0xff]).unwrap();
+        assert!((get(&u, "engine.rpm") - 1800.0).abs() < 1e-9);
+        // acqua di raffreddamento 92 °C = 365,15 K → 36515 × 0,01; temperatura alta segnalata
+        let mut d = vec![0xffu8; 26];
+        d[0] = 0;
+        d[5..7].copy_from_slice(&36515u16.to_le_bytes());
+        d[11..15].copy_from_slice(&(1234u32 * 3600).to_le_bytes());
+        d[18] = 0x02;
+        d[19] = 0x00;
+        let u = decode(127489, &d).unwrap();
+        assert!((get(&u, "engine.coolantTemp") - 92.0).abs() < 1e-6);
+        assert!((get(&u, "engine.hours") - 1234.0).abs() < 1e-9);
+        assert!(u.contains(&("engine.overTemp", json!(true))));
+        assert!(u.iter().all(|(p, _)| *p != "engine.oilPressure"));
+        // carburante al 75 % (18750 × 0,004)
+        let u = decode(127505, &[0x00, 0x3e, 0x49, 0, 0, 0, 0, 0xff]).unwrap();
+        assert!((get(&u, "tanks.fuel.level") - 75.0).abs() < 1e-9);
+        // secondo motore: ignorato
+        d[0] = 1;
+        assert!(decode(127489, &d).unwrap().is_empty());
+    }
+
+    #[test]
     fn simulatore_dichiarato() {
         let mut d = vec![0u8; 134];
         d[4..18].copy_from_slice(b"SIMULATORE N2K");
@@ -414,7 +493,10 @@ mod tests {
         // rotta impostata: magnetica 1.5708 rad (0x3d5c ≈ 1.5708 → 15708)
         let u = decode(65360, &[0x3b, 0x87, 1, 0xff, 0xff, 0x5c, 0x3d, 0xff]).unwrap();
         assert_eq!(u[0].0, "autopilot.course");
-        assert!((u[0].1.as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-3, "rotta");
+        assert!(
+            (u[0].1.as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-3,
+            "rotta"
+        );
         // solo la vera
         let u = decode(65359, &[0x3b, 0x87, 1, 0x5c, 0x3d, 0xff, 0xff, 0xff]).unwrap();
         assert_eq!(u[0].0, "autopilot.heading");

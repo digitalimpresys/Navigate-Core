@@ -532,6 +532,7 @@ navigate-core/
 | **6** | **Prove a bordo e in mare** di tutto quanto fatto nelle fasi 1–5 (decisione di Gianni, 4 dic 2026) | Elenco qui sotto, spuntato in barca |
 | **7** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout (**chiusa a banco il 5 dic 2026**: schermo a 23 s dalla SD, core con cane da guardia, aggiornamenti da GitHub con ritorno automatico, sistema in sola lettura con dati in `/data`, copia su SD/disco USB anche dal Setup, 19 blackout dal disco USB senza danni; da rifare su SSD USB e in barca nella fase 6) |
 | **8** | Integrazioni: polare (`core/src/polar.rs`), meteo Open-Meteo e file GRIB nel core (`meteo.rs`, `grib.rs`), laylines, rotta col meteo (isocrone), pilota automatico SeaTalk 1 (`autopilot.rs`) | Strumenti di prestazione e rotta col meteo sullo schermo, pilota comandabile (**chiusa a banco il 5 dic 2026**: polare in Setup → Barca con velocità obiettivo/VMG/%, previsione scaricata da sola sul Pi, GRIB1/GRIB2, laylines, isocrone anche offline; pagina e finestrella Pilota provate col pilota finto, stato anche da NMEA 2000 Raymarine. Restano: interfaccia comandi verso l'ST4000 da scegliere dopo l'adattatore Raymarine, modo Track, prova in mare nella fase 6) |
+| **9** | Stato del sistema e allarmi rimasti: pagina Setup → Stato (`core/src/sysinfo.rs`: processore, temperatura, memoria, dischi, alimentazione e rallentamenti, Hailo, chi consuma, 24 ore ed eventi salvati in `<dati>/sistema.json`); allarmi vento forte (vento NMEA 2000), temperatura motore (PGN 127489 da un convertitore motore, già letti anche giri e carburante), ingressi I1…I8 della 8DI8DO con nome, soglia di intervento e tipo "pompa" (sentina); tasto Prova per ogni allarme | Capire fin dove arriva il Raspberry man mano che il core cresce; sentina e vento che suonano sugli schermi (in corso dal 5 dic 2026) |
 
 Le fasi 1–5 si chiudono a banco: con simulatori (NMEA 0183, NMEA 2000, AIS, schede finte) e con
 l'hardware disponibile in casa. Tutte le prove in barca e in mare sono raccolte nella fase 6:
@@ -547,5 +548,7 @@ l'hardware disponibile in casa. Tutte le prove in barca e in mare sono raccolte 
 - Allarme ancora in rada e allarmi di fondale, batteria, GPS perso, arrivo al waypoint e AIS (fase 5).
 - Avvio del Raspberry con l'impianto di bordo (accensione, spegnimento, blackout); la versione
   definitiva del kiosk (fase 7, sistema protetto su SSD USB) si riprova in barca.
+- Allarmi vento forte col vento vero, sentina col contatto del relè della pompa sulla 8DI8DO,
+  temperatura motore quando ci sarà il convertitore NMEA 2000 (fase 9).
 - Pilota automatico ST4000 collegato davvero (stato e comandi), laylines e rotta col meteo in
   navigazione (fase 8).

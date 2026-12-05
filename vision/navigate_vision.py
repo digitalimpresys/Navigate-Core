@@ -226,6 +226,7 @@ class Vision:
         self.tried = 0.0
         self.feeds = {}
         self.fps = {}
+        self.temp, self.temp_at = None, 0.0
 
     def load_detector(self):
         self.tried = time.monotonic()
@@ -246,12 +247,30 @@ class Vision:
                 log.warning("niente riconoscimento: %s", error)
             self.error = error
 
+    def chip_temp(self):
+        """Temperatura dell'Hailo (°C), ogni 30 secondi; None se non si legge."""
+        d = self.detector
+        if not (d and d.hailo):
+            self.temp = None
+            return None
+        now = time.monotonic()
+        if now - self.temp_at >= 30:
+            self.temp_at = now
+            try:
+                dev = d.vdevice.get_physical_devices()[0]
+                self.temp = round(float(dev.control.get_chip_temperature().ts0_temperature), 1)
+            except Exception as e:
+                log.debug("temperatura Hailo non letta: %s", e)
+                self.temp = None
+        return self.temp
+
     def status(self):
         d = self.detector
         try:
             post(self.args.core, "/api/v1/vision/status", {
                 "hailo": bool(d and d.hailo), "model": d.name if d else None, "error": self.error,
-                "cameras": sorted(self.feeds)})
+                "cameras": sorted(self.feeds), "temp": self.chip_temp(),
+                "fps": round(sum(f[2] for f in self.fps.values()), 1)})
         except Exception as e:
             log.debug("core non raggiungibile: %s", e)
 

@@ -1,7 +1,8 @@
 // Sicurezza su ogni pagina (plancia, pagina iniziale, pannello): pulsante MOB sempre visibile e
 // barra degli allarmi con suono. Ha un suo collegamento al core, separato dal resto della pagina,
 // così funziona ovunque. Gli allarmi li decide il core (alarm.mob, alarm.anchor, lora.alarm,
-// alarm.depth, alarm.battery, alarm.gps, alarm.arrival).
+// alarm.depth, alarm.battery, alarm.gps, alarm.arrival, alarm.wind, alarm.engine, alarm.inputs).
+// Un allarme con `test: true` viene da "Prova" in Setup → Allarmi: si scrive PROVA nel titolo.
 //
 // - Se il core non risponde più, l'ultimo stato resta sullo schermo con "CORE SCOLLEGATO" e un
 //   suono: un allarme non sparisce solo perché manca il collegamento.
@@ -57,6 +58,10 @@ const SOUNDS = {
   battery: { every: 20000, seq: [[700, 0.4], [0, 0.2], [700, 0.4]] },
   gps: { every: 10000, seq: [[900, 0.25], [0, 0.15], [600, 0.4]] },
   arrival: { every: 1e9, seq: [[660, 0.15], [880, 0.15], [1100, 0.3]] },
+  wind: { every: 8000, seq: [[800, 0.2], [1000, 0.2], [800, 0.2], [1000, 0.2]] },
+  engine: { every: 4000, seq: [[1400, 0.3], [0, 0.1], [1400, 0.3], [0, 0.1], [1400, 0.3]] },
+  inputs: { every: 3000, seq: [[1100, 0.25], [0, 0.1], [900, 0.25], [0, 0.1], [1100, 0.25]] },
+  inputsWarn: { every: 1e9, seq: [[900, 0.2], [0, 0.1], [900, 0.2]] },
   offline: { every: 6000, seq: [[600, 0.4], [0, 0.2], [450, 0.6]] },
 };
 
@@ -326,6 +331,41 @@ export function initSafety(opts = {}) {
       out.push({ id: 'gps', level: 'bad', title: 'GPS PERSO',
         text: `nessuna posizione ${Number.isFinite(gp.ageS) ? `da <b>${fmtAge(gp.ageS * 1000)}</b>` : 'dal GPS'}: controlla il ricevitore; carta, rotta, ancora e collisioni non sono aggiornate`,
         btns: [['mute', 'Silenzia']] });
+    }
+    const KN = 1.943844;
+    const wd = vals['alarm.wind'];
+    if (wd) {
+      out.push({ id: 'wind', level: 'bad', title: 'VENTO FORTE',
+        text: `${Number.isFinite(wd.speed) ? `<b>${Math.round(wd.speed * KN)} nodi</b> ${wd.kind === 'apparent' ? 'apparenti' : 'reali'}` : 'vento non noto'}${Number.isFinite(wd.gust) ? ` · raffica ${Math.round(wd.gust * KN)} nodi (10 min)` : ''} (soglia ${Math.round(wd.maxKn)} nodi)${old(wd)}`,
+        btns: [['mute', 'Silenzia']] });
+    }
+    const en = vals['alarm.engine'];
+    if (en) {
+      out.push({ id: 'engine', level: 'bad', title: 'MOTORE CALDO',
+        text: `${Number.isFinite(en.temp) ? `acqua del motore <b>${Math.round(en.temp)} °C</b> (soglia ${Math.round(en.max)} °C)` : 'temperatura non nota'}${en.overTemp ? ' · <b>il motore segnala temperatura alta</b>' : ''}: rallenta o ferma il motore e controlla il raffreddamento${old(en)}`,
+        btns: [['mute', 'Silenzia']] });
+    }
+    const ins = vals['alarm.inputs'];
+    if (ins && Array.isArray(ins.list) && ins.list.length) {
+      const what = (x) => (x.pump === 'run' ? ` accesa da <b>${fmtAge((x.runS || 0) * 1000)}</b>`
+        : x.pump === 'starts' ? ` partita <b>${x.starts} volte</b> nell'ultima ora` : '');
+      const stale = (x) => (x.stale ? ' (scheda non risponde)' : '');
+      const alarms = ins.list.filter((x) => x.level !== 'warn'), warns = ins.list.filter((x) => x.level === 'warn');
+      if (alarms.length) {
+        out.push({ id: 'inputs', level: 'bad', title: alarms.length > 1 ? 'ALLARMI' : esc(alarms[0].name).toUpperCase(),
+          text: alarms.map((x) => `${alarms.length > 1 ? `<b>${esc(x.name)}</b>` : ''}${what(x)}${alarms.length > 1 ? ' · ' : ''}dalle ${hms(x.since)}${stale(x)}`).join(' · '),
+          btns: [['mute', 'Silenzia']] });
+      }
+      if (warns.length) {
+        out.push({ id: 'inputsWarn', level: 'info', title: 'AVVISO',
+          text: warns.map((x) => `<b>${esc(x.name)}</b>${what(x)} · dalle ${hms(x.since)}${stale(x)}`).join(' · '),
+          btns: [['mute', 'Silenzia']] });
+      }
+    }
+    // Allarmi di prova (Setup → Allarmi → Prova)
+    for (const a of out) {
+      const v = { depth: dp, battery: bt, gps: gp, wind: wd, engine: en, inputs: ins }[a.id];
+      if (v?.test) { a.title = `PROVA · ${a.title}`; a.text += ' · <b>è solo una prova</b> (finisce da sola in 30 secondi)'; }
     }
     const ar = vals['alarm.arrival'];
     if (ar && !arrivalSeen.has(`${ar.name}|${ar.since}`)) {
