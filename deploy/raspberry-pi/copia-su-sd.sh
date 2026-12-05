@@ -190,11 +190,15 @@ smonta
 # Via anche le firme delle vecchie partizioni, poi la tabella nuova.
 for q in $(lsblk -lnpo NAME,TYPE "$DEV" | awk '$2=="part"{print $1}'); do wipefs -aq "$q" || true; done
 wipefs -aq "$DEV"
+# Inizi scritti per esteso (settori da 512 byte): senza, sfdisk mette la terza partizione nel
+# buco libero prima della prima (3 MB) invece che dopo il sistema.
+[ "$(blockdev --getss "$DEV")" = 512 ] || die "$DEV usa settori da $(blockdev --getss "$DEV") byte: non previsto."
+P2=$(( 8192 + 1048576 )); P3=$(( P2 + ROOT_GB * 2097152 ))
 sfdisk --quiet --wipe always --wipe-partitions always "$DEV" <<EOF
 label: dos
 start=8192, size=1048576, type=c
-size=${ROOT_GB}GiB, type=83
-type=83
+start=$P2, size=$(( ROOT_GB * 2097152 )), type=83
+start=$P3, type=83
 EOF
 # Il kernel deve vedere le partizioni nuove, non quelle di prima.
 for _ in 1 2 3 4 5; do
