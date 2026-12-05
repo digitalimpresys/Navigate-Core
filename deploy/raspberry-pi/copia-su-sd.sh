@@ -183,16 +183,30 @@ if [ -n "$IMG" ]; then
   DEV="$(losetup -fP --show "$RAW")"
 fi
 say "Partizioni su $DEV"
-for m in $(lsblk -lno MOUNTPOINT "$DEV" | grep -v '^$' || true); do umount "$m"; done
-wipefs -a "$DEV" >/dev/null
-sfdisk --quiet "$DEV" <<EOF
+P() { if [[ "$DEV" =~ [0-9]$ ]]; then echo "${DEV}p$1"; else echo "$DEV$1"; fi; }
+# Il desktop può montare da solo le partizioni del disco appena collegato (o appena create).
+smonta() { for m in $(lsblk -lno MOUNTPOINT "$DEV" | grep -v '^$' || true); do umount "$m"; done; }
+smonta
+# Via anche le firme delle vecchie partizioni, poi la tabella nuova.
+for q in $(lsblk -lnpo NAME,TYPE "$DEV" | awk '$2=="part"{print $1}'); do wipefs -aq "$q" || true; done
+wipefs -aq "$DEV"
+sfdisk --quiet --wipe always --wipe-partitions always "$DEV" <<EOF
 label: dos
 start=8192, size=1048576, type=c
 size=${ROOT_GB}GiB, type=83
 type=83
 EOF
-partprobe "$DEV" 2>/dev/null || true; udevadm settle; sleep 1
-P() { if [[ "$DEV" =~ [0-9]$ ]]; then echo "${DEV}p$1"; else echo "$DEV$1"; fi; }
+# Il kernel deve vedere le partizioni nuove, non quelle di prima.
+for _ in 1 2 3 4 5; do
+  udevadm settle; smonta
+  blockdev --rereadpt "$DEV" 2>/dev/null && break
+  partx -u "$DEV" 2>/dev/null && break
+  sleep 2
+done
+udevadm settle; sleep 1; smonta
+ATTESO=$(( (SIZE - ROOT_GB * GB) / GB - 2 ))
+VISTO=$(( $(lsblk -bdno SIZE "$(P 3)" 2>/dev/null || echo 0) / GB ))
+[ "$VISTO" -ge "$ATTESO" ] || die "Il sistema vede ancora le vecchie partizioni di $DEV (dati: $VISTO GB invece di ~$ATTESO). Stacca e riattacca il disco e rilancia."
 mkfs.vfat -F 32 -n bootfs "$(P 1)" >/dev/null
 mkfs.ext4 -q -F -L rootfs "$(P 2)"
 mkfs.ext4 -q -F -m 1 -i 8192 -L navdata "$(P 3)"   # molti file piccoli (tasselli)
