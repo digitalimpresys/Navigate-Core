@@ -167,8 +167,9 @@ function render() {
     row.classList.toggle('offline', noBoard);
     row.querySelector('.c-amp').textContent = noBoard ? 'scheda non collegata' : powered && Number.isFinite(amps) ? `${amps.toFixed(1)} A` : on ? 'senza alimentazione' : 'spento';
   }
-  // Il selettore batterie non è ancora letto da nessuna scheda: si mostra solo in dimostrazione.
-  document.querySelector('.selector-card').style.display = isDemo() ? '' : 'none';
+  // Il selettore batterie vero non è ancora letto da nessuna scheda: fuori dalla dimostrazione
+  // resta visibile ma fermo, con la scritta "non collegato".
+  const selLive = isDemo() || g('elec.selector') !== undefined;
   const sel = g('elec.selector') ?? (isDemo() ? 'off' : 'house');
   const load = g('elec.load.current');
   const volt = g(sel === 'engine' ? 'elec.battery.engine.voltage' : 'elec.battery.house.voltage');
@@ -178,10 +179,10 @@ function render() {
   $('#volt-label').textContent = sel === 'engine' ? 'batteria motore' : 'batteria servizi';
   $('#sb-volt').textContent = Number.isFinite(volt) ? `${volt.toFixed(1)} V` : '—';
 
-  $('#knob').style.transform = `rotate(${SEL_ANGLE[sel]}deg)`;
-  $('#sel-state').textContent = SEL_LABEL[sel];
-  document.querySelectorAll('#selector button').forEach((b) => b.classList.toggle('on', b.dataset.sel === sel));
-  document.querySelector('.selector-card').classList.toggle('off', sel === 'off');
+  $('#knob').style.transform = `rotate(${selLive ? SEL_ANGLE[sel] : 0}deg)`;
+  $('#sel-state').textContent = selLive ? SEL_LABEL[sel] : 'non collegato';
+  document.querySelectorAll('#selector button').forEach((b) => { b.classList.toggle('on', selLive && b.dataset.sel === sel); b.disabled = !selLive; });
+  document.querySelector('.selector-card').classList.toggle('off', !selLive || sel === 'off');
 }
 
 document.querySelectorAll('#selector button').forEach((b) => b.addEventListener('click', () => panel.setSelector(b.dataset.sel)));
