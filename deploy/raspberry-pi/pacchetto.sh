@@ -13,6 +13,8 @@ STAGE="$(mktemp -d)/navigate-core"
 mkdir -p "$STAGE/bin" "$OUT"
 install -m 755 "$BIN" "$STAGE/bin/navigate-core"
 cp -r "$REPO/ui" "$STAGE/ui"
+# riconoscimento oggetti (servizio navigate-vision, parte da /opt/navigate-core/vision)
+install -D -m 644 "$REPO/vision/navigate_vision.py" "$STAGE/vision/navigate_vision.py"
 # "installed" lo riscrive l'aggiornamento sul Pi con la data vera dell'installazione.
 printf '{"commit":"%s","commitDate":"%s","installed":"","localChanges":false}\n' "$COMMIT" "$DATE" > "$STAGE/ui/version.json"
 install -m 644 "$REPO/core/core.example.toml" "$STAGE/core.example.toml"
