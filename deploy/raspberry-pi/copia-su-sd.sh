@@ -126,7 +126,9 @@ command -v mkfs.vfat >/dev/null || apt-get install -y dosfstools
 say "Calcolo lo spazio"
 USED_ROOT=$(( $(df -B1 --output=used "$SRC" | tail -1) ))
 USED_DATA=0
-for p in "${PERSIST[@]}"; do USED_DATA=$(( USED_DATA + $(du -sxb "$p" | cut -f1) )); done
+# Spazio vero occupato sul disco (non la somma delle dimensioni: migliaia di tasselli piccoli
+# occupano molto di più) e senza fermarsi ai confini di -x (dati in sottocartelle montate).
+for p in "${PERSIST[@]}"; do USED_DATA=$(( USED_DATA + $(du -sB1 "$p" | cut -f1) )); done
 USED_ESCL=0
 for p in "${ESCLUDI[@]:-}"; do [ -n "$p" ] && USED_ESCL=$(( USED_ESCL + $(du -sxb "$p" | cut -f1) )); done
 GB=$((1024 ** 3))
@@ -136,7 +138,7 @@ ROOT_GB=$(( SYS * 13 / 10 / GB + 4 ))   # 30% di margine + 4 GB
 [ "$ROOT_GB" -lt 12 ] && ROOT_GB=12
 if [ -n "$IMG" ]; then
   # Immagine piccola quanto basta: la partizione dati si allarga alla prima accensione.
-  DATA_GB=$(( USED_DATA * 13 / 10 / GB + 3 ))
+  DATA_GB=$(( USED_DATA * 15 / 10 / GB + 4 ))
   SIZE=$(( (ROOT_GB + DATA_GB + 1) * GB ))
   [ "$SIZE" -le $((57 * GB)) ] || die "L'immagine verrebbe $((SIZE / GB)) GB: non entra in una SD da 64 GB. Escludi altre cartelle con --escludi."
   FREE=$(( $(df -B1 --output=avail "$(dirname "$IMG")" | tail -1) ))
@@ -193,7 +195,7 @@ partprobe "$DEV" 2>/dev/null || true; udevadm settle; sleep 1
 P() { if [[ "$DEV" =~ [0-9]$ ]]; then echo "${DEV}p$1"; else echo "$DEV$1"; fi; }
 mkfs.vfat -F 32 -n bootfs "$(P 1)" >/dev/null
 mkfs.ext4 -q -F -L rootfs "$(P 2)"
-mkfs.ext4 -q -F -L navdata "$(P 3)"
+mkfs.ext4 -q -F -m 1 -i 8192 -L navdata "$(P 3)"   # molti file piccoli (tasselli)
 PTUUID="$(sfdisk --disk-id "$DEV" | sed 's/^0x//')"
 [[ "$PTUUID" =~ ^[0-9a-f]{8}$ ]] || die "Identificativo del disco strano: $PTUUID"
 
@@ -202,11 +204,15 @@ mount "$(P 2)" "$T"
 mkdir -p "$T/boot/firmware" "$T/data"
 mount "$(P 1)" "$T/boot/firmware"
 mount "$(P 3)" "$T/data"
+FERMATI=()
 pulisci() {
+  for s in "${FERMATI[@]:-}"; do [ -n "$s" ] && systemctl start "$s"; done; FERMATI=()
   sync; umount -R "$T" 2>/dev/null || true; rmdir "$T" 2>/dev/null || true
   [ -n "$IMG" ] && losetup -d "$DEV" 2>/dev/null || true
 }
 trap pulisci EXIT
+LIBERO=$(( $(df -B1 --output=avail "$T/data" | tail -1) ))
+[ "$LIBERO" -gt $(( USED_DATA * 11 / 10 )) ] || die "Partizione dati troppo piccola: $((LIBERO / 1024 ** 2)) MB liberi, servono $((USED_DATA / 1024 ** 2)) MB."
 
 # --- 3. Sistema ------------------------------------------------------------------------------
 say "Copia del sistema (qualche minuto)"
@@ -222,7 +228,6 @@ rsync -rt --modify-window=2 /boot/firmware/ "$T/boot/firmware/"
 
 # --- 4. Dati (con i servizi fermi, così sono coerenti) ---------------------------------------
 say "Copia dei dati di Navigate"
-FERMATI=()
 # Dal Setup Navigate resta acceso: i suoi file si scrivono sempre interi (temporaneo + rinomina).
 [ -n "$A_CALDO" ] || for s in navigate-core navigate-vision tailscaled; do
   systemctl is-active -q "$s" && { systemctl stop "$s"; FERMATI+=("$s"); }
