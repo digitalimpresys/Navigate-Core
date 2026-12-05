@@ -293,11 +293,13 @@ export function initSafety(opts = {}) {
           if (prudent.has(o.id)) text += prudentText;
           out.push({ id: `mobq-${o.id}`, pid: o.id, point: o, sound: 'mob', level: 'mob', title: 'PRESSIONE MOB DA DECIDERE', text,
             btns: [hasPt ? ['show', 'Mostra'] : null, ['mob-other', 'Altra persona'], ['mob-same', 'Stessa persona'], ['mute', 'Silenzia']].filter(Boolean) });
-        } else if (o.person === 'same') {
+        } else if (o.person === 'same' && reopening.has(o.id)) {
+          // Una persona per volta: le pressioni in più sono della stessa persona e non hanno una
+          // riga loro (restano sulla carta); la riga compare solo durante una riapertura.
           const of = personOf(o.same);
           out.push({ id: `mobs-${o.id}`, pid: o.id, point: o, level: 'info', title: 'PRESSIONE MOB',
-            text: `alle ${hms(o.t)} · segnata come stessa persona${of ? ` della persona ${of.n}` : ''}${pointText(o)}${reopening.has(o.id) ? reopenText : ''}`,
-            btns: [hasPt ? ['show', 'Mostra'] : null, ['mob-other', 'Era un\'altra persona']].filter(Boolean) });
+            text: `alle ${hms(o.t)} · stessa persona${of ? ` della persona ${of.n}` : ''}${pointText(o)}${reopenText}`,
+            btns: [hasPt ? ['show', 'Mostra'] : null].filter(Boolean) });
         }
       }
     }

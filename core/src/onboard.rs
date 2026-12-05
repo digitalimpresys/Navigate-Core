@@ -1351,6 +1351,12 @@ impl MobStore {
         lk(&self.st).mob()
     }
 
+    /// Versione del MOB aperto adesso (vuota senza MOB).
+    pub fn mob_rev(&self) -> String {
+        let st = lk(&self.st);
+        st.mob().map(|m| self.rev_tag(m.rev)).unwrap_or_default()
+    }
+
     #[cfg(test)]
     pub fn rev(&self) -> String {
         let st = lk(&self.st);
@@ -2109,6 +2115,15 @@ pub async fn press_mob(app: &Onboard, b: Value) -> Value {
     // Prima l'allarme (in memoria, pubblicato subito), poi il disco. I waypoint li fa un processo
     // a parte: qui niente che possa aspettare il file dei waypoint.
     let (state, kind, wait) = app.mob.press(point.clone(), &name, &id, dest_ok);
+    // Una persona per volta (scelta di Gianni, 5 dic 2026): un'altra pressione con l'allarme
+    // aperto è sempre la stessa persona, senza chiedere niente a chi è al timone.
+    if kind == Press::Another
+        && let Some(first) = state.as_ref().map(|m| m.first().id.clone())
+        && first != id
+        && let Err(e) = app.mob.link(&id, Some(&first), &app.mob.mob_rev(), None)
+    {
+        tracing::warn!("MOB: pressione {id} non unita alla persona {first}: {e:?}");
+    }
     publish_mob(app);
     // Un MOB ferma sempre la simulazione di rotta (la pressione resta, segnata come simulata).
     if route_sim && crate::routesim::stop(&app.bus, None) {
