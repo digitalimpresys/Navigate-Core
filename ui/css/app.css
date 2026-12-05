@@ -946,8 +946,10 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 /* Telecamera verso l'allarme */
 .cam-alarm-pop { position: fixed; right: 16px; bottom: 96px; z-index: 900; width: min(480px, calc(100vw - 32px)); border-radius: 18px; overflow: hidden;
   background: #0b1118; border: 2px solid #ff4b4b; box-shadow: 0 12px 40px rgba(0,0,0,.55); color: #e8eef5; }
-.cap-head { padding: 10px 14px 10px 30px; position: relative; display: flex; flex-direction: column; gap: 2px; background: rgba(255,75,75,.15); }
-.cap-head::before { content: ''; position: absolute; left: 12px; top: 50%; width: 6px; height: 22px; margin-top: -11px; border-left: 2px dotted #cfe0f0; border-right: 2px dotted #cfe0f0; opacity: .7; }
+.cap-head { padding: 10px 10px 10px 12px; position: relative; display: flex; align-items: center; gap: 10px; background: rgba(255,75,75,.15); }
+.cap-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.cap-head .pil-grip { border-color: #cfe0f0; }
+.cap-x { flex: none; width: 40px; height: 40px; }
 .cap-title { font-size: 15px; letter-spacing: .02em; }
 .cap-sub { font-size: 13px; color: #cfe0f0; }
 .cap-video { aspect-ratio: 16 / 9; background: #000; }

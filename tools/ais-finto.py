@@ -104,7 +104,7 @@ def main():
             eta = d / max(o.nodi * NM / 3600, 0.1)
             tlat, tlon = move(blat, blon, bhdg, bsog * NM / 3600 * eta)
             cog, _ = bearing(lat, lon, tlat, tlon)
-            next_aim = now + 20
+            next_aim = now + 8
         lat, lon = move(lat, lon, cog, o.nodi * NM / 3600 * (now - last))
         last = now
         sock.sendto(type1(o.mmsi, lat, lon, o.nodi, cog).encode(), dest)
