@@ -22,8 +22,9 @@ const ITER: u32 = 100_000;
 /// La sessione scade dopo 10 minuti senza richieste: ogni uso la rinnova.
 const SESSION: Duration = Duration::from_secs(10 * 60);
 /// Parti della configurazione che le pagine possono salvare (l'account no: ha le sue chiamate).
-const SECTIONS: [&str; 10] = [
+const SECTIONS: [&str; 11] = [
     "boat", "arch", "panel", "inputs", "sensors", "power", "maps", "traffic", "cameras", "alarms",
+    "polar",
 ];
 const MAX_BODY: usize = 128 * 1024;
 
@@ -357,6 +358,11 @@ async fn put_setup(headers: HeaderMap, Json(b): Json<Value>) -> Response {
         if !session_ok(s, &headers) {
             return denied();
         }
+        if let Some(p) = b.get("polar")
+            && let Err(e) = crate::polar::validate(p)
+        {
+            return bad(&format!("Polare: {e}"));
+        }
         for k in SECTIONS {
             if let Some(v) = b.get(k) {
                 s.data.insert(k.into(), v.clone());
@@ -365,6 +371,9 @@ async fn put_setup(headers: HeaderMap, Json(b): Json<Value>) -> Response {
         save(&s.data);
         if b.get("cameras").is_some() {
             crate::cameras::reset(None);
+        }
+        if b.get("polar").is_some() || b.get("boat").is_some() {
+            crate::polar::reset();
         }
         Json(json!({ "ok": true })).into_response()
     })

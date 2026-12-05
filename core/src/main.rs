@@ -30,6 +30,7 @@ mod nmea0183;
 mod nmea2000;
 mod onboard;
 mod pmtiles;
+mod polar;
 mod routesim;
 mod rtspauth;
 mod sdnotify;
@@ -251,6 +252,7 @@ async fn main() {
     let router = api::router(app, cfg.server.ui_dir.clone())
         .merge(navplotter_api::router(nav))
         .merge(maps::router())
+        .merge(polar::router())
         .merge(cameras::router())
         .merge(camvision::router())
         .merge(camalarm::router())

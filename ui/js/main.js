@@ -198,6 +198,15 @@ const INSTRUMENTS = [
   ['Direzione vento', 'da', () => fmt.bearing(g('wind.twd'))],
   ['Vento apparente', 'nodi', () => fmt.knots(g('wind.aws'))],
   ['Angolo apparente', 'D = dritta · S = sinistra', () => fmt.relShort(g('wind.awa'))],
+  // Prestazioni sulla polare della barca (Setup → Barca), calcolate dal core
+  ['Velocità obiettivo', 'nodi · dalla polare', () => fmt.knots(g('perf.polarSpeed'))],
+  ['Polare', '% della velocità obiettivo', () => fmt.percent(g('perf.polarRatio'))],
+  ['VMG', 'nodi verso il vento (− = sottovento)', () => fmt.knots(g('perf.vmg'))],
+  ['Angolo migliore', () => {
+    const en = lang === 'en', down = Math.abs(g('perf.targetTwa')) > Math.PI / 2, sp = g('perf.targetSpeed');
+    return (down ? (en ? 'downwind' : 'di poppa') : (en ? 'upwind' : 'di bolina')) + (Number.isFinite(sp) ? ` · ${fmt.knots(sp)} ${en ? 'knots' : 'nodi'}` : '');
+  },
+    () => fmt.relShort(g('perf.targetTwa'))],
   ['Temp. acqua', '°C', () => { const v = g('env.waterTemp'); return Number.isFinite(v) ? v.toFixed(1) : '—'; }],
   ['Pressione', 'hPa', () => { const v = g('env.pressure'); return Number.isFinite(v) ? (v / 100).toFixed(1) : '—'; }],
 ];

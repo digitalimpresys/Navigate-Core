@@ -49,6 +49,17 @@ pub fn compute(changed: &[&str], v: &View, s: &Settings) -> Vec<(&'static str, V
         }
     }
 
+    // Prestazioni sulla polare: velocità obiettivo, VMG, percentuale (solo se c'è una polare).
+    if (has("wind.twa") || has("wind.tws") || has("nav.stw") || out_has(&out, "wind.tws"))
+        && let Some(c) = crate::polar::current()
+    {
+        let get = |p: &str| out_num(&out, p).or_else(|| v.num(p));
+        if let (Some(twa), Some(tws)) = (get("wind.twa"), get("wind.tws")) {
+            let stw = v.num("nav.stw").or_else(|| v.num("nav.sog"));
+            out.extend(crate::polar::perf(&c.polar, twa, tws, stw));
+        }
+    }
+
     // ETA al prossimo waypoint con la velocità attuale.
     if has("route.dtw")
         && let (Some(dtw), Some(sog)) = (v.num("route.dtw"), v.num("nav.sog"))
@@ -57,6 +68,16 @@ pub fn compute(changed: &[&str], v: &View, s: &Settings) -> Vec<(&'static str, V
         out.push(("route.eta", json!(v.now() + (dtw / sog * 1000.0) as u64)));
     }
     out
+}
+
+fn out_has(out: &[(&'static str, Value)], p: &str) -> bool {
+    out.iter().any(|(k, _)| *k == p)
+}
+
+fn out_num(out: &[(&'static str, Value)], p: &str) -> Option<f64> {
+    out.iter()
+        .find(|(k, _)| *k == p)
+        .and_then(|(_, v)| v.as_f64())
 }
 
 fn out_heading(out: &[(&'static str, Value)]) -> Option<f64> {

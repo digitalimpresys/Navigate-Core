@@ -17,6 +17,7 @@ import { initPower, defaultPower } from './setup-power.js';
 import { initMaps, defaultMaps } from './setup-maps.js';
 import { initCameras, defaultCameras } from './setup-cameras.js';
 import { initAlarms } from './setup-alarms.js';
+import { initPolar } from './setup-polar.js';
 import { initSystem } from './setup-system.js';
 
 const $ = (s) => document.querySelector(s);
@@ -112,7 +113,7 @@ let cfg = null;              // ultima lettura di /api/v1/setup
 let arch = clone(DEFAULT_ARCH);
 let panel = defaultPanel();
 let inputNames = {};
-let dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false };
+let dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false, polar: false };
 let power = null;
 let maps = null;
 let cameras = null;
@@ -139,7 +140,7 @@ async function load() {
   maps.layers = { ...defaultMaps().layers, ...(maps.layers || {}) };
   cameras = cfg.cameras?.list ? clone(cfg.cameras) : defaultCameras();
   camerasPage.setSaved(cfg.cameras?.list);
-  dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false };
+  dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false, polar: false };
   showMain();
 }
 
@@ -210,7 +211,7 @@ function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
   $('#su-logout').hidden = false;
-  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render();
+  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render(); polarPage.render();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
   showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
@@ -225,6 +226,7 @@ function showPage(p) {
   if (p === 'maps') mapsPage.refresh();
   if (p === 'traffic') loadTraffic();
   if (p === 'alarms') { alarmsPage.render(); alarmsPage.refresh(); }
+  if (p === 'boat') polarPage.redraw();
   if (p === 'cameras') camerasPage.refresh();
   if (p === 'system') systemPage.refresh();
 }
@@ -241,7 +243,7 @@ async function save(key, body) {
   let r;
   try { r = await api('PUT', '/api/v1/setup', body); } catch { r = null; }
   if (r?.status === 401) return denied();
-  if (!r?.ok) return msg(key, 'NON SALVATO: il core non ha risposto, riprova', 'bad');
+  if (!r?.ok) return msg(key, r?.json?.error ? `NON SALVATO: ${r.json.error}` : 'NON SALVATO: il core non ha risposto, riprova', 'bad');
   Object.assign(cfg, body); cacheSetup(cfg);
   dirty[key] = false;
   msg(key, preview ? '✓ salvato (anteprima: solo in questo schermo)' : '✓ salvato', 'good');
@@ -360,6 +362,18 @@ $('[data-save="boat"]').addEventListener('click', () => {
   }
   if (boat.mmsi && !/^\d{9}$/.test(boat.mmsi)) return msg('boat', 'L\'MMSI ha 9 cifre (o lascialo vuoto)', 'bad');
   save('boat', { boat });
+});
+
+// Polare della barca (stessa pagina)
+const polarPage = initPolar({
+  get: () => cfg?.polar,
+  boat: () => cfg?.boat,
+  dirty: () => markDirty('polar'),
+  msg: (text, cls) => msg('polar', text, cls),
+});
+$('[data-save="polar"]').addEventListener('click', () => {
+  const polar = polarPage.value();
+  if (polar) save('polar', { polar });
 });
 
 // ---------- B) Architettura ----------

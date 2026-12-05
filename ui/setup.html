@@ -83,6 +83,28 @@
               <path class="sbf-dim" d="M400 12v100M396 12h8M396 112h8"/><text x="408" y="64" class="sbf-t sbf-l">altezza</text>
               <path class="sbf-dim" d="M262 112v48M258 112h8M258 160h8"/><text x="270" y="142" class="sbf-t sbf-l">pescaggio</text>
             </svg>
+
+            <div class="su-head"><h2>Polare</h2><span class="su-msg" data-msg="polar"></span><button class="set-btn primary" data-save="polar">Salva</button></div>
+            <div class="su-card su-polar">
+              <div class="sp-side">
+                <p class="muted su-note">La velocità che la barca fa con ogni vento e angolo. Serve alla velocità obiettivo e alla VMG sugli strumenti, alle laylines e alla pianificazione col meteo. È una sola, uguale su tutti gli schermi.</p>
+                <div class="seg sp-origin"><button data-sp-origin="stima">Stima dalla lunghezza</button><button data-sp-origin="file">Tabella della barca</button></div>
+                <div class="sp-row">
+                  <label class="su-field"><span>Lunghezza al galleggiamento</span><div class="su-unit"><input data-sp="lwl" type="number" step="0.1" min="3" max="40" inputmode="decimal"><b>m</b></div></label>
+                  <label class="su-field"><span>Tipo di barca</span><select data-sp="kind"><option value="light">Crociera veloce</option><option value="cruiser">Crociera</option><option value="heavy">Crociera pesante</option></select></label>
+                </div>
+                <div class="sp-file" hidden>
+                  <div class="sp-btns">
+                    <label class="set-btn sp-import">Importa file (.pol, .csv, .txt)<input type="file" data-sp="file" accept=".pol,.csv,.txt,.tsv,text/plain" hidden></label>
+                    <button class="set-btn" data-sp="local" hidden>Usa quella di questo schermo</button>
+                  </div>
+                  <textarea class="sp-text" data-sp="text" spellcheck="false" placeholder="TWA\TWS;6;8;10;12&#10;45;4.1;5.0;5.6;5.9&#10;90;5.2;6.1;6.7;7.0"></textarea>
+                  <p class="muted-s">Prima riga TWA\TWS e le velocità del vento in nodi, poi una riga per angolo con le velocità della barca in nodi. Separatori ; tab o spazi. La polare del cantiere o ORC della tua barca è la più giusta.</p>
+                </div>
+                <p class="sp-sum" id="sp-sum"></p>
+              </div>
+              <canvas class="sp-cv" id="sp-cv"></canvas>
+            </div>
           </div>
 
           <!-- B) Architettura -->
