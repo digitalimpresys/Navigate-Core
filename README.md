@@ -121,7 +121,7 @@ il codice sul suo computer con `python3 tools/licenza.py crea --pi ABCD-EFGH --m
 `core/src/licenza.rs`). Il cliente incolla il codice, accetta le condizioni d'uso e conferma le
 impostazioni della barca. Il codice è firmato e si controlla sul Pi anche senza Internet; alla
 scadenza la navigazione continua e si blocca solo il salvataggio del Setup. Finché nel core non c'è
-una chiave pubblica l'attivazione è spenta.
+una chiave pubblica l'attivazione è spenta (dal 6 dic 2026 c'è quella di Gianni).
 
 ## Avvio automatico su Raspberry Pi
 

@@ -31,7 +31,14 @@ use tracing::{info, warn};
 /// Chiavi pubbliche del venditore (la prima è quella in uso; le altre restano valide per i codici
 /// già dati). Si ottengono con `python3 tools/licenza.py nuova-chiave`.
 #[cfg(not(test))]
-const PUBKEYS: &[[u8; 32]] = &[];
+const PUBKEYS: &[[u8; 32]] = &[
+    // chiave di Gianni, creata il 6 dic 2026 (la privata è solo sul suo iMac)
+    [
+        0x02, 0x31, 0x7c, 0x62, 0xe9, 0x3b, 0x7e, 0x86, 0x9d, 0xda, 0x0a, 0x43, 0x6f, 0xfa, 0x7e,
+        0x69, 0x91, 0xd1, 0xae, 0x92, 0x7c, 0xcf, 0x56, 0x99, 0xfd, 0xaa, 0xb1, 0x59, 0x6c, 0xcf,
+        0x01, 0xf2,
+    ],
+];
 #[cfg(test)]
 const PUBKEYS: &[[u8; 32]] = &[tests::TEST_PUB];
 
