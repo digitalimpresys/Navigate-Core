@@ -39,21 +39,19 @@
     "height": 14,
     "loa": 9.99,
     "mmsi": "",
-    "name": "Acqua di mare"
+    "name": "La mia barca"
   },
   "cameras": {
     "list": [
       {
         "autoAlarm": true,
-        "bowX": 0.018109,
         "detect": true,
-        "horizonY": -0.765625,
-        "host": "192.168.10.35",
+        "host": "",
         "id": "prua",
         "name": "Prua",
-        "panMax": 90,
-        "panMin": -270,
-        "panReverse": true,
+        "panMax": 180,
+        "panMin": -180,
+        "panReverse": false,
         "port": 554,
         "ptz": true,
         "quality": "high"
