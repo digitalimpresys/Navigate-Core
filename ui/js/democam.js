@@ -10,6 +10,8 @@
 //
 // startDemoCam(contenitore, () => alarm.camera) → stop()
 
+import { t as tr } from './i18n.js';
+
 const D2R = Math.PI / 180;
 const NM = 1852;
 
@@ -236,7 +238,7 @@ export function startDemoCam(box, get) {
       const pad = 4 * dpr, [x0, y0, x1, y1] = [bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad];
       c.strokeStyle = '#ff4b4b'; c.lineWidth = 2 * dpr; c.strokeRect(x0, y0, x1 - x0, y1 - y0);
       const P = profileOf(tg);
-      const lab = `${P.label} ${88 + Math.round(4 * Math.sin(t * 0.7))}%`;
+      const lab = `${tr(P.label)} ${88 + Math.round(4 * Math.sin(t * 0.7))}%`;
       const tw = c.measureText(lab).width + 12 * dpr;
       const ly = Math.max(fs + 6 * dpr, y0); // la scritta non esce in alto
       c.fillStyle = '#ff4b4b'; c.fillRect(x0 - dpr, ly - fs - 6 * dpr, tw, fs + 6 * dpr);
@@ -249,9 +251,10 @@ export function startDemoCam(box, get) {
       : view
       ? `${tg?.name || 'nave'} · ${(view.d / NM).toFixed(2).replace('.', ',')} NM · vista: ${aspectName(view.th)}${zoom > 1.2 ? ` · zoom ${zoom.toFixed(1).replace('.', ',')}×` : ''}`
       : 'in attesa della posizione…';
-    const iw = c.measureText(info).width + 14 * dpr;
+    const txt = tr(info);
+    const iw = c.measureText(txt).width + 14 * dpr;
     c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(8 * dpr, H - fs - 16 * dpr, iw, fs + 8 * dpr);
-    c.fillStyle = '#fff'; c.fillText(info, 15 * dpr, H - 12 * dpr);
+    c.fillStyle = '#fff'; c.fillText(txt, 15 * dpr, H - 12 * dpr);
   }
   raf = requestAnimationFrame(frame);
   return () => { cancelAnimationFrame(raf); cv.remove(); };
