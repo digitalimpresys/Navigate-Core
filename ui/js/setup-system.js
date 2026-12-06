@@ -30,7 +30,7 @@ export function initSystem(io) {
     el.innerHTML = `<div class="sp-btns"><span class="su-state ${demo ? 'warn' : 'good'}">${demo ? '● Accesa: gli schermi mostrano dati simulati' : '✓ Spenta: solo dati veri'}</span>
       <button class="set-btn" id="sy-demo-btn">${demo ? 'Spegni la dimostrazione' : 'Accendi la dimostrazione'}</button>
       <label>Velocità <select class="set-select" id="sy-demo-scale" style="min-height:44px;font-size:16px;padding:0 10px;border-radius:10px">${[1, 5, 10, 30].map((v) => `<option value="${v}" ${v === scale ? 'selected' : ''}>${v === 1 ? 'tempo reale' : `${v}× più veloce`}</option>`).join('')}</select></label></div>
-      <p class="muted-s">La barca fa il giro del Golfo di Trieste (Trieste, Miramare, Sistiana, Grado, Pirano, Isola, Capodistria) con la bora, tra motonavi, mercantili, pescherecci e barche amiche; nella traversata da Grado a Pirano un motoscafo arriva in rotta di collisione. Il giro completo dura circa 6 ore e mezza a tempo reale, 13 minuti a 30×.</p>
+      <p class="muted-s">La barca fa il giro del Golfo di Trieste (Trieste, Miramare, Sistiana, Grado, Pirano, Isola, Capodistria) con la bora, tra motonavi, mercantili, pescherecci e barche amiche; nella traversata da Grado a Pirano un motoscafo arriva in rotta di collisione. Il giro completo dura circa 6 ore e mezza a tempo reale, 13 minuti a 30×. Durante la dimostrazione GPS, giroscopio, NMEA 2000, AIS e barche LoRa veri non vanno sugli schermi; restano attivi la scheda ingressi e uscite e le batterie Bluetooth.</p>
       ${err ? `<p class="bad">${esc(err)}</p>` : ''}`;
     el.querySelector('#sy-demo-scale').addEventListener('change', async (e) => {
       const v = +e.target.value;

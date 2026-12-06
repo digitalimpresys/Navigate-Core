@@ -90,6 +90,12 @@ pub fn spawn(bus: Arc<Bus>, node: Arc<Mutex<Node>>) -> Arc<Input> {
             let on = crate::demo::active();
             if on != was_on {
                 task.set_connected(on, None);
+                // Barche vere e barche della dimostrazione non si mescolano: si riparte da zero.
+                node.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .traffic
+                    .targets
+                    .clear();
                 if on {
                     // Ogni dimostrazione riparte da Trieste.
                     boat = Boat::new();
