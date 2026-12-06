@@ -176,7 +176,7 @@ export function initHardware(io) {
         <div class="hw-code"><span>Codice identificativo</span><b>${esc(c?.code || '—')}</b></div>
         <button class="set-btn" id="hw-copy" ${c?.code ? '' : 'disabled'}>Copia</button>
       </div>
-      <p class="muted-s">Il codice serve per avere il codice di attivazione (Setup → Attivazione): mandalo a chi ti ha dato Navigate Core.${c?.kind === 'docker' ? ' Nella prova con Docker il codice può cambiare a ogni installazione: per l\'attivazione vera serve un Raspberry o un computer Linux.' : ''}</p>`;
+      <p class="muted-s">Il codice serve per avere il codice di attivazione (Setup → Attivazione): mandalo a chi ti ha dato Navigate Core.${c?.kind === 'docker' ? ' Con Docker il codice e le impostazioni restano nei dati di Navigate (il volume navigate-dati): finché non lo cancelli, restano anche dopo un aggiornamento o un riavvio.' : ''}</p>`;
   }
 
   function gpsBody() {

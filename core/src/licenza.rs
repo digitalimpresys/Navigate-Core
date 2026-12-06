@@ -165,10 +165,34 @@ fn read_serial() -> String {
             }
         }
     }
-    std::fs::read_to_string("/etc/machine-id")
-        .unwrap_or_default()
-        .trim()
-        .to_string()
+    let mid = std::fs::read_to_string("/etc/machine-id").unwrap_or_default();
+    if !mid.trim().is_empty() {
+        return mid.trim().to_string();
+    }
+    // Senza numero di serie né machine-id (Docker): un identificativo fatto una volta e tenuto
+    // nella cartella dei dati, così il codice resta lo stesso finché restano i dati.
+    let Some(dir) = DATA_DIR.get().cloned().flatten() else {
+        return String::new();
+    };
+    own_id(&dir)
+}
+
+static DATA_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
+fn own_id(dir: &std::path::Path) -> String {
+    let f = dir.join("identificativo");
+    if let Ok(t) = std::fs::read_to_string(&f)
+        && !t.trim().is_empty()
+    {
+        return t.trim().to_string();
+    }
+    let mut b = [0u8; 16];
+    if getrandom::fill(&mut b).is_err() {
+        return String::new();
+    }
+    let id: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let _ = std::fs::write(&f, &id);
+    id
 }
 
 /// Controlla firma e forma di un codice (non la scadenza né il Pi).
@@ -280,6 +304,7 @@ fn save(s: &State) {
 }
 
 pub fn init(data_dir: Option<&PathBuf>) {
+    let _ = DATA_DIR.set(data_dir.cloned());
     with(|s| {
         s.file = data_dir.map(|d| d.join("licenza.json"));
         if let Some(f) = &s.file
@@ -565,6 +590,20 @@ pub fn router() -> Router {
 /// Per i comandi da terminale: codice del Pi di questa scheda.
 pub fn this_pi_code() -> String {
     pi_code_str(&pi_from_serial(&read_serial()))
+}
+
+#[cfg(test)]
+mod own_id_tests {
+    #[test]
+    fn stays_the_same() {
+        let d = std::env::temp_dir().join(format!("licid-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let a = super::own_id(&d);
+        let b = super::own_id(&d);
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(a.len(), 32);
+        assert_eq!(a, b);
+    }
 }
 
 #[cfg(test)]
