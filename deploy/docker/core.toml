@@ -1,0 +1,12 @@
+# Navigate Core in Docker: solo dimostrazione, nessuna sorgente vera (niente GPS, schede, LoRa).
+[server]
+listen = "0.0.0.0:8080"
+ui_dir = "/opt/navigate-core/ui"
+data_dir = "/var/lib/navigate"
+
+[boat]
+depth_offset = 0.0
+
+[simulator]
+enabled = false
+time_scale = 1.0
