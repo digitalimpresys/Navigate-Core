@@ -95,6 +95,8 @@ if [ -n "$CARGO" ]; then
   as_user "$CARGO" build --release --locked --manifest-path "$REPO/core/Cargo.toml"
   sudo install -D -m 755 "$REPO/core/target/release/navigate-core" "$PREFIX/bin/navigate-core"
   sudo install -m 644 "$REPO/core/core.example.toml" "$PREFIX/core.example.toml"
+  # configurazione di fabbrica: Setup del primo avvio (solo se manca setup.json)
+  [ -f "$REPO/deploy/fabbrica/setup.json" ] && sudo install -D -m 644 "$REPO/deploy/fabbrica/setup.json" "$PREFIX/fabbrica/setup.json"
   if [ ! -f /etc/navigate/core.toml ]; then
     # Prima installazione: configurazione d'esempio (nessun sensore; la simulazione si accende dal Setup).
     sudo install -D -m 644 "$REPO/core/core.example.toml" /etc/navigate/core.toml

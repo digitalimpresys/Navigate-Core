@@ -57,16 +57,46 @@ pub fn file(data_dir: &Path) -> PathBuf {
     data_dir.join("setup.json")
 }
 
+/// Chiavi che non viaggiano mai con la configurazione di fabbrica (account e segreti).
+const SECRET_KEYS: [&str; 3] = ["account", "cameraLogins", "victronKeys"];
+
+/// Configurazione di fabbrica: `fabbrica/setup.json` accanto alla cartella `bin` del core
+/// (/opt/navigate-core/fabbrica/setup.json). Si usa solo al primo avvio, quando manca setup.json:
+/// il Raspberry nuovo parte con barca, architettura, impianto elettrico e pannelli d'esempio, in
+/// dimostrazione finché non è attivato (licenza.rs). Account e segreti non ci sono mai.
+fn factory() -> Option<Map<String, Value>> {
+    let exe = std::env::current_exe().ok()?;
+    let f = exe.parent()?.parent()?.join("fabbrica").join("setup.json");
+    let mut m = serde_json::from_str::<Value>(&std::fs::read_to_string(f).ok()?)
+        .ok()?
+        .as_object()?
+        .clone();
+    for k in SECRET_KEYS {
+        m.remove(k);
+    }
+    Some(m)
+}
+
 pub fn init(data_dir: Option<&PathBuf>) {
     let path = data_dir.map(|d| file(d));
-    let data = path
+    let first = path.as_ref().is_some_and(|p| !p.exists());
+    let mut data = path
         .as_ref()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
+    let mut from_factory = false;
+    if first && let Some(f) = factory() {
+        tracing::info!("primo avvio: Setup preso dalla configurazione di fabbrica");
+        data = f;
+        from_factory = true;
+    }
     with(|s| s.data = data);
     let _ = PATH.set(path);
+    if from_factory {
+        with(|s| save(&s.data));
+    }
 }
 
 fn save(data: &Map<String, Value>) {

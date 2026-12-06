@@ -26,6 +26,8 @@ install -d "$STAGE/copia"
 install -m 755 -t "$STAGE/copia" "$HERE/copia-su-sd.sh" "$HERE/navigate-manutenzione.sh" \
   "$HERE/navigate-aggiorna.sh" "$HERE/navigate-espandi-dati.sh"
 install -m 644 "$HERE/navigate-espandi-dati.service" "$STAGE/copia/"
+# configurazione di fabbrica (Setup del primo avvio, senza account né segreti)
+[ -f "$REPO/deploy/fabbrica/setup.json" ] && install -D -m 644 "$REPO/deploy/fabbrica/setup.json" "$STAGE/fabbrica/setup.json"
 echo "$COMMIT" > "$STAGE/VERSION"
 tar -C "$(dirname "$STAGE")" --owner=0 --group=0 -czf "$OUT/navigate-core-arm64.tar.gz" navigate-core
 ( cd "$OUT" && sha256sum navigate-core-arm64.tar.gz > navigate-core-arm64.tar.gz.sha256 )

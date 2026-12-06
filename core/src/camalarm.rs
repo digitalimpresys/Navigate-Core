@@ -496,7 +496,8 @@ mod tests {
 
     #[test]
     fn demo_cameras_bow_and_stern() {
-        // accese tutte e due (come all'avvio)
+        // accese tutte e due (all'avvio c'è solo la prua; la poppa si accende dal Setup)
+        crate::demo::set_stern_for_test(true);
         assert_eq!(
             demo_cam(Some(30.0)),
             Some(("demo-prua", "Prua (demo)", true))
