@@ -87,8 +87,8 @@ async function mockApi(method, path, body) {
     return { ok: true, status: 200, json: method === 'POST' ? { ok: true, licenza: json } : json };
   }
   if (path === '/api/v1/demo') {
-    if (method === 'PUT') { if ('on' in body) fake.demo = !!body.on; if (body.timeScale) fake.scale = body.timeScale; if ('gyro' in body) fake.gyro = !!body.gyro; if (body.cams) fake.cams = { ...(fake.cams || { bow: true, stern: true }), ...body.cams }; }
-    return { ok: true, status: 200, json: { ok: true, on: !!fake.demo, timeScale: fake.scale || 1, gyro: !!fake.gyro, cams: fake.cams || { bow: true, stern: true } } };
+    if (method === 'PUT') { if ('on' in body) fake.demo = !!body.on; if (body.timeScale) fake.scale = body.timeScale; if ('gyro' in body) fake.gyro = !!body.gyro; if (body.cams) fake.cams = { ...(fake.cams || { bow: true, stern: false }), ...body.cams }; }
+    return { ok: true, status: 200, json: { ok: true, on: !!fake.demo, timeScale: fake.scale || 1, gyro: !!fake.gyro, cams: fake.cams || { bow: true, stern: false } } };
   }
   if (path === '/api/v1/system/status') return { ok: true, status: 200, json: mockStatus() };
   if (path.startsWith('/api/v1/ble') || path === '/api/v1/setup/victron-key') return mockBle(method, path, body);

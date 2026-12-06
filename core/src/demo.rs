@@ -22,9 +22,10 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// "Guida col giroscopio": la barca della dimostrazione va dove punta il giroscopio vero.
 static GYRO: AtomicBool = AtomicBool::new(false);
 
-/// Telecamere finte della dimostrazione: a prua e a poppa, ognuna gira di 180° (90 per lato).
+/// Telecamere finte della dimostrazione: a prua (accesa) e a poppa (spenta, si accende dal
+/// Setup); ognuna gira di 180° (90 per lato).
 static CAM_BOW: AtomicBool = AtomicBool::new(true);
-static CAM_STERN: AtomicBool = AtomicBool::new(true);
+static CAM_STERN: AtomicBool = AtomicBool::new(false);
 
 /// Le telecamere finte accese: (id, nome, centro in gradi dalla prua).
 pub fn cams() -> Vec<(&'static str, &'static str, f64)> {
@@ -36,6 +37,11 @@ pub fn cams() -> Vec<(&'static str, &'static str, f64)> {
         v.push(("demo-poppa", "Poppa (demo)", 180.0));
     }
     v
+}
+
+#[cfg(test)]
+pub fn set_stern_for_test(v: bool) {
+    CAM_STERN.store(v, Ordering::Relaxed);
 }
 
 fn cams_json() -> Value {

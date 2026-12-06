@@ -18,7 +18,7 @@ export function initSystem(io) {
   let demo = null;
   let scale = 1;
   let gyro = false;
-  let cams = { bow: true, stern: true };
+  let cams = { bow: true, stern: false };
   async function refreshDemo() {
     let r = null;
     try { r = await io.api('GET', '/api/v1/demo'); } catch { r = null; }
