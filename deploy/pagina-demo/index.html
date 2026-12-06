@@ -1,19 +1,26 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="en" data-lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prova Navigate Core</title>
+<title>Try Navigate Core</title>
 <style>
   :root { --bg:#0b1220; --panel:#121c2e; --line:#22314a; --text:#e8eef8; --muted:#9fb0c8; --accent:#3fb6ff; --warn:#e0a100; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--text); font:17px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; }
-  header { padding:56px 20px 28px; text-align:center; background:radial-gradient(ellipse at top,#16365a,transparent 70%); }
+  html[data-lang="en"] [lang="it"], html[data-lang="it"] [lang="en"] { display:none !important; }
+  .lang { position:fixed; top:14px; right:14px; z-index:5; display:flex; border:1px solid var(--line); border-radius:999px; overflow:hidden; background:var(--panel); }
+  .lang button { border:0; background:none; color:var(--muted); font:700 14px system-ui,sans-serif; padding:8px 14px; cursor:pointer; letter-spacing:.06em; }
+  html[data-lang="en"] .lang [data-set="en"], html[data-lang="it"] .lang [data-set="it"] { background:var(--accent); color:#00131f; }
+  header { padding:64px 20px 28px; text-align:center; background:radial-gradient(ellipse at top,#16365a,transparent 70%); }
   header h1 { margin:0 0 8px; font-size:40px; letter-spacing:.01em; }
-  header p { margin:0 auto; max-width:720px; color:var(--muted); }
-  main { max-width:960px; margin:0 auto; padding:0 20px 60px; }
-  .shots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:8px 0 40px; }
-  .shots img { width:100%; border-radius:14px; border:1px solid var(--line); display:block; }
+  header p { margin:0 auto; max-width:740px; color:var(--muted); }
+  main { max-width:1100px; margin:0 auto; padding:0 20px 60px; }
+  .shots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:8px 0 40px; }
+  .shots figure { margin:0; }
+  .shots img { width:100%; aspect-ratio:16/10; object-fit:cover; object-position:top; border-radius:14px; border:1px solid var(--line); display:block; cursor:zoom-in; transition:transform .15s; }
+  .shots img:hover { transform:scale(1.01); }
+  .shots figcaption { color:var(--muted); font-size:14px; margin:6px 2px 0; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:20px; padding:24px 26px; margin:0 0 22px; }
   .card h2 { margin:0 0 4px; font-size:26px; }
   .card .sub { color:var(--muted); margin:0 0 16px; }
@@ -24,59 +31,89 @@
   .tag { display:inline-block; padding:2px 12px; border-radius:999px; background:var(--warn); color:#000; font-weight:800; letter-spacing:.15em; font-size:13px; }
   .note { color:var(--muted); font-size:15px; }
   footer { text-align:center; color:var(--muted); font-size:14px; padding:20px; border-top:1px solid var(--line); }
-  @media (max-width:700px) { .shots { grid-template-columns:1fr; } header h1 { font-size:30px; } }
+  #zoom { position:fixed; inset:0; z-index:10; background:rgba(3,7,14,.92); display:none; align-items:center; justify-content:center; padding:20px; cursor:zoom-out; }
+  #zoom.on { display:flex; }
+  #zoom img { max-width:100%; max-height:100%; border-radius:10px; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+  #zoom span { position:absolute; top:14px; right:22px; font-size:34px; color:#fff; }
+  @media (max-width:760px) { .shots { grid-template-columns:1fr; } header h1 { font-size:30px; } }
 </style>
 </head>
 <body>
+<div class="lang" role="group" aria-label="Language"><button data-set="en">EN</button><button data-set="it">IT</button></div>
 <header>
-  <h1>Prova Navigate Core</h1>
-  <p>Il sistema di bordo tutto touch per la tua barca: carta, AIS, allarmi, impianto elettrico e interruttori, telecamere. Qui lo provi in <span class="tag">DEMO</span>: una barca simulata fa il giro del Golfo di Trieste con la bora, tra mercantili, pescherecci e barche a vela. Puoi anche impostare il Setup come se fosse la tua barca.</p>
+  <h1><span lang="en">Try Navigate Core</span><span lang="it">Prova Navigate Core</span></h1>
+  <p lang="en">The all-touch onboard system for your boat: chart, AIS, alarms, electrical system and switches, cameras. Here you try it in <span class="tag">DEMO</span>: a simulated boat sails around the Gulf of Trieste in the bora, among cargo ships, fishing boats and sailing yachts. You can also set up the Setup as if it were your own boat.</p>
+  <p lang="it">Il sistema di bordo tutto touch per la tua barca: carta, AIS, allarmi, impianto elettrico e interruttori, telecamere. Qui lo provi in <span class="tag">DEMO</span>: una barca simulata fa il giro del Golfo di Trieste con la bora, tra mercantili, pescherecci e barche a vela. Puoi anche impostare il Setup come se fosse la tua barca.</p>
 </header>
 <main>
   <div class="shots">
-    <img src="img/home.jpg" alt="Pagina di avvio con la barca 3D">
-    <img src="img/telecamera.jpg" alt="Telecamera con riconoscimento delle navi">
-    <img src="img/impianto.jpg" alt="Impianto elettrico">
-    <img src="img/setup.jpg" alt="Setup">
+    <figure><img src="img/home.jpg" alt="Home"><figcaption><span lang="en">Home: the boat in 3D with navigation lights</span><span lang="it">Home: la barca in 3D con le luci di navigazione</span></figcaption></figure>
+    <figure><img src="img/plancia.jpg" alt="Helm"><figcaption><span lang="en">Helm: the demo under way, compass, chart, route and AIS</span><span lang="it">Plancia: la demo in navigazione, bussola, carta, rotta e AIS</span></figcaption></figure>
+    <figure><img src="img/impianto.jpg" alt="Electrical system"><figcaption><span lang="en">Electrical system: batteries and chargers</span><span lang="it">Impianto elettrico: batterie e caricabatterie</span></figcaption></figure>
+    <figure><img src="img/setup.jpg" alt="Setup"><figcaption><span lang="en">Setup: your boards, inputs and outputs</span><span lang="it">Setup: le tue schede, ingressi e uscite</span></figcaption></figure>
   </div>
 
   <section class="card" id="computer">
-    <h2>A. Sul tuo computer</h2>
-    <p class="sub">Mac, Windows o Linux. Si apre nel browser, anche dal tablet sulla stessa rete Wi-Fi.</p>
+    <h2><span lang="en">A. On your computer</span><span lang="it">A. Sul tuo computer</span></h2>
+    <p class="sub" lang="en">Mac, Windows or Linux. It opens in the browser, also from a tablet on the same Wi-Fi.</p>
+    <p class="sub" lang="it">Mac, Windows o Linux. Si apre nel browser, anche dal tablet sulla stessa rete Wi-Fi.</p>
     <ol>
-      <li>Installa <b>Docker Desktop</b> (gratuito per uso personale) da <a href="https://www.docker.com/products/docker-desktop/">docker.com</a> e aprilo. Su Windows, se lo chiede, lascia che installi anche "WSL" e riavvia.</li>
-      <li>Apri il <b>Terminale</b> (Mac) o <b>PowerShell</b> (Windows) e incolla questa riga:
+      <li><span lang="en">Install <b>Docker Desktop</b> (free for personal use) from <a href="https://www.docker.com/products/docker-desktop/">docker.com</a> and open it. On Windows, if asked, let it install "WSL" too and restart.</span><span lang="it">Installa <b>Docker Desktop</b> (gratuito per uso personale) da <a href="https://www.docker.com/products/docker-desktop/">docker.com</a> e aprilo. Su Windows, se lo chiede, lascia che installi anche "WSL" e riavvia.</span></li>
+      <li><span lang="en">Open <b>Terminal</b> (Mac) or <b>PowerShell</b> (Windows) and paste this line:</span><span lang="it">Apri il <b>Terminale</b> (Mac) o <b>PowerShell</b> (Windows) e incolla questa riga:</span>
         <pre>docker run -d --name navigate -p 8080:8080 -v navigate-dati:/var/lib/navigate --restart unless-stopped ghcr.io/digitalimpresys/navigate-core-demo</pre>
-        La prima volta scarica il programma: ci vuole qualche minuto.</li>
-      <li>Nel browser apri <a href="http://localhost:8080">http://localhost:8080</a>. Dal tablet: <code>http://&lt;indirizzo del computer&gt;:8080</code>.</li>
-      <li>Per il <b>Setup</b> crea un account (email e password, restano sul tuo computer) e prova le tue schede, batterie, interruttori, allarmi. Le impostazioni restano anche quando spegni.</li>
+        <span lang="en">The first time it downloads the program: it takes a few minutes.</span><span lang="it">La prima volta scarica il programma: ci vuole qualche minuto.</span></li>
+      <li><span lang="en">In the browser open <a href="http://localhost:8080">http://localhost:8080</a>. From a tablet: <code>http://&lt;computer address&gt;:8080</code>.</span><span lang="it">Nel browser apri <a href="http://localhost:8080">http://localhost:8080</a>. Dal tablet: <code>http://&lt;indirizzo del computer&gt;:8080</code>.</span></li>
+      <li><span lang="en">For the <b>Setup</b> create an account (email and password, they stay on your computer) and try your own boards, batteries, switches and alarms. Settings are kept when you switch off.</span><span lang="it">Per il <b>Setup</b> crea un account (email e password, restano sul tuo computer) e prova le tue schede, batterie, interruttori, allarmi. Le impostazioni restano anche quando spegni.</span></li>
     </ol>
-    <p class="note">Fermarlo: <code>docker stop navigate</code> · riaccenderlo: <code>docker start navigate</code> · versione nuova: <code>docker rm -f navigate</code>, <code>docker pull ghcr.io/digitalimpresys/navigate-core-demo</code> e di nuovo la riga del punto 2 (il Setup resta).</p>
+    <p class="note" lang="en">Stop: <code>docker stop navigate</code> · start again: <code>docker start navigate</code> · new version: <code>docker rm -f navigate</code>, <code>docker pull ghcr.io/digitalimpresys/navigate-core-demo</code> and the line of step 2 again (your Setup is kept).</p>
+    <p class="note" lang="it">Fermarlo: <code>docker stop navigate</code> · riaccenderlo: <code>docker start navigate</code> · versione nuova: <code>docker rm -f navigate</code>, <code>docker pull ghcr.io/digitalimpresys/navigate-core-demo</code> e di nuovo la riga del punto 2 (il Setup resta).</p>
   </section>
 
   <section class="card" id="raspberry">
-    <h2>B. Su un Raspberry Pi 5</h2>
-    <p class="sub">Come sarà a bordo: si accende e parte da solo a schermo intero. Serve un Raspberry Pi 5 con schermo (meglio touch) e Internet per l'installazione.</p>
+    <h2><span lang="en">B. On a Raspberry Pi 5</span><span lang="it">B. Su un Raspberry Pi 5</span></h2>
+    <p class="sub" lang="en">As it will be on board: it switches on and starts full screen by itself. You need a Raspberry Pi 5 with a screen (touch is better) and Internet for the installation.</p>
+    <p class="sub" lang="it">Come sarà a bordo: si accende e parte da solo a schermo intero. Serve un Raspberry Pi 5 con schermo (meglio touch) e Internet per l'installazione.</p>
     <ol>
-      <li>Con <a href="https://www.raspberrypi.com/software/">Raspberry Pi Imager</a> scrivi su una scheda SD (o SSD) <b>Raspberry Pi OS (64-bit) con desktop</b>. Accendi il Pi e completa la prima configurazione.</li>
-      <li>Sul Pi apri il Terminale e incolla, una riga alla volta:
+      <li><span lang="en">With <a href="https://www.raspberrypi.com/software/">Raspberry Pi Imager</a> write <b>Raspberry Pi OS (64-bit) with desktop</b> to an SD card (or SSD). Switch on the Pi and complete the first setup.</span><span lang="it">Con <a href="https://www.raspberrypi.com/software/">Raspberry Pi Imager</a> scrivi su una scheda SD (o SSD) <b>Raspberry Pi OS (64-bit) con desktop</b>. Accendi il Pi e completa la prima configurazione.</span></li>
+      <li><span lang="en">On the Pi open the Terminal and paste, one line at a time:</span><span lang="it">Sul Pi apri il Terminale e incolla, una riga alla volta:</span>
         <pre>curl -fLO https://digitalimpresys.github.io/navigate-core-demo/scarica/navigate-core-pi.tar.gz
 tar xzf navigate-core-pi.tar.gz
 cd navigate-core-pi
 ./deploy/raspberry-pi/install.sh
 ./deploy/raspberry-pi/scarica-mappa.py --zona 45.40,13.05,45.85,13.95
 sudo reboot</pre>
-        Ti chiederà la password del Pi un paio di volte.</li>
-      <li>Al riavvio Navigate Core si apre a schermo intero. Dal tablet: <code>http://&lt;indirizzo del Pi&gt;:8080</code>.</li>
+        <span lang="en">It will ask for the Pi password a couple of times.</span><span lang="it">Ti chiederà la password del Pi un paio di volte.</span></li>
+      <li><span lang="en">After the restart Navigate Core opens full screen. From a tablet: <code>http://&lt;Pi address&gt;:8080</code>.</span><span lang="it">Al riavvio Navigate Core si apre a schermo intero. Dal tablet: <code>http://&lt;indirizzo del Pi&gt;:8080</code>.</span></li>
     </ol>
   </section>
 
   <section class="card">
-    <h2>Da sapere</h2>
-    <p>La demo resta sempre in dimostrazione: i dati sono simulati e su ogni schermo c'è la scritta DEMO. Per usare Navigate Core a bordo, con i propri strumenti, serve il codice di attivazione: scrivici.</p>
-    <p class="note">Navigate Core è un aiuto alla navigazione: non sostituisce le carte nautiche ufficiali. Mappa © contributori <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, preparata da <a href="https://protomaps.com">Protomaps</a>.</p>
+    <h2><span lang="en">Good to know</span><span lang="it">Da sapere</span></h2>
+    <p lang="en">The demo always stays in demonstration mode: data are simulated and every screen shows DEMO. To use Navigate Core on board with your own instruments you need an activation code: write to <a href="mailto:digital.impresys@gmail.com">digital.impresys@gmail.com</a>.</p>
+    <p lang="it">La demo resta sempre in dimostrazione: i dati sono simulati e su ogni schermo c'è la scritta DEMO. Per usare Navigate Core a bordo, con i propri strumenti, serve il codice di attivazione: scrivi a <a href="mailto:digital.impresys@gmail.com">digital.impresys@gmail.com</a>.</p>
+    <p class="note" lang="en">Navigate Core is a navigation aid: it does not replace official nautical charts. Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, prepared by <a href="https://protomaps.com">Protomaps</a>.</p>
+    <p class="note" lang="it">Navigate Core è un aiuto alla navigazione: non sostituisce le carte nautiche ufficiali. Mappa © contributori <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, preparata da <a href="https://protomaps.com">Protomaps</a>.</p>
   </section>
 </main>
-<footer>Navigate Core · demo</footer>
+<footer>Navigate Core · demo · <a href="mailto:digital.impresys@gmail.com">digital.impresys@gmail.com</a></footer>
+<div id="zoom" role="dialog" aria-label="Photo"><span>×</span><img alt=""></div>
+<script>
+  // Lingua: inglese all'apertura, l'italiano si sceglie in alto a destra (resta ricordato).
+  const root = document.documentElement;
+  const setLang = (l) => {
+    root.dataset.lang = l; root.lang = l;
+    document.title = l === 'it' ? 'Prova Navigate Core' : 'Try Navigate Core';
+    try { localStorage.setItem('nc.demo.lang', l); } catch {}
+  };
+  const q = new URLSearchParams(location.search).get('lang');
+  let saved = null; try { saved = localStorage.getItem('nc.demo.lang'); } catch {}
+  setLang(q === 'it' || q === 'en' ? q : saved || 'en');
+  document.querySelectorAll('.lang button').forEach((b) => b.addEventListener('click', () => setLang(b.dataset.set)));
+  // Foto: un tocco la ingrandisce, un altro tocco (o Esc) la chiude.
+  const zoom = document.getElementById('zoom'), big = zoom.querySelector('img');
+  document.querySelectorAll('.shots img').forEach((im) => im.addEventListener('click', () => { big.src = im.src; big.alt = im.alt; zoom.classList.add('on'); }));
+  zoom.addEventListener('click', () => zoom.classList.remove('on'));
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') zoom.classList.remove('on'); });
+</script>
 </body>
 </html>
