@@ -35,6 +35,8 @@ pub struct Event {
     pub title: String,
     pub text: String,
     pub at: LatLon,
+    /// Bersaglio AIS (rotta, velocità, tipo…): per la telecamera finta della dimostrazione.
+    pub target: Option<Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -103,6 +105,7 @@ pub fn events(bus: &Bus) -> Vec<Event> {
                 title: "UOMO A MARE".into(),
                 text: "punto MOB".into(),
                 at,
+                target: None,
             });
         }
     }
@@ -124,8 +127,11 @@ pub fn events(bus: &Bus) -> Vec<Event> {
                     Event {
                         key: format!("ais:{}", t["mmsi"]),
                         title: "RISCHIO COLLISIONE".into(),
-                        text: name,
+                        text: name.clone(),
                         at,
+                        target: Some(json!({ "name": name, "lat": at.lat, "lon": at.lon,
+                            "cog": t["cog"], "sog": t["sog"], "heading": t["heading"],
+                            "kind": t["kind"], "shipType": t["shipType"] })),
                     },
                 ))
             })
@@ -141,6 +147,7 @@ pub fn events(bus: &Bus) -> Vec<Event> {
             title: "ANCORA".into(),
             text: "la barca è fuori dal cerchio".into(),
             at,
+            target: None,
         });
     }
     out
@@ -219,8 +226,26 @@ async fn restore(c: Cur) {
 
 fn publish() {
     let Some(bus) = BUS.get() else { return };
+    let demo = crate::demo::active();
+    let own = demo
+        .then(|| {
+            let me = fresh(bus, "nav.position").and_then(|v| ll(&v))?;
+            Some(json!({ "lat": me.lat, "lon": me.lon,
+                         "heading": heading(bus).map(|h| h.to_degrees().rem_euclid(360.0)) }))
+        })
+        .flatten();
     let v = st(|s| {
         s.cur.as_ref().map(|c| {
+            // Dimostrazione: una telecamera finta disegna la nave vista dal suo angolo.
+            if demo && let Some(t) = &c.ev.target {
+                return json!({
+                    "key": c.ev.key, "title": c.ev.title, "text": c.ev.text,
+                    "bearing": c.bearing.map(|b| b.round()), "since": c.since,
+                    "cam": { "id": "demo", "name": "Telecamera demo", "reachable": true,
+                             "auto": true, "demo": true },
+                    "target": t, "own": own,
+                });
+            }
             json!({
                 "key": c.ev.key, "title": c.ev.title, "text": c.ev.text,
                 "bearing": c.bearing.map(|b| b.round()), "since": c.since,
@@ -265,7 +290,9 @@ async fn step(bus: &Bus) {
         }
         if let Some(n) = &next {
             let bearing = rel_bearing(bus, n.at);
-            let cam = pick(&all(), bearing).map(|c| CamSt {
+            // In dimostrazione le telecamere vere restano ferme: c'è quella finta degli schermi.
+            let cams = if crate::demo::active() { vec![] } else { all() };
+            let cam = pick(&cams, bearing).map(|c| CamSt {
                 cam: c,
                 saved: None,
                 auto: true,
@@ -291,6 +318,8 @@ async fn step(bus: &Bus) {
         return;
     };
     cur.bearing = bearing;
+    // stesso allarme, bersaglio aggiornato (dove è ora la nave)
+    cur.ev.target = n.target.clone();
     if let Some(cs) = cur.cam.as_mut() {
         let since_ms = now_ms().saturating_sub(cur.since);
         if camptz::manual_since(&cs.cam.id).is_some_and(|d| (d.as_millis() as u64) < since_ms) {

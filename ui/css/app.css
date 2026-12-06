@@ -980,7 +980,8 @@ body.osk-open .setup-list { padding-bottom: 340px; }
 .cap-x { flex: none; width: 40px; height: 40px; }
 .cap-title { font-size: 15px; letter-spacing: .02em; }
 .cap-sub { font-size: 13px; color: #cfe0f0; }
-.cap-video { aspect-ratio: 16 / 9; background: #000; }
+.cap-video { position: relative; aspect-ratio: 16 / 9; background: #000; }
+.cpp-video img[hidden], .cap-video img[hidden] { display: none; }
 .cap-video img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .cap-btns { display: flex; gap: 10px; justify-content: flex-end; padding: 10px 14px; }
 .tc-table { border-collapse: collapse; width: 100%; font-size: 16px; }

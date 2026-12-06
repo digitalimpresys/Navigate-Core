@@ -12,6 +12,7 @@
 import { LOCALE, lang, keep as keepText } from './i18n.js';
 import { choose, confirmBox, notice } from './dialogs.js';
 import { makeDraggable } from './drag.js';
+import { startDemoCam } from './democam.js';
 
 const D2R = Math.PI / 180;
 const SILENCE_MS = 120000;
@@ -629,8 +630,8 @@ export function initSafety(opts = {}) {
     const a = vals['alarm.camera'];
     const show = a && a.cam && a.key && !offline() && !popClosed.has(a.key);
     // Nella plancia l'allarme va nella finestrella telecamera (js/campip.js): una sola finestra.
-    if (opts.camAlarm) { opts.camAlarm(show ? { key: a.key, cam: a.cam, title: `${a.title}${a.text ? ` · ${a.text}` : ''}`, sub: camSub(a) } : null); return; }
-    if (!show) { if (pop) { pop.querySelector('img').src = ''; pop.remove(); pop = null; popKey = ''; } return; }
+    if (opts.camAlarm) { opts.camAlarm(show ? { key: a.key, cam: a.cam, title: `${a.title}${a.text ? ` · ${a.text}` : ''}`, sub: camSub(a), raw: a } : null); return; }
+    if (!show) { if (pop) { pop.querySelector('img').src = ''; pop._demo?.(); pop.remove(); pop = null; popKey = ''; } return; }
     if (!pop) {
       pop = document.createElement('div');
       pop.className = 'cam-alarm-pop';
@@ -652,7 +653,11 @@ export function initSafety(opts = {}) {
     pop.querySelector('.cap-sub').textContent = camSub(a);
     if (popKey !== `${a.key}|${a.cam.id}`) {
       popKey = `${a.key}|${a.cam.id}`;
-      pop.querySelector('img').src = `${core ? core.http : ''}/api/v1/cameras/${encodeURIComponent(a.cam.id)}/live`;
+      const img = pop.querySelector('img');
+      pop._demo?.(); pop._demo = null;
+      // Dimostrazione: la telecamera è finta, si disegna qui (js/democam.js).
+      if (a.cam.demo) { img.src = ''; img.hidden = true; pop._demo = startDemoCam(pop.querySelector('.cap-video'), () => vals['alarm.camera']); }
+      else { img.hidden = false; img.src = `${core ? core.http : ''}/api/v1/cameras/${encodeURIComponent(a.cam.id)}/live`; }
     }
   }
 
