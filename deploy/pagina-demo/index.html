@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prova Navigate Core</title>
+<style>
+  :root { --bg:#0b1220; --panel:#121c2e; --line:#22314a; --text:#e8eef8; --muted:#9fb0c8; --accent:#3fb6ff; --warn:#e0a100; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  header { padding:56px 20px 28px; text-align:center; background:radial-gradient(ellipse at top,#16365a,transparent 70%); }
+  header h1 { margin:0 0 8px; font-size:40px; letter-spacing:.01em; }
+  header p { margin:0 auto; max-width:720px; color:var(--muted); }
+  main { max-width:960px; margin:0 auto; padding:0 20px 60px; }
+  .shots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:8px 0 40px; }
+  .shots img { width:100%; border-radius:14px; border:1px solid var(--line); display:block; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:20px; padding:24px 26px; margin:0 0 22px; }
+  .card h2 { margin:0 0 4px; font-size:26px; }
+  .card .sub { color:var(--muted); margin:0 0 16px; }
+  ol { padding-left:22px; } li { margin:0 0 12px; }
+  code, pre { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:15px; }
+  pre { background:#060b14; border:1px solid var(--line); border-radius:12px; padding:12px 14px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+  a { color:var(--accent); }
+  .tag { display:inline-block; padding:2px 12px; border-radius:999px; background:var(--warn); color:#000; font-weight:800; letter-spacing:.15em; font-size:13px; }
+  .note { color:var(--muted); font-size:15px; }
+  footer { text-align:center; color:var(--muted); font-size:14px; padding:20px; border-top:1px solid var(--line); }
+  @media (max-width:700px) { .shots { grid-template-columns:1fr; } header h1 { font-size:30px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Prova Navigate Core</h1>
+  <p>Il sistema di bordo tutto touch per la tua barca: carta, AIS, allarmi, impianto elettrico e interruttori, telecamere. Qui lo provi in <span class="tag">DEMO</span>: una barca simulata fa il giro del Golfo di Trieste con la bora, tra mercantili, pescherecci e barche a vela. Puoi anche impostare il Setup come se fosse la tua barca.</p>
+</header>
+<main>
+  <div class="shots">
+    <img src="img/home.jpg" alt="Pagina di avvio con la barca 3D">
+    <img src="img/carta.jpg" alt="Carta con AIS e rotta">
+    <img src="img/impianto.jpg" alt="Impianto elettrico">
+    <img src="img/setup.jpg" alt="Setup">
+  </div>
+
+  <section class="card" id="computer">
+    <h2>A. Sul tuo computer</h2>
+    <p class="sub">Mac, Windows o Linux. Si apre nel browser, anche dal tablet sulla stessa rete Wi-Fi.</p>
+    <ol>
+      <li>Installa <b>Docker Desktop</b> (gratuito per uso personale) da <a href="https://www.docker.com/products/docker-desktop/">docker.com</a> e aprilo. Su Windows, se lo chiede, lascia che installi anche "WSL" e riavvia.</li>
+      <li>Apri il <b>Terminale</b> (Mac) o <b>PowerShell</b> (Windows) e incolla questa riga:
+        <pre>docker run -d --name navigate -p 8080:8080 -v navigate-dati:/var/lib/navigate --restart unless-stopped ghcr.io/digitalimpresys/navigate-core-demo</pre>
+        La prima volta scarica il programma: ci vuole qualche minuto.</li>
+      <li>Nel browser apri <a href="http://localhost:8080">http://localhost:8080</a>. Dal tablet: <code>http://&lt;indirizzo del computer&gt;:8080</code>.</li>
+      <li>Per il <b>Setup</b> crea un account (email e password, restano sul tuo computer) e prova le tue schede, batterie, interruttori, allarmi. Le impostazioni restano anche quando spegni.</li>
+    </ol>
+    <p class="note">Fermarlo: <code>docker stop navigate</code> · riaccenderlo: <code>docker start navigate</code> · versione nuova: <code>docker rm -f navigate</code>, <code>docker pull ghcr.io/digitalimpresys/navigate-core-demo</code> e di nuovo la riga del punto 2 (il Setup resta).</p>
+  </section>
+
+  <section class="card" id="raspberry">
+    <h2>B. Su un Raspberry Pi 5</h2>
+    <p class="sub">Come sarà a bordo: si accende e parte da solo a schermo intero. Serve un Raspberry Pi 5 con schermo (meglio touch) e Internet per l'installazione.</p>
+    <ol>
+      <li>Con <a href="https://www.raspberrypi.com/software/">Raspberry Pi Imager</a> scrivi su una scheda SD (o SSD) <b>Raspberry Pi OS (64-bit) con desktop</b>. Accendi il Pi e completa la prima configurazione.</li>
+      <li>Sul Pi apri il Terminale e incolla, una riga alla volta:
+        <pre>curl -fLO https://github.com/digitalimpresys/navigate-core-demo/releases/latest/download/navigate-core-pi.tar.gz
+tar xzf navigate-core-pi.tar.gz
+cd navigate-core-pi
+./deploy/raspberry-pi/install.sh
+./deploy/raspberry-pi/scarica-mappa.py --zona 45.40,13.05,45.85,13.95
+sudo reboot</pre>
+        Ti chiederà la password del Pi un paio di volte.</li>
+      <li>Al riavvio Navigate Core si apre a schermo intero. Dal tablet: <code>http://&lt;indirizzo del Pi&gt;:8080</code>.</li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <h2>Da sapere</h2>
+    <p>La demo resta sempre in dimostrazione: i dati sono simulati e su ogni schermo c'è la scritta DEMO. Per usare Navigate Core a bordo, con i propri strumenti, serve il codice di attivazione: scrivici.</p>
+    <p class="note">Navigate Core è un aiuto alla navigazione: non sostituisce le carte nautiche ufficiali. Mappa © contributori <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, preparata da <a href="https://protomaps.com">Protomaps</a>.</p>
+  </section>
+</main>
+<footer>Navigate Core · demo</footer>
+</body>
+</html>

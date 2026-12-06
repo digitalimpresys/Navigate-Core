@@ -89,11 +89,19 @@ as_user() { if [ "$(id -un)" = "$KIOSK_USER" ]; then "$@"; else sudo -u "$KIOSK_
 # --- 2b. Core di bordo (Rust) ----------------------------------------------
 CARGO="$(command -v cargo || true)"
 [ -z "$CARGO" ] && [ -x "$KIOSK_HOME/.cargo/bin/cargo" ] && CARGO="$KIOSK_HOME/.cargo/bin/cargo"
-if [ -n "$CARGO" ]; then
-  say "Compilazione del core (la prima volta servono alcuni minuti)"
-  command -v cc >/dev/null || sudo apt-get install -y build-essential
-  as_user "$CARGO" build --release --locked --manifest-path "$REPO/core/Cargo.toml"
-  sudo install -D -m 755 "$REPO/core/target/release/navigate-core" "$PREFIX/bin/navigate-core"
+# Pacchetto già pronto (demo da scaricare, vedi crea-installatore.sh): core compilato in bin/,
+# niente Rust da installare.
+PRONTO="$REPO/bin/navigate-core"
+if [ -x "$PRONTO" ] || [ -n "$CARGO" ]; then
+  if [ -x "$PRONTO" ]; then
+    say "Core già compilato: $PRONTO"
+    sudo install -D -m 755 "$PRONTO" "$PREFIX/bin/navigate-core"
+  else
+    say "Compilazione del core (la prima volta servono alcuni minuti)"
+    command -v cc >/dev/null || sudo apt-get install -y build-essential
+    as_user "$CARGO" build --release --locked --manifest-path "$REPO/core/Cargo.toml"
+    sudo install -D -m 755 "$REPO/core/target/release/navigate-core" "$PREFIX/bin/navigate-core"
+  fi
   sudo install -m 644 "$REPO/core/core.example.toml" "$PREFIX/core.example.toml"
   # configurazione di fabbrica: Setup del primo avvio (solo se manca setup.json)
   [ -f "$REPO/deploy/fabbrica/setup.json" ] && sudo install -D -m 644 "$REPO/deploy/fabbrica/setup.json" "$PREFIX/fabbrica/setup.json"
