@@ -1,7 +1,7 @@
 // Sicurezza su ogni pagina (plancia, pagina iniziale, pannello): pulsante MOB sempre visibile e
 // barra degli allarmi con suono. Ha un suo collegamento al core, separato dal resto della pagina,
 // così funziona ovunque. Gli allarmi li decide il core (alarm.mob, alarm.anchor, lora.alarm,
-// alarm.depth, alarm.battery, alarm.gps, alarm.arrival, alarm.wind, alarm.engine, alarm.inputs).
+// alarm.depth, alarm.battery, alarm.gps, alarm.arrival, alarm.xte, alarm.wind, alarm.engine, alarm.inputs).
 // Un allarme con `test: true` viene da "Prova" in Setup → Allarmi: si scrive PROVA nel titolo.
 //
 // - Se il core non risponde più, l'ultimo stato resta sullo schermo con "CORE SCOLLEGATO" e un
@@ -12,6 +12,7 @@
 import { LOCALE, lang, keep as keepText } from './i18n.js';
 import { choose, confirmBox, notice } from './dialogs.js';
 import { makeDraggable } from './drag.js';
+import { startDemoCam } from './democam.js';
 
 const D2R = Math.PI / 180;
 const SILENCE_MS = 120000;
@@ -58,6 +59,7 @@ const SOUNDS = {
   battery: { every: 20000, seq: [[700, 0.4], [0, 0.2], [700, 0.4]] },
   gps: { every: 10000, seq: [[900, 0.25], [0, 0.15], [600, 0.4]] },
   arrival: { every: 1e9, seq: [[660, 0.15], [880, 0.15], [1100, 0.3]] },
+  xte: { every: 10000, seq: [[700, 0.2], [500, 0.2], [700, 0.2]] },
   wind: { every: 8000, seq: [[800, 0.2], [1000, 0.2], [800, 0.2], [1000, 0.2]] },
   engine: { every: 4000, seq: [[1400, 0.3], [0, 0.1], [1400, 0.3], [0, 0.1], [1400, 0.3]] },
   inputs: { every: 3000, seq: [[1100, 0.25], [0, 0.1], [900, 0.25], [0, 0.1], [1100, 0.25]] },
@@ -138,12 +140,13 @@ export function initSafety(opts = {}) {
   let sock = null;
   const wsWaiters = new Map();
   // Età con due orologi: quello monotono della pagina (un cambio dell'ora non lo falsa) e l'ora
-  // di sistema (va avanti anche se la pagina è stata sospesa). Vale la più grande; un'ora tornata
-  // indietro rende il dato vecchio.
+  // di sistema (va avanti anche se la pagina è stata sospesa). Vale la più grande; se l'ora di
+  // sistema è tornata indietro (Raspberry senza batteria dell'orologio che si rimette all'ora
+  // giusta) vale solo quello monotono, così un salto dell'ora non dà "CORE SCOLLEGATO".
   const mono = () => performance.now();
   const vals = {}, at = {}, atWall = {};
   let lastMsg = -FOREVER, lastMsgWall = 0, connected = false, everConnected = false;
-  const ageOf = (m, w) => { const dw = Date.now() - w; return dw < -1000 ? FOREVER : Math.max(mono() - m, dw); };
+  const ageOf = (m, w) => { const dm = mono() - m, dw = Date.now() - w; return dw < -1000 ? dm : Math.max(dm, dw); };
   const ageMs = (k) => (k in at ? ageOf(at[k], atWall[k]) : FOREVER);
   function apply(msg) {
     if (msg.type === 'snapshot') { for (const k of Object.keys(vals)) delete vals[k]; ready = true; }
@@ -292,11 +295,13 @@ export function initSafety(opts = {}) {
           if (prudent.has(o.id)) text += prudentText;
           out.push({ id: `mobq-${o.id}`, pid: o.id, point: o, sound: 'mob', level: 'mob', title: 'PRESSIONE MOB DA DECIDERE', text,
             btns: [hasPt ? ['show', 'Mostra'] : null, ['mob-other', 'Altra persona'], ['mob-same', 'Stessa persona'], ['mute', 'Silenzia']].filter(Boolean) });
-        } else if (o.person === 'same') {
+        } else if (o.person === 'same' && reopening.has(o.id)) {
+          // Una persona per volta: le pressioni in più sono della stessa persona e non hanno una
+          // riga loro (restano sulla carta); la riga compare solo durante una riapertura.
           const of = personOf(o.same);
           out.push({ id: `mobs-${o.id}`, pid: o.id, point: o, level: 'info', title: 'PRESSIONE MOB',
-            text: `alle ${hms(o.t)} · segnata come stessa persona${of ? ` della persona ${of.n}` : ''}${pointText(o)}${reopening.has(o.id) ? reopenText : ''}`,
-            btns: [hasPt ? ['show', 'Mostra'] : null, ['mob-other', 'Era un\'altra persona']].filter(Boolean) });
+            text: `alle ${hms(o.t)} · stessa persona${of ? ` della persona ${of.n}` : ''}${pointText(o)}${reopenText}`,
+            btns: [hasPt ? ['show', 'Mostra'] : null].filter(Boolean) });
         }
       }
     }
@@ -332,6 +337,12 @@ export function initSafety(opts = {}) {
         text: `nessuna posizione ${Number.isFinite(gp.ageS) ? `da <b>${fmtAge(gp.ageS * 1000)}</b>` : 'dal GPS'}: controlla il ricevitore; carta, rotta, ancora e collisioni non sono aggiornate`,
         btns: [['mute', 'Silenzia']] });
     }
+    const xt = vals['alarm.xte'];
+    if (xt) {
+      out.push({ id: 'xte', level: 'bad', title: 'FUORI ROTTA',
+        text: `${Number.isFinite(xt.xte) ? `<b>${Math.abs(Math.round(xt.xte))} m</b> ${xt.xte > 0 ? 'a dritta' : 'a sinistra'} della tratta` : 'scarto non noto'}${xt.route ? ` di <b>${esc(xt.route)}</b>` : ''} (soglia ${Math.round(xt.maxM)} m)${old(xt)}`,
+        btns: [['mute', 'Silenzia']] });
+    }
     const KN = 1.943844;
     const wd = vals['alarm.wind'];
     if (wd) {
@@ -364,7 +375,7 @@ export function initSafety(opts = {}) {
     }
     // Allarmi di prova (Setup → Allarmi → Prova)
     for (const a of out) {
-      const v = { depth: dp, battery: bt, gps: gp, wind: wd, engine: en, inputs: ins }[a.id];
+      const v = { depth: dp, battery: bt, gps: gp, xte: xt, wind: wd, engine: en, inputs: ins }[a.id];
       if (v?.test) { a.title = `PROVA · ${a.title}`; a.text += ' · <b>è solo una prova</b> (finisce da sola in 30 secondi)'; }
     }
     const ar = vals['alarm.arrival'];
@@ -619,8 +630,8 @@ export function initSafety(opts = {}) {
     const a = vals['alarm.camera'];
     const show = a && a.cam && a.key && !offline() && !popClosed.has(a.key);
     // Nella plancia l'allarme va nella finestrella telecamera (js/campip.js): una sola finestra.
-    if (opts.camAlarm) { opts.camAlarm(show ? { key: a.key, cam: a.cam, title: `${a.title}${a.text ? ` · ${a.text}` : ''}`, sub: camSub(a) } : null); return; }
-    if (!show) { if (pop) { pop.querySelector('img').src = ''; pop.remove(); pop = null; popKey = ''; } return; }
+    if (opts.camAlarm) { opts.camAlarm(show ? { key: a.key, cam: a.cam, title: `${a.title}${a.text ? ` · ${a.text}` : ''}`, sub: camSub(a), raw: a } : null); return; }
+    if (!show) { if (pop) { pop.querySelector('img').src = ''; pop._demo?.(); pop.remove(); pop = null; popKey = ''; } return; }
     if (!pop) {
       pop = document.createElement('div');
       pop.className = 'cam-alarm-pop';
@@ -634,7 +645,11 @@ export function initSafety(opts = {}) {
       pop.addEventListener('click', (e) => {
         const b = e.target.closest('[data-cap]'); if (!b) return;
         if (b.dataset.cap === 'open') { opts.openApp?.('cameras'); return; }
-        if (b.dataset.cap === 'close') { const cur = vals['alarm.camera']; if (cur?.key) popClosed.add(cur.key); camPop(); }
+        if (b.dataset.cap === 'close') {
+          const cur = vals['alarm.camera']; if (cur?.key) popClosed.add(cur.key);
+          if (String(cur?.key).startsWith('look:')) fetch(`${core ? core.http : ''}/api/v1/camalarm/silence`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: cur.key }) }).catch(() => {});
+          camPop();
+        }
       });
       if (!opts.openApp) pop.querySelector('.cap-btns').remove();
     }
@@ -642,14 +657,31 @@ export function initSafety(opts = {}) {
     pop.querySelector('.cap-sub').textContent = camSub(a);
     if (popKey !== `${a.key}|${a.cam.id}`) {
       popKey = `${a.key}|${a.cam.id}`;
-      pop.querySelector('img').src = `${core ? core.http : ''}/api/v1/cameras/${encodeURIComponent(a.cam.id)}/live`;
+      const img = pop.querySelector('img');
+      pop._demo?.(); pop._demo = null;
+      // Dimostrazione: la telecamera è finta, si disegna qui (js/democam.js).
+      if (a.cam.demo) { img.src = ''; img.hidden = true; pop._demo = startDemoCam(pop.querySelector('.cap-video'), () => vals['alarm.camera']); }
+      else { img.hidden = false; img.src = `${core ? core.http : ''}/api/v1/cameras/${encodeURIComponent(a.cam.id)}/live`; }
     }
   }
 
+  // Le azioni che chiedono conferma partono una volta sola: altri tocchi mentre la domanda è
+  // aperta non aprono altre finestre una sopra l'altra.
+  const ASKS = new Set(['mob-clear', 'mob-unknown-clear', 'mob-other', 'mob-same', 'mob-bad-close', 'mob-retry', 'mob-local-close']);
+  let asking = false;
   const onClick = async (e) => {
     const b = e.target.closest('[data-alarm]');
     if (!b) return;
     const k = b.dataset.alarm;
+    if (ASKS.has(k)) {
+      if (asking) return;
+      asking = true;
+      try { await act(b, k); } finally { asking = false; }
+      return;
+    }
+    await act(b, k);
+  };
+  const act = async (b, k) => {
     if (k === 'close') { openPanel(false); return; }
     if (k === 'mute-all') { for (const a of lastList) { if (a.ackable) { silenced[a.id] = FOREVER; delete standby[a.id]; visto.add(a.id); } else silenced[a.id] = Date.now() + SILENCE_MS; } render(); return; }
     if (k === 'open') { openPanel(true); return; }

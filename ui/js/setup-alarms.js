@@ -4,9 +4,9 @@
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-export const DEFAULT_ALARMS = { depthOn: true, depthMin: 3, batteryOn: true, houseMin: null, engineMin: null, gpsOn: true, gpsAfterS: 30, arrivalOn: true,
+export const DEFAULT_ALARMS = { depthOn: true, depthMin: 3, batteryOn: true, houseMin: null, engineMin: null, gpsOn: true, gpsAfterS: 30, arrivalOn: true, xteOn: true, xteMaxM: 100,
   windOn: true, windMaxKn: 25, engineOn: true, engineMaxC: 95, inputs: [] };
-const LIMITS = { depthMin: [0.5, 100], houseMin: [5, 60], engineMin: [5, 60], gpsAfterS: [5, 600], windMaxKn: [8, 80], engineMaxC: [50, 130] };
+const LIMITS = { depthMin: [0.5, 100], houseMin: [5, 60], engineMin: [5, 60], gpsAfterS: [5, 600], xteMaxM: [10, 5000], windMaxKn: [8, 80], engineMaxC: [50, 130] };
 const INPUTS = ['I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7', 'I8'];
 const IN_DEFAULT = { on: false, name: '', when: 'closed', delayS: 5, level: 'alarm', mode: 'contact', pumpMaxMin: 3, pumpMaxStarts: 6 };
 const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);

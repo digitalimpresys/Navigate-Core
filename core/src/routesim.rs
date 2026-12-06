@@ -432,6 +432,9 @@ async fn command(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
         .map(|v| v.clamp(1.0, SCALE_MAX));
     match b["action"].as_str() {
         Some("start") => {
+            if !crate::demo::active() {
+                return crate::demo::refused();
+            }
             // I dati salvati si leggono fuori dai processi del server (il disco può essere lento).
             let store = app.userdata.clone();
             let ud = tokio::task::spawn_blocking(move || store.load())

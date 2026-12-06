@@ -43,6 +43,7 @@ export function initCameras(io) {
           <span class="cam-checks">
             <label class="su-check cam-ptz-check"><input data-k="ptz" type="checkbox" ${c.ptz ? 'checked' : ''}> <span>Ha il brandeggio (si può girare)</span></label>
             <label class="su-check cam-ptz-check"><input data-k="detect" type="checkbox" ${c.detect ? 'checked' : ''}> <span>Riconoscimento oggetti (Hailo)</span></label>
+            <label class="su-check cam-ptz-check cam-det-always" ${c.detect ? '' : 'hidden'}><input data-k="detectAlways" type="checkbox" ${c.detectAlways ? 'checked' : ''}> <span>Riconoscimento anche a finestra chiusa</span></label>
           </span>
         </div>
         <div class="cam-row cam-pan" ${c.ptz ? '' : 'hidden'}>
@@ -107,6 +108,7 @@ export function initCameras(io) {
     io.get().list[+card.dataset.i][k] = el.type === 'checkbox' ? el.checked
       : el.dataset.num === 'raw' ? Math.max(-720, Math.min(720, Math.round(Number(el.value) || 0)))
       : el.dataset.num ? ((Math.round(Number(el.value) || 0) % 360) + 360) % 360 : el.value;
+    if (k === 'detect') card.querySelectorAll('.cam-det-always').forEach((r) => { r.hidden = !el.checked; });
     if (k === 'ptz') card.querySelectorAll('.cam-pan').forEach((r) => { r.hidden = !el.checked; });
     io.dirty();
   });
@@ -120,7 +122,7 @@ export function initCameras(io) {
     }
     if (b.id === 'cam-add') {
       const l = io.get().list, name = l.length ? `Telecamera ${l.length + 1}` : 'Prua';
-      l.push({ id: '', name, host: '', port: 554, quality: 'low', mount: l.length ? 180 : 0, ptz: false, detect: false, panMin: -180, panMax: 180, autoAlarm: false });
+      l.push({ id: '', name, host: '', port: 554, quality: 'low', mount: l.length ? 180 : 0, ptz: false, detect: false, detectAlways: false, panMin: -180, panMax: 180, autoAlarm: false });
       io.dirty(); render(); return;
     }
     const card = b.closest('[data-i]'); if (!card) return;

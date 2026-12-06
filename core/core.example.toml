@@ -17,9 +17,9 @@ ui_dir = "/opt/navigate-core/ui"
 depth_offset = 0.0
 
 [simulator]
-# Barca simulata attorno all'isola demo. Spegnilo quando colleghi i sensori veri:
-# riempirebbe con dati finti i valori che i sensori non forniscono.
-enabled = true
+# La barca simulata si accende solo dal Setup → Sistema → Modalità dimostrazione
+# (o avviando il core con --sim). "enabled" è ignorato e resta per le configurazioni vecchie.
+enabled = false
 time_scale = 1.0
 
 # --- Sorgenti NMEA 0183 -----------------------------------------------------

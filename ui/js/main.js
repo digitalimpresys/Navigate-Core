@@ -21,6 +21,7 @@ import { createLogbookView } from './logbook.js';
 import * as userdata from './userdata.js';
 import { confirmBox, notice } from './dialogs.js';
 import { savedLights } from './electrical-source.js';
+import { initDemo } from './demo.js';
 // Vele alzate o ammainate come nella Home: giù con luce di fonda o fanale di via (motore) accesi.
 // Le luci vengono dal bus se ci sono, altrimenti dal quadro salvato in questo browser.
 let litCache = { t: 0, set: new Set() };
@@ -78,6 +79,7 @@ try { savedTheme = localStorage.getItem('nc.theme'); } catch { /* ignorato */ }
 setTheme(params.get('theme') || savedTheme || 'night');
 
 initKioskExit();
+initDemo();
 initOnScreenKeyboard();
 
 // ---------- Dock / app ----------
@@ -365,11 +367,12 @@ startDataSource(store.apply, (st) => {
   if (!imuMount) loadImu();
   // simulator: true, false o null (non verificato: trattato come non reale e detto).
   const real = st.simulator === false;
-  chart.setDemo(st.simulator === true);
+  // La dimostrazione naviga sulla carta vera (Arcipelago Toscano): la carta disegnata resta
+  // solo per le anteprime senza core.
+  chart.setDemo(false);
   baseSim = st.simulator === true ? 'sim' : real ? false : 'unknown';
   setSimulated(g('sim.route')?.active || g('nav.position')?.sim === true ? 'sim' : baseSim);
-  // La carta inventata solo con il simulatore certo; se non si sa, carta vera con l'avviso.
-  if (st.live) useRealMap(st.simulator !== true);
+  if (st.live) useRealMap(true);
   if (st.live && !routesView) {
     userdata.start();
     routesView = createRoutesView($('.view-routes:not(.view-anchor)'), { mapEl: $('#rt-map') });

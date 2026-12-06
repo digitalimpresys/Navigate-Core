@@ -188,6 +188,9 @@ impl Input {
                 .next()
                 .and_then(|r| r.parse::<f64>().ok())
                 .unwrap_or(0.0);
+            if self.demo_muted() {
+                return;
+            }
             if let (Some(data), Some((node, _))) = (data, lora) {
                 node.lock()
                     .unwrap()
@@ -208,6 +211,19 @@ impl Input {
         }
     }
 
+    /// Modalità dimostrazione accesa e questo non è il simulatore: i dati dei sensori veri
+    /// (GPS, giroscopio, NMEA 2000, AIS, barche LoRa) non vanno sugli schermi, altrimenti la
+    /// barca resterebbe dov'è invece di girare nel Golfo di Trieste. Si contano soltanto, così
+    /// il Setup mostra lo stesso la sorgente collegata.
+    fn demo_muted(&self) -> bool {
+        muted_in_demo(crate::demo::active(), &self.source.name)
+    }
+
+    fn count_only(&self) {
+        self.stats.sentences.fetch_add(1, Ordering::Relaxed);
+        self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
+    }
+
     /// Gestisce una riga NMEA ricevuta: parsing e pubblicazione sul bus.
     pub fn line(&self, raw: &[u8]) {
         self.parse_and_publish(raw, false);
@@ -219,6 +235,11 @@ impl Input {
             return;
         };
         if text.trim().is_empty() {
+            return;
+        }
+        // "Guida col giroscopio": in dimostrazione passa solo la prua del giroscopio vero.
+        if self.demo_muted() && !(imu && crate::demo::gyro_steer()) {
+            self.count_only();
             return;
         }
         if text.starts_with('!') && crate::ais::feed_0183(text) {
@@ -332,6 +353,10 @@ impl Input {
 
     /// Messaggio NMEA 2000 completo: decodifica e pubblicazione sul bus.
     pub fn n2k_message(&self, pgn: u32, data: &[u8]) {
+        if self.demo_muted() {
+            self.count_only();
+            return;
+        }
         // Un simulatore sulla rete si dichiara ogni pochi secondi: gli schermi lo scrivono.
         if nmea2000::is_simulator(pgn, data) {
             self.bus.publish(
@@ -440,6 +465,11 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
         }
     });
     input
+}
+
+/// In modalità dimostrazione si ascolta solo il simulatore.
+fn muted_in_demo(demo: bool, source: &str) -> bool {
+    demo && source != crate::sim::SOURCE_NAME
 }
 
 fn hex_bytes(h: &str) -> Option<Vec<u8>> {
@@ -871,6 +901,15 @@ async fn read_lines_with<R: AsyncRead + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_mutes_real_sources() {
+        assert!(!muted_in_demo(false, "gps"));
+        assert!(muted_in_demo(true, "gps"));
+        assert!(muted_in_demo(true, "heltec"));
+        assert!(muted_in_demo(true, "master"));
+        assert!(!muted_in_demo(true, crate::sim::SOURCE_NAME));
+    }
 
     #[test]
     fn io_lines() {

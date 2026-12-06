@@ -1,5 +1,5 @@
 import { t as tr, LOCALE } from './i18n.js';
-import { notice } from './dialogs.js';
+import { notice, noticeActions } from './dialogs.js';
 import { decodeMvt, renderTile } from './vector.js';
 import { laylineInfo, laylinesFor } from './laylines.js';
 // Carta vera: mappe a tasselli (Web Mercator) su canvas, con barca, traccia, waypoint, rotta e
@@ -158,7 +158,18 @@ export function targetCard(t, own) {
   const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const html = `${t.alarm ? '<p class="tc-alarm"><b>RISCHIO COLLISIONE</b></p>' : ''}${t.sim ? '<p class="muted-s">bersaglio simulato</p>' : ''}
     <table class="tc-table">${rows.map(([k, v]) => `<tr><td>${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>`;
-  notice(t.name || (t.src === 'ais' ? `MMSI ${t.mmsi}` : 'Barca'), html);
+  noticeActions(t.name || (t.src === 'ais' ? `MMSI ${t.mmsi}` : 'Barca'), html, [['look', '📷 Guarda']])
+    .then((v) => { if (v === 'look') lookAt(t); });
+}
+
+/** "Guarda": una telecamera col brandeggio si gira verso la nave e la segue (in dimostrazione la
+ *  telecamera finta la disegna). Si vede nella finestrella telecamera, che si chiude con la ✕. */
+export async function lookAt(t) {
+  let r = null;
+  try { r = await fetch('/api/v1/camalarm/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mmsi: t.mmsi }) }); } catch { r = null; }
+  if (r?.ok) return;
+  const j = r ? await r.json().catch(() => ({})) : {};
+  notice('Telecamera', `<p>${String(j.error || 'Il Raspberry non risponde, riprova').replace(/[&<>]/g, '')}</p>`);
 }
 
 export function createMap(container, opts = {}) {

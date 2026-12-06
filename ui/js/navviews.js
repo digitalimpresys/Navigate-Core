@@ -1,4 +1,5 @@
 import { t as tr, lang, keep } from './i18n.js';
+import { targetCard } from './map.js';
 // Pannello sinistro della Navigazione: indicatore di sbandamento e tre schermate da scorrere
 // (bussola con la barca, "strada" in prospettiva con le barche davanti, radar prua in alto).
 // Le barche sono quelle sentite via LoRa e le navi AIS (`ais.targets`). Grafica originale del progetto.
@@ -416,6 +417,18 @@ export function createRadar(el) {
     <div class="lp-note" id="rd-note"></div>`;
   const cv = el.querySelector('canvas'), btn = el.querySelector('#rd-range'), note = el.querySelector('#rd-note');
   let data = null;
+  let hits = []; // barche disegnate: simbolo e scritta, per il tocco
+  // Tocco su una barca o sul suo nome: la stessa scheda della carta (con "Guarda").
+  cv.addEventListener('click', (e) => {
+    const b = cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+    let best = null, bd = 26;
+    for (const h of hits) {
+      const inLabel = x >= h.lx - 4 && x <= h.lx + h.lw + 4 && y >= h.ly - 14 && y <= h.ly + 18;
+      const d = inLabel ? 0 : Math.hypot(x - h.x, y - h.y);
+      if (d < bd) { bd = d; best = h; }
+    }
+    if (best && data) targetCard(best.t, data.own);
+  });
   btn.addEventListener('click', () => {
     if (mode === 'auto') { mode = 'fixed'; range = RANGES[0]; } else {
       const i = RANGES.indexOf(range);
@@ -499,6 +512,7 @@ export function createRadar(el) {
     // scritte: dentro lo schermo e senza sovrapporsi (prima quelle in allarme, poi le più vicine)
     labels.sort((a, b) => (b.th.alarm ? 1 : 0) - (a.th.alarm ? 1 : 0) || a.r.dist - b.r.dist);
     const boxes = [];
+    hits = [];
     for (const { t, r, th, x, y } of labels) {
       const l1 = `${tname(t)}${t.sim ? ' (sim)' : ''}`, l2 = `${fmtNm(r.dist)}${th.tag ? ' · ' + th.tag : ''}`;
       c.font = '12px system-ui'; const tw = Math.max(c.measureText(l1).width, c.measureText(l2).width + 2);
@@ -507,6 +521,7 @@ export function createRadar(el) {
       const hit = (yy) => boxes.some((b) => lx < b.x + b.w && b.x < lx + tw && yy - 12 < b.y + 16 && b.y - 12 < yy + 16);
       for (let i = 1; i < 30 && hit(ly); i++) ly = Math.max(12, Math.min(h - 16, y - 2 + (i % 2 ? 1 : -1) * 28 * Math.ceil(i / 2)));
       boxes.push({ x: lx, y: ly, w: tw });
+      hits.push({ t, x, y, lx, ly, lw: tw });
       c.textAlign = 'left'; c.fillStyle = css('--text', '#fff'); c.fillText(l1, lx, ly);
       c.fillStyle = th.col; c.font = '11px system-ui'; c.fillText(l2, lx, ly + 13);
     }

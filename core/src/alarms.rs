@@ -13,7 +13,7 @@
 //!
 //! Pubblica `alarm.depth` = `{depth, min, since, stale?}`, `alarm.battery` =
 //! `{list: [{id, name, role, v, min}], since, stale?}`, `alarm.gps` = `{since, ageS}`, `alarm.arrival` = `{name, next, since}` (per un minuto),
-//! `alarm.wind` = `{speed, gust, maxKn, kind, since, stale?}` (m/s; kind "true" o "apparent"),
+//! `alarm.xte` = `{xte, maxM, route, since, stale?}` (metri, >0 a dritta), `alarm.wind` = `{speed, gust, maxKn, kind, since, stale?}` (m/s; kind "true" o "apparent"),
 //! `alarm.engine` = `{temp, max, overTemp, since, stale?}` (°C), `alarm.inputs` =
 //! `{list: [{id, name, level, since, stale?}], since}` (level "alarm" o "warn"), o null.
 //! Con "Prova" in Setup → Allarmi (`POST /api/v1/alarms/test {kind}`) un allarme finto con
@@ -46,6 +46,9 @@ const WIND_MARGIN_KN: f64 = 3.0;
 /// Raffica più forte negli ultimi 10 minuti.
 const GUST_WINDOW_MS: u64 = 600_000;
 const KN: f64 = 1852.0 / 3600.0;
+/// Fuori rotta oltre la soglia per così, e rientrati sotto l'80% della soglia per così.
+const XTE_ON_MS: u64 = 10_000;
+const XTE_OFF_MS: u64 = 10_000;
 /// Motore caldo per così, e tornato sotto soglia − margine per così.
 const ENGINE_ON_MS: u64 = 5_000;
 const ENGINE_OFF_MS: u64 = 30_000;
@@ -56,9 +59,10 @@ const INPUT_OFF_MS: u64 = 10_000;
 pub const TEST_MS: u64 = 30_000;
 
 /// Allarmi di cui si scrive nel giornale anche la fine (e il testo della voce).
-const ENDS: [(&str, &str); 8] = [
+const ENDS: [(&str, &str); 9] = [
     ("alarm.depth", "Fine allarme fondale basso"),
     ("alarm.wind", "Fine allarme vento forte"),
+    ("alarm.xte", "Di nuovo sulla rotta"),
     ("alarm.engine", "Fine allarme temperatura motore"),
     ("alarm.inputs", "Fine allarme ingressi"),
     ("alarm.battery", "Fine allarme batteria scarica"),
@@ -81,6 +85,9 @@ pub struct Settings {
     /// secondi senza posizione prima dell'allarme
     pub gps_after_s: f64,
     pub arrival_on: bool,
+    /// fuori rotta: metri di scarto dalla tratta seguita
+    pub xte_on: bool,
+    pub xte_max_m: f64,
     pub wind_on: bool,
     /// nodi di vento (reale se c'è, altrimenti apparente)
     pub wind_max_kn: f64,
@@ -150,6 +157,8 @@ impl Default for Settings {
             gps_on: true,
             gps_after_s: 30.0,
             arrival_on: true,
+            xte_on: true,
+            xte_max_m: 100.0,
             wind_on: true,
             wind_max_kn: 25.0,
             engine_on: true,
@@ -182,6 +191,8 @@ impl Settings {
             gps_on: v["gpsOn"].as_bool().unwrap_or(d.gps_on),
             gps_after_s: num_in(&v["gpsAfterS"], 5.0, 600.0).unwrap_or(d.gps_after_s),
             arrival_on: v["arrivalOn"].as_bool().unwrap_or(d.arrival_on),
+            xte_on: v["xteOn"].as_bool().unwrap_or(d.xte_on),
+            xte_max_m: num_in(&v["xteMaxM"], 10.0, 5000.0).unwrap_or(d.xte_max_m),
             wind_on: v["windOn"].as_bool().unwrap_or(d.wind_on),
             wind_max_kn: num_in(&v["windMaxKn"], 8.0, 80.0).unwrap_or(d.wind_max_kn),
             engine_on: v["engineOn"].as_bool().unwrap_or(d.engine_on),
@@ -290,6 +301,9 @@ pub struct Input {
     /// destinazione (`route.nextWp`) e distanza (`route.dtw`), fresche
     pub next_wp: Option<Value>,
     pub dtw: Option<f64>,
+    /// scarto dalla tratta (`route.xte`, metri) e nome della rotta seguita, freschi
+    pub xte: Option<f64>,
+    pub route: Option<String>,
     /// vento fresco (m/s) e se è il reale ("true") o l'apparente ("apparent")
     pub wind: Option<(f64, &'static str)>,
     /// temperatura dell'acqua del motore (°C) e avviso "temperatura alta" del motore, freschi
@@ -349,6 +363,8 @@ pub struct State {
     arrived: Option<String>,
     /// avviso di arrivo in corso: (nome, prossimo, da quando)
     arrival: Option<(String, Option<String>, u64)>,
+    xte: Timer,
+    xte_last: Option<f64>,
     wind: Timer,
     /// (istante, m/s) degli ultimi 10 minuti, per la raffica
     gusts: std::collections::VecDeque<(u64, f64)>,
@@ -575,6 +591,7 @@ pub fn step(
         None => Value::Null,
     };
 
+    let xte = step_xte(st, s, i, &mut log);
     let wind = step_wind(st, s, i, &mut log);
     let engine = step_engine(st, s, i, &mut log);
     let inputs = step_inputs(st, s, i, &mut log);
@@ -588,6 +605,7 @@ pub fn step(
             ("alarm.wind", wind),
             ("alarm.engine", engine),
             ("alarm.inputs", inputs),
+            ("alarm.xte", xte),
         ],
         log,
     )
@@ -595,6 +613,34 @@ pub fn step(
 
 fn r1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
+}
+
+/// Fuori rotta: seguendo una rotta, troppo lontani dalla tratta tra due waypoint. Senza rotta
+/// (finita o tolta) l'allarme finisce subito.
+fn step_xte(st: &mut State, s: &Settings, i: &Input, log: &mut Vec<String>) -> Value {
+    if !s.xte_on || i.route.is_none() {
+        st.xte.reset();
+        st.xte_last = None;
+        return Value::Null;
+    }
+    let v = i.xte.map(f64::abs);
+    let bad = v.is_some_and(|v| v > s.xte_max_m);
+    let good = v.is_some_and(|v| v <= s.xte_max_m * 0.8);
+    if st.xte.step(bad, good, XTE_ON_MS, XTE_OFF_MS, i.now) && st.xte.on_since.is_some() {
+        log.push(format!(
+            "Fuori rotta: {:.0} m dalla tratta (soglia {:.0} m)",
+            v.unwrap_or(0.0),
+            s.xte_max_m
+        ));
+    }
+    if i.xte.is_some() {
+        st.xte_last = i.xte;
+    }
+    match st.xte.on_since {
+        Some(since) => json!({ "xte": st.xte_last.map(|x| x.round()), "maxM": s.xte_max_m,
+            "route": i.route, "since": since, "stale": i.xte.is_none() }),
+        None => Value::Null,
+    }
 }
 
 /// Vento forte: il reale se c'è, altrimenti l'apparente (all'ancora sono uguali).
@@ -764,6 +810,11 @@ pub fn test_value(kind: &str, s: &Settings, now: u64) -> Option<(&'static str, V
             json!({ "speed": r1((s.wind_max_kn + 4.0) * KN), "gust": r1((s.wind_max_kn + 9.0) * KN),
                 "kind": "true", "maxKn": s.wind_max_kn, "since": since, "test": true }),
         ),
+        "xte" => (
+            "alarm.xte",
+            json!({ "xte": (s.xte_max_m * 1.5).round(), "maxM": s.xte_max_m, "route": "Rotta",
+                "since": since, "test": true }),
+        ),
         "engine" => (
             "alarm.engine",
             json!({ "temp": (s.engine_max_c + 5.0).round(), "max": s.engine_max_c, "overTemp": false,
@@ -848,6 +899,11 @@ pub fn spawn(bus: Arc<Bus>, logbook: Logbook) {
                     .filter(|e| now.saturating_sub(e.ts) < FRESH_MS && e.value.is_object())
                     .map(|e| e.value),
                 dtw: fresh_num(&bus, "route.dtw", now),
+                xte: fresh_num(&bus, "route.xte", now),
+                route: bus
+                    .get("route.active")
+                    .filter(|e| now.saturating_sub(e.ts) < FRESH_MS)
+                    .and_then(|e| e.value["name"].as_str().map(str::to_owned)),
                 wind: fresh_num(&bus, "wind.tws", now)
                     .map(|v| (v, "true"))
                     .or_else(|| fresh_num(&bus, "wind.aws", now).map(|v| (v, "apparent"))),
@@ -1046,6 +1102,29 @@ mod tests {
         let (v, log) = step(&mut st, &s, &bats, &at(41_000, 11.5));
         assert_eq!(v[1].1["list"][0]["name"], json!("Motore"));
         assert_eq!(log.len(), 1);
+    }
+
+    #[test]
+    fn xte_needs_route_time_and_margin() {
+        let s = Settings::default();
+        let mut st = State::default();
+        let at = |t: u64, x: Option<f64>, route: bool| Input {
+            now: t,
+            xte: x,
+            route: route.then(|| "Giro".to_string()),
+            ..Default::default()
+        };
+        let on = |st: &mut State, i: &Input| !step_xte(st, &s, i, &mut vec![]).is_null();
+        assert!(!on(&mut st, &at(0, Some(150.0), true)));
+        assert!(!on(&mut st, &at(9_000, Some(-150.0), true)));
+        assert!(on(&mut st, &at(10_000, Some(-150.0), true)));
+        // ancora oltre l'80%: resta
+        assert!(on(&mut st, &at(30_000, Some(90.0), true)));
+        assert!(on(&mut st, &at(31_000, Some(50.0), true)));
+        assert!(!on(&mut st, &at(41_000, Some(50.0), true)));
+        // senza rotta niente allarme
+        assert!(!on(&mut st, &at(60_000, Some(500.0), false)));
+        assert!(!on(&mut st, &at(80_000, Some(500.0), false)));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 import { LOCALE, T, keep } from './i18n.js';
 import { confirmBox } from './dialogs.js';
 import { initKioskExit } from './kiosk.js';
+import { initDemo } from './demo.js';
 import { initTheme } from './theme.js';
 import { initOnScreenKeyboard } from './osk.js';
 import {
@@ -28,6 +29,10 @@ const clone = (o) => JSON.parse(JSON.stringify(o ?? null));
 
 initTheme();
 initKioskExit();
+// Le funzioni di prova (pilota finto) si vedono solo in modalità dimostrazione.
+const demoOnly = (on) => document.querySelectorAll('[data-demo-only]').forEach((e) => { e.hidden = !on; });
+// Il Setup non si ricarica quando la dimostrazione si accende o si spegne (si perderebbero le scelte in corso).
+initDemo({ onChange: demoOnly }).then(demoOnly);
 initOnScreenKeyboard();
 const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }); };
 tick(); setInterval(tick, 10000);
@@ -74,6 +79,10 @@ async function mockApi(method, path, body) {
   if (path === '/api/v1/alarms/test') return fake.session ? { ok: true, status: 200, json: { ok: true } } : { ok: false, status: 401, json: {} };
   if (path === '/api/v1/io') return { ok: true, status: 200, json: { master: { connected: true, di: '10010000', do: '00000000' } } };
   if (path === '/api/v1/state') return { ok: true, status: 200, json: { values: { 'wind.tws': { value: 7.9, src: 'n2k', fresh: true } } } };
+  if (path === '/api/v1/demo') {
+    if (method === 'PUT') { if ('on' in body) fake.demo = !!body.on; if (body.timeScale) fake.scale = body.timeScale; if ('gyro' in body) fake.gyro = !!body.gyro; if (body.cams) fake.cams = { ...(fake.cams || { bow: true, stern: true }), ...body.cams }; }
+    return { ok: true, status: 200, json: { ok: true, on: !!fake.demo, timeScale: fake.scale || 1, gyro: !!fake.gyro, cams: fake.cams || { bow: true, stern: true } } };
+  }
   if (path === '/api/v1/system/status') return { ok: true, status: 200, json: mockStatus() };
   if (path.startsWith('/api/v1/ble') || path === '/api/v1/setup/victron-key') return mockBle(method, path, body);
   return { ok: false, status: 404, json: {} };
@@ -217,7 +226,7 @@ function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
   $('#su-logout').hidden = false;
-  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render(); polarPage.render(); fillPilot();
+  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render(); polarPage.render(); fillPilot(); fillSelector();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
   showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
@@ -387,6 +396,26 @@ $('[data-save="polar"]').addEventListener('click', () => {
 });
 
 // Pilota automatico (stessa pagina): comandi permessi o no, pilota finto per le prove
+// Selettore batterie: due uscite M della 8DI8DO (sezione "selector", core/src/selector.rs).
+const SEL_OUTS = ['', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8'];
+const SEL_INS = ['', 'I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7', 'I8'];
+const SEL_OPTS = { engineOut: SEL_OUTS, houseOut: SEL_OUTS, engineIn: SEL_INS, houseIn: SEL_INS };
+function fillSelector() {
+  const v = cfg?.selector || {};
+  $('[data-sel="enabled"]').checked = v.enabled === true;
+  for (const [k, list] of Object.entries(SEL_OPTS)) {
+    $(`[data-sel="${k}"]`).innerHTML = list.map((o) => `<option value="${o}" ${(v[k] || '') === o ? 'selected' : ''}>${o || (k.endsWith('In') ? 'nessuna' : '—')}</option>`).join('');
+  }
+}
+document.querySelectorAll('[data-sel]').forEach((e) => e.addEventListener('change', () => markDirty('selector')));
+$('[data-save="selector"]').addEventListener('click', () => {
+  const v = { enabled: $('[data-sel="enabled"]').checked };
+  for (const k of Object.keys(SEL_OPTS)) v[k] = $(`[data-sel="${k}"]`).value || null;
+  if (v.enabled && (!v.engineOut || !v.houseOut)) return msg('selector', 'Scegli le due uscite', 'bad');
+  if (v.enabled && v.engineOut === v.houseOut) return msg('selector', 'Le due uscite devono essere diverse', 'bad');
+  save('selector', { selector: v });
+});
+
 function fillPilot() { $('[data-ap="commands"]').checked = cfg?.autopilot?.commands === true; }
 $('[data-ap="commands"]').addEventListener('change', () => markDirty('autopilot'));
 $('[data-save="autopilot"]').addEventListener('click', () => save('autopilot', { autopilot: { ...(cfg?.autopilot || {}), commands: $('[data-ap="commands"]').checked } }));

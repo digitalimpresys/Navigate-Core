@@ -35,7 +35,7 @@ o da un server statico (compare **SIMULAZIONE**, dati generati nel browser).
 
 I sensori si configurano in `/etc/navigate/core.toml` (esempio commentato in
 [core/core.example.toml](core/core.example.toml)): GPS USB, adattatori seriali NMEA 0183,
-gateway UDP o TCP, la Heltec V4/V2 con il firmware modem (righe `GPS <frase>`), con una priorità per sorgente. Senza file di configurazione parte il simulatore.
+gateway UDP o TCP, la Heltec V4/V2 con il firmware modem (righe `GPS <frase>`), con una priorità per sorgente. Senza file di configurazione il core parte senza sorgenti. Le simulazioni si accendono solo dalla **modalità dimostrazione** (Setup → Sistema, con l'accesso dell'amministratore): su ogni schermo compare DEMO e si spegne da sola a ogni riavvio.
 
 | Comando | A cosa serve |
 |---|---|
@@ -172,7 +172,6 @@ ui/js/main.js          avvio e collegamento dei dati
 ui/js/store.js         stato dei dati (snapshot/delta, scadenza dei valori)
 ui/js/mock-source.js   simulatore, stesso formato messaggi del core
 ui/js/ws-source.js     collegamento WebSocket al core
-ui/navplotter/         vecchia web app NavPlotter, tenuta come riferimento: la plancia non la usa
 ui/js/navviews.js      viste Strada e Radar LoRa, sbandamento
 ui/js/sternview.js     barca 3D vista da poppa per la Strada
 ui/js/routes.js        vista Rotte: waypoint, rotte, traccia, mappe

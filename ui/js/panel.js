@@ -8,6 +8,10 @@ import { initTheme } from './theme.js';
 import { SIDES, ICONS, displayName, displaySub, loadCircuits, cacheSetup, cachedSetup, boardOfOutput, DEFAULT_ARCH } from './circuits.js';
 const escH = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 import { startElectricalMock } from './electrical-source.js';
+import { initDemo, isDemo } from './demo.js';
+
+// Prima di tutto: modalità dimostrazione (ultimo stato visto, verificato subito col core).
+initDemo();
 
 const $ = (s) => document.querySelector(s);
 const g = store.get;
@@ -61,7 +65,8 @@ const LIVE = location.protocol.startsWith('http') && new URLSearchParams(locatio
 let coreSources = new Set(['master']);
 const sourceOf = (id) => boardOfOutput(id, cachedSetup()?.arch || DEFAULT_ARCH)?.source ?? null;
 const isReal = (id) => LIVE && coreSources.has(sourceOf(id));
-const panel = startElectricalMock(store.apply, isReal);
+let selCore = null, selBusy = false, selErr = null; // selettore batterie vero (sotto)
+const panel = startElectricalMock(store.apply, isReal, { realOn: (id) => g(`elec.circuit.${id}.on`) === true, setReal });
 const outErr = new Map(); // uscita → [messaggio, scadenza]
 
 // Stato vero delle schede, letto ogni secondo.
@@ -159,9 +164,16 @@ function render() {
       row.querySelector('.c-amp').textContent = e && e[1] > Date.now() ? `⚠ ${e[0]}` : offline ? 'scheda non collegata' : on ? 'acceso' : 'spento';
       continue;
     }
-    row.querySelector('.c-amp').textContent = powered && Number.isFinite(amps) ? `${amps.toFixed(1)} A` : on ? 'senza alimentazione' : 'spento';
+    const noBoard = g(`elec.circuit.${id}.offline`) === true;
+    row.classList.toggle('offline', noBoard);
+    row.querySelector('.c-amp').textContent = noBoard ? 'scheda non collegata' : powered && Number.isFinite(amps) ? `${amps.toFixed(1)} A` : on ? 'senza alimentazione' : 'spento';
   }
-  const sel = g('elec.selector') ?? 'off';
+  // Selettore batterie: vero se configurato nel Setup (due uscite della 8DI8DO), simulato in
+  // dimostrazione, altrimenti fermo con la scritta "non collegato".
+  const real = selCore?.configured === true;
+  const corePos = real && ['engine', 'house', 'off'].includes(selCore.position) ? selCore.position : undefined;
+  const selLive = real ? corePos !== undefined && !selBusy : isDemo();
+  const sel = real ? (corePos ?? 'off') : (g('elec.selector') ?? (isDemo() ? 'off' : 'house'));
   const load = g('elec.load.current');
   const volt = g(sel === 'engine' ? 'elec.battery.engine.voltage' : 'elec.battery.house.voltage');
   ampGauge(load); voltGauge(volt);
@@ -170,10 +182,33 @@ function render() {
   $('#volt-label').textContent = sel === 'engine' ? 'batteria motore' : 'batteria servizi';
   $('#sb-volt').textContent = Number.isFinite(volt) ? `${volt.toFixed(1)} V` : '—';
 
-  $('#knob').style.transform = `rotate(${SEL_ANGLE[sel]}deg)`;
-  $('#sel-state').textContent = SEL_LABEL[sel];
-  document.querySelectorAll('#selector button').forEach((b) => b.classList.toggle('on', b.dataset.sel === sel));
-  document.querySelector('.selector-card').classList.toggle('off', sel === 'off');
+  $('#knob').style.transform = `rotate(${selLive ? SEL_ANGLE[sel] : 0}deg)`;
+  $('#sel-state').textContent = selErr && selErr[1] > Date.now() ? `⚠ ${selErr[0]}`
+    : real ? (selBusy ? 'cambio in corso…' : selCore.position === 'both' ? '⚠ TUTTE E DUE ACCESE' : !selCore.connected ? '8DI8DO non collegata'
+      : corePos === undefined ? 'posizione non nota' : `${SEL_LABEL[sel]}${selCore.confirmed === false ? ' · ⚠ i contatti non confermano' : ''}`)
+    : selLive ? SEL_LABEL[sel] : 'non collegato';
+  document.querySelectorAll('#selector button').forEach((b) => { b.classList.toggle('on', selLive && b.dataset.sel === sel); b.disabled = !selLive; });
+  document.querySelector('.selector-card').classList.toggle('off', !selLive || sel === 'off');
 }
 
-document.querySelectorAll('#selector button').forEach((b) => b.addEventListener('click', () => panel.setSelector(b.dataset.sel)));
+// Selettore vero (core/src/selector.rs): stato ogni secondo, comando con POST.
+async function pollSelector() {
+  if (!LIVE) return;
+  try { selCore = await (await fetch('/api/v1/selector', { cache: 'no-store', signal: AbortSignal.timeout(2500) })).json(); } catch { /* resta l'ultimo */ }
+  render();
+}
+if (LIVE) { pollSelector(); setInterval(pollSelector, 1000); }
+async function setRealSelector(pos) {
+  selBusy = true; render();
+  let e = '';
+  try {
+    const r = await fetch('/api/v1/selector', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ position: pos }), signal: AbortSignal.timeout(15000) });
+    if (!r.ok) e = (await r.json().catch(() => ({}))).error || 'comando rifiutato';
+  } catch { e = 'il core non risponde'; }
+  selBusy = false;
+  selErr = e ? [e, Date.now() + 8000] : null;
+  pollSelector();
+}
+document.querySelectorAll('#selector button').forEach((b) => b.addEventListener('click', () => {
+  if (selCore?.configured) { if (!selBusy) setRealSelector(b.dataset.sel); } else panel.setSelector(b.dataset.sel);
+}));

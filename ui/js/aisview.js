@@ -3,6 +3,7 @@
 
 import * as store from './store.js';
 import { keep, LOCALE } from './i18n.js';
+import { lookAt } from './map.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const D2R = Math.PI / 180;
@@ -21,6 +22,7 @@ const nameOf = (t) => t.name || `MMSI ${t.mmsi}`;
 
 export function createAisView(root, { onCount } = {}) {
   const list = $('#ais-list', root), detail = $('#ais-detail', root);
+  detail.addEventListener('click', (e) => { const b = e.target.closest('[data-look]'); if (b) lookAt({ mmsi: +b.dataset.look }); });
   let sel = null;
 
   function ships() {
@@ -57,7 +59,8 @@ export function createAisView(root, { onCount } = {}) {
     detail.innerHTML = `<div class="bt-head">${keep(nameOf(t))}${t.sim ? ' <span class="muted-s">(simulata)</span>' : ''}</div>
       ${t.alarm ? '<p class="tc-alarm"><b>RISCHIO COLLISIONE</b></p>' : ''}
       <table class="tc-table">${rows.map(([k, v]) => `<tr><td>${k}</td><td><b>${keep(String(v))}</b></td></tr>`).join('')}</table>
-      <div class="ais-vhf"><b>Per chiamarla usa il VHF di bordo</b>: canale 16${t.callsign ? `, nominativo ${keep(t.callsign)}` : ''}, oppure chiamata DSC individuale all'MMSI <b>${t.mmsi}</b>.${t.lora ? ' Questa barca ha anche LoRa: puoi scriverle dalla chat LoRa.' : ''}</div>`;
+      <div class="ais-vhf"><b>Per chiamarla usa il VHF di bordo</b>: canale 16${t.callsign ? `, nominativo ${keep(t.callsign)}` : ''}, oppure chiamata DSC individuale all'MMSI <b>${t.mmsi}</b>.${t.lora ? ' Questa barca ha anche LoRa: puoi scriverle dalla chat LoRa.' : ''}</div>
+      <div class="sp-btns"><button class="set-btn" data-look="${keep(String(t.mmsi))}">📷 Guarda con la telecamera</button></div>`;
   }
 
   function render() {

@@ -8,6 +8,7 @@
 
 import { t } from './i18n.js';
 import { makeDraggable } from './drag.js';
+import { startDemoCam } from './democam.js';
 
 const KEY = 'nc.camPip';
 const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -30,6 +31,7 @@ export function createCamPip({ openCameras, hiddenOn } = {}) {
   const drag = makeDraggable(el, $('.cpp-head'), 'nc.camPipWin');
   const img = $('img');
   let src = '';
+  let demoStop = null;              // telecamera finta della dimostrazione (js/democam.js)
   let alarm = null;                 // allarme in corso con la sua telecamera
   const closedAlarms = new Set();   // allarmi chiusi con la ✕ su questo schermo
   // quello che si mostra: prima l'allarme, poi la telecamera scelta a mano
@@ -41,14 +43,18 @@ export function createCamPip({ openCameras, hiddenOn } = {}) {
     const hide = !c || !!hiddenOn?.();
     const was = el.hidden;
     el.hidden = hide;
-    const want = hide ? '' : `/api/v1/cameras/${encodeURIComponent(c.id)}/live`;
+    const demo = !hide && !!c.alarm?.raw?.cam?.demo;
+    if (demo && !demoStop) demoStop = startDemoCam($('.cpp-video'), () => alarm?.raw);
+    if (!demo && demoStop) { demoStop(); demoStop = null; }
+    img.hidden = demo;
+    const want = hide || demo ? '' : `/api/v1/cameras/${encodeURIComponent(c.id)}/live`;
     if (want !== src) { src = want; img.src = want; } // vuoto = connessione chiusa, ffmpeg si ferma
     if (hide) return;
-    el.classList.toggle('cpp-alarm', !!c.alarm);
+    el.classList.toggle('cpp-alarm', !!c.alarm && !String(c.alarm.key).startsWith('look:'));
     el.setAttribute('role', c.alarm ? 'alertdialog' : 'dialog');
     $('.cpp-name').textContent = c.alarm ? c.alarm.title : (c.name || c.id);
     $('.cpp-sub').textContent = c.alarm ? c.alarm.sub : '';
-    $('.cpp-ptz').hidden = !c.ptz;
+    $('.cpp-ptz').hidden = !c.ptz || demo;
     if (was) drag.place();
   }
   img.addEventListener('error', () => { if (src) msg(t('non risponde')); });
@@ -77,7 +83,12 @@ export function createCamPip({ openCameras, hiddenOn } = {}) {
     const b = e.target.closest('[data-pip]'); if (!b) return;
     const k = b.dataset.pip;
     const c = shown();
-    if (k === 'close' && c?.alarm) { closedAlarms.add(c.alarm.key); refresh(); return; }
+    if (k === 'close' && c?.alarm) {
+      closedAlarms.add(c.alarm.key);
+      // "Guarda" chiuso: la telecamera smette di seguire la nave (per tutti gli schermi)
+      if (String(c.alarm.key).startsWith('look:')) fetch('/api/v1/camalarm/silence', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: c.alarm.key }) }).catch(() => {});
+      refresh(); return;
+    }
     if (k === 'close') { cam = null; try { localStorage.removeItem(KEY); } catch { /* niente */ } refresh(); }
     if (k === 'big') openCameras?.(c?.id);
     if (k === 'home') ptz({ act: 'home' });

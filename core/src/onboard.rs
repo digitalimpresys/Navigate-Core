@@ -1351,6 +1351,12 @@ impl MobStore {
         lk(&self.st).mob()
     }
 
+    /// Versione del MOB aperto adesso (vuota senza MOB).
+    pub fn mob_rev(&self) -> String {
+        let st = lk(&self.st);
+        st.mob().map(|m| self.rev_tag(m.rev)).unwrap_or_default()
+    }
+
     #[cfg(test)]
     pub fn rev(&self) -> String {
         let st = lk(&self.st);
@@ -1843,8 +1849,6 @@ pub struct Onboard {
     pub anchor: Arc<AnchorStore>,
     pub mob: Arc<MobStore>,
     pub pos: Arc<PosTracker>,
-    /// il core usa il simulatore: le posizioni sono inventate
-    pub simulated: bool,
 }
 
 pub fn router(app: Onboard) -> Router {
@@ -2102,7 +2106,7 @@ pub async fn press_mob(app: &Onboard, b: Value) -> Value {
         .as_u64()
         .unwrap_or(0)
         .min(MOB_LATE_MS * 100);
-    point.sim = app.simulated || route_sim || app.pos.sim_at(ago) || b["posSim"] == true;
+    point.sim = crate::demo::active() || route_sim || app.pos.sim_at(ago) || b["posSim"] == true;
     // Una posizione vecchia, incerta o simulata resta sulla carta, ma non diventa la destinazione.
     let dest_ok = point.pos.is_some()
         && !point.uncertain
@@ -2111,6 +2115,15 @@ pub async fn press_mob(app: &Onboard, b: Value) -> Value {
     // Prima l'allarme (in memoria, pubblicato subito), poi il disco. I waypoint li fa un processo
     // a parte: qui niente che possa aspettare il file dei waypoint.
     let (state, kind, wait) = app.mob.press(point.clone(), &name, &id, dest_ok);
+    // Una persona per volta (scelta di Gianni, 5 dic 2026): un'altra pressione con l'allarme
+    // aperto è sempre la stessa persona, senza chiedere niente a chi è al timone.
+    if kind == Press::Another
+        && let Some(first) = state.as_ref().map(|m| m.first().id.clone())
+        && first != id
+        && let Err(e) = app.mob.link(&id, Some(&first), &app.mob.mob_rev(), None)
+    {
+        tracing::warn!("MOB: pressione {id} non unita alla persona {first}: {e:?}");
+    }
     publish_mob(app);
     // Un MOB ferma sempre la simulazione di rotta (la pressione resta, segnata come simulata).
     if route_sim && crate::routesim::stop(&app.bus, None) {
@@ -2313,7 +2326,7 @@ async fn anchor(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
     let cmd = match b["action"].as_str() {
         Some("drop") => {
             // Con il simulatore NMEA (modo dimostrazione) l'ancora resta provabile.
-            if crate::routesim::active() || (!app.simulated && app.pos.sim_at(0)) {
+            if crate::routesim::active() || (!crate::demo::active() && app.pos.sim_at(0)) {
                 return err(
                     StatusCode::CONFLICT,
                     "Posizione simulata (prova di rotta accesa o appena fermata): aspetta la posizione vera prima di calare l'ancora",
@@ -3112,7 +3125,6 @@ mod tests {
             anchor: AnchorStore::new(None),
             mob: MobStore::new(None),
             pos: Default::default(),
-            simulated: false,
         };
         let body = json!({ "id": A, "pressedAgoMs": 0, "lat": 43.7, "lon": 10.3, "fixAgeMs": 0 });
         let r1 = press_mob(&app, body.clone()).await;

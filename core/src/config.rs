@@ -159,7 +159,7 @@ mod tests {
     fn example_config_parses() {
         let text = include_str!("../core.example.toml");
         let c: super::Config = toml::from_str(text).unwrap();
-        assert!(c.simulator.enabled);
+        assert!(!c.simulator.enabled);
         assert!(c.sources.is_empty());
         let c: super::Config = toml::from_str(
             r#"

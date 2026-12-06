@@ -178,7 +178,7 @@ ricezione locale, perché l'orologio del Raspberry senza rete può essere sbagli
 Navigate/NavPlotter (stesso protocollo di Navplotter-Linux, docs/PROTOCOL.md): le barche vicine
 vanno sul bus come `ais.targets`, l'allarme di collisione come `lora.alarm`. In parallelo il core
 espone l'API JSON dei nodi (`/api/state`, `/api/config`, `/api/userdata`, `/api/messages`,
-`/api/track`, `/api/track.gpx`, `/meteo`, `/tiles/`), così la web app NavPlotter (`ui/navplotter/`)
+`/api/track`, `/api/track.gpx`, `/meteo`, `/tiles/`), così una web app NavPlotter (non più inclusa in Navigate Core dalla fase 10)
 e l'app Android funzionano senza modifiche. Waypoint, rotte e traccia restano in
 `/var/lib/navigate`.
 
@@ -533,6 +533,7 @@ navigate-core/
 | **7** | Kiosk di produzione: overlayfs, aggiornamenti, immagine di sistema (l'avvio diretto in kiosk su Raspberry Pi OS desktop è già in `deploy/raspberry-pi/`) | Accensione → UI in < 30 s, robusto ai blackout (**chiusa a banco il 5 dic 2026**: schermo a 23 s dalla SD, core con cane da guardia, aggiornamenti da GitHub con ritorno automatico, sistema in sola lettura con dati in `/data`, copia su SD/disco USB anche dal Setup, 19 blackout dal disco USB senza danni; da rifare su SSD USB e in barca nella fase 6) |
 | **8** | Integrazioni: polare (`core/src/polar.rs`), meteo Open-Meteo e file GRIB nel core (`meteo.rs`, `grib.rs`), laylines, rotta col meteo (isocrone), pilota automatico SeaTalk 1 (`autopilot.rs`) | Strumenti di prestazione e rotta col meteo sullo schermo, pilota comandabile (**chiusa a banco il 5 dic 2026**: polare in Setup → Barca con velocità obiettivo/VMG/%, previsione scaricata da sola sul Pi, GRIB1/GRIB2, laylines, isocrone anche offline; pagina e finestrella Pilota provate col pilota finto, stato anche da NMEA 2000 Raymarine. Restano: interfaccia comandi verso l'ST4000 da scegliere dopo l'adattatore Raymarine, modo Track, prova in mare nella fase 6) |
 | **9** | Stato del sistema e allarmi rimasti: pagina Setup → Stato (`core/src/sysinfo.rs`: processore, temperatura, memoria, dischi, alimentazione e rallentamenti, Hailo, chi consuma, 24 ore ed eventi salvati in `<dati>/sistema.json`); allarmi vento forte (vento NMEA 2000), temperatura motore (PGN 127489 da un convertitore motore, già letti anche giri e carburante), ingressi I1…I8 della 8DI8DO con nome, soglia di intervento e tipo "pompa" (sentina); tasto Prova per ogni allarme | Capire fin dove arriva il Raspberry man mano che il core cresce; sentina e vento che suonano sugli schermi (**chiusa a banco il 5 dic 2026**: ingresso I1 sentina e tasto Prova provati da Gianni sul Pi; pompa col relè, vento vero e motore nella fase 6) |
+| **10** | Prodotto separato dalle simulazioni: modalità dimostrazione (`core/src/demo.rs`) solo dall'amministratore in Setup → Sistema, spenta a ogni riavvio; fuori demo niente dati inventati (quadro elettrico "scheda non collegata", pilota finto e Prova rotta rifiutati). Demo nel Golfo di Trieste (`sim.rs`): bora, traffico AIS, barche amiche LoRa, collisione, rotta demo modificabile che diventa la rotta attiva, guida col giroscopio vero, allarme fuori rotta (`alarm.xte`), telecamere finte di prua e poppa con sagome di ogni nave. Nel prodotto: tasto 📷 Guarda nelle schede nave (carta, AIS, radar), riconoscimento Hailo solo con la telecamera a schermo, MOB una persona per volta, selettore batterie (`selector.rs`), luci della Home sulle uscite vere, testi tradotti in inglese | Demo presentabile e prodotto senza simulazioni (**chiusa a banco il 6 dic 2026**: rotta demo, fuori rotta, arrivo a Miramare e Guarda verso Albachiara/Serpico provati da Gianni sul Pi; luci della Home da provare col modulo relè; telecamera demo sulla collisione e video della demo da fare) |
 
 Le fasi 1–5 si chiudono a banco: con simulatori (NMEA 0183, NMEA 2000, AIS, schede finte) e con
 l'hardware disponibile in casa. Tutte le prove in barca e in mare sono raccolte nella fase 6:
@@ -552,3 +553,4 @@ l'hardware disponibile in casa. Tutte le prove in barca e in mare sono raccolte 
   temperatura motore quando ci sarà il convertitore NMEA 2000 (fase 9).
 - Pilota automatico ST4000 collegato davvero (stato e comandi), laylines e rotta col meteo in
   navigazione (fase 8).
+- Luci della Home (A vela, motore, fonda) sui fanali veri tramite modbus16relays (fase 10).

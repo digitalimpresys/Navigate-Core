@@ -53,6 +53,12 @@ async fn set_out(headers: HeaderMap, Json(b): Json<Value>) -> Response {
     let Some((board, ch)) = parse(id) else {
         return err(StatusCode::BAD_REQUEST, "uscita sconosciuta");
     };
+    if crate::selector::owns(id) {
+        return err(
+            StatusCode::CONFLICT,
+            "Uscita del selettore batterie: si comanda dal selettore (mai le due batterie insieme)",
+        );
+    }
     if !setup::in_panel(id) && !setup::admin(&headers) {
         return err(
             StatusCode::FORBIDDEN,

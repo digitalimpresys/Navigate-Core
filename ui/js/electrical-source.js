@@ -12,6 +12,7 @@
 // che li tradurrà in uscite delle schede KC868-A16.
 
 import { loadCircuits, migrateIds, ROLES } from './circuits.js';
+import { isDemo } from './demo.js';
 
 const KEY = 'nc.panel.v2';
 const LIGHT_IDS = ['starboard', 'port', 'stern', 'steaming', 'anchor'];
@@ -27,20 +28,37 @@ function load() {
 
 /** Luci accese secondo il quadro salvato nel browser, senza avviare la simulazione (Plancia). */
 export function savedLights() {
+  if (!isDemo()) return new Set();
   const state = load(), circuits = loadCircuits();
   if (state.selector === 'off') return new Set();
   return new Set(circuits.filter((c) => c.role && state.on[c.id]).flatMap((c) => ROLES[c.role]?.lights ?? []));
 }
 
 // `isReal(id)`: uscite comandate davvero da una scheda (lo stato arriva dal core, non da qui).
-export function startElectricalMock(onMessage, isReal = () => false) {
+// `realOn(id)`: se l'uscita vera è accesa; `setReal(id, on)`: la comanda. Con questi le luci di
+// navigazione seguono le uscite vere anche fuori dalla dimostrazione, e le combinazioni della Home
+// (setRoles) comandano i fanali veri.
+export function startElectricalMock(onMessage, isReal = () => false, { realOn = () => false, setReal = null } = {}) {
   let state = load();
   let circuits = loadCircuits();
   let t = 0;
 
   function values() {
-    const live = state.selector !== 'off';
     const v = {};
+    // Fuori dalla dimostrazione niente di inventato: le uscite senza scheda risultano
+    // scollegate e tensioni, correnti e selettore arrivano solo dal core.
+    if (!isDemo()) {
+      for (const c of circuits) {
+        if (isReal(c.id)) continue;
+        v[`elec.circuit.${c.id}.on`] = false;
+        v[`elec.circuit.${c.id}.powered`] = false;
+        v[`elec.circuit.${c.id}.offline`] = true;
+      }
+      const lit = new Set(circuits.filter((c) => c.role && isReal(c.id) && realOn(c.id)).flatMap((c) => ROLES[c.role]?.lights ?? []));
+      for (const id of LIGHT_IDS) v[`lights.nav.${id}`] = lit.has(id);
+      return v;
+    }
+    const live = state.selector !== 'off';
     let total = 0;
     for (const c of circuits) {
       if (isReal(c.id)) continue;
@@ -56,7 +74,7 @@ export function startElectricalMock(onMessage, isReal = () => false) {
       v[`elec.circuit.${c.id}.powered`] = powered;
       v[`elec.circuit.${c.id}.current`] = +amps.toFixed(2);
     }
-    const lit = new Set(circuits.filter((c) => !isReal(c.id) && c.role && state.on[c.id] && live).flatMap((c) => ROLES[c.role]?.lights ?? []));
+    const lit = new Set(circuits.filter((c) => c.role && (isReal(c.id) ? realOn(c.id) : state.on[c.id] && live)).flatMap((c) => ROLES[c.role]?.lights ?? []));
     for (const id of LIGHT_IDS) v[`lights.nav.${id}`] = lit.has(id);
     const sag = total * 0.018;
     v['elec.selector'] = state.selector;
@@ -88,12 +106,16 @@ export function startElectricalMock(onMessage, isReal = () => false) {
     // Composizione del pannello cambiata nel Setup.
     reload() { circuits = loadCircuits(); onMessage({ type: 'delta', ts: Date.now(), values: values() }); },
     // Comandi: gli stessi che in seguito verranno inviati al core.
-    setCircuit(id, on) { state.on[id] = !!on; save(); },
-    setSelector(sel) { state.selector = sel; save(); },
+    setCircuit(id, on) { if (!isDemo()) return; state.on[id] = !!on; save(); },
+    setSelector(sel) { if (!isDemo()) return; state.selector = sel; save(); },
     // Accende/spegne i circuiti che hanno un certo ruolo (es. { nav: true, anchor: false }).
     setRoles(map) {
-      for (const c of circuits) if (c.role in map) state.on[c.id] = !!map[c.role];
-      save();
+      for (const c of circuits) {
+        if (!(c.role in map)) continue;
+        if (isReal(c.id)) { if (setReal && realOn(c.id) !== !!map[c.role]) setReal(c.id, !!map[c.role]); }
+        else if (isDemo()) state.on[c.id] = !!map[c.role];
+      }
+      if (isDemo()) save();
     },
   };
 }

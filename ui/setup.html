@@ -112,8 +112,8 @@
               <p class="muted su-note su-span4">Autohelm ST4000 su SeaTalk 1, attraverso l'interfaccia SeaTalk collegata al Raspberry. Dalla carta di Navigazione si danno gli stessi comandi del telecomando (Auto, Standby, ±1, ±10, virata), ognuno con conferma sullo schermo.</p>
               <label class="su-check su-span4"><input type="checkbox" data-ap="commands"> Permetti i comandi al pilota da Navigate</label>
               <p class="su-span4 sp-sum" id="ap-state">—</p>
-              <div class="su-span4 sp-btns"><button class="set-btn" id="ap-sim">Accendi il pilota finto</button></div>
-              <p class="muted-s su-span4">Il pilota finto serve per le prove al tavolo: risponde ai tasti come un ST4000 ma non comanda niente. Si spegne da solo quando il core riparte.</p>
+              <div class="su-span4 sp-btns" data-demo-only><button class="set-btn" id="ap-sim">Accendi il pilota finto</button></div>
+              <p class="muted-s su-span4" data-demo-only>Il pilota finto (solo in modalità dimostrazione) risponde ai tasti come un ST4000 ma non comanda niente. Si spegne da solo quando il core riparte.</p>
             </div>
           </div>
 
@@ -199,6 +199,17 @@
                 <div class="su-ctl-head"><span class="su-sub">Uscite delle schede</span><span class="muted-s" id="su-ctl-state">—</span></div>
                 <p class="muted su-left su-ctl-note">Solo l'amministratore le accende e le spegne da qui. Al timone si vedono solo quelle che metti nel pannello di guida. Prima di spegnere si chiede conferma: un'uscita può alimentare router, switch o altre parti vitali.</p>
                 <div class="su-ctl-grid" id="su-ctl-grid"></div>
+              </div>
+              <div class="su-card su-ctl-card" id="su-selector">
+                <div class="su-ctl-head"><span class="su-sub">Selettore batterie</span><span class="su-msg" data-msg="selector"></span><button class="set-btn primary" data-save="selector">Salva</button></div>
+                <p class="muted su-left su-ctl-note">Due uscite della 8DI8DO comandano i teleruttori della batteria motore e della batteria servizi; il selettore del pannello diventa vero. Le due batterie non vengono mai collegate insieme: per cambiare si spegne prima l'una, si aspetta la conferma e poi si accende l'altra. Le due uscite non si comandano più da sole. Se i teleruttori hanno un contatto ausiliario, portalo su un ingresso: il pannello mostra la posizione vera. Il Raspberry va alimentato prima del selettore, con un interruttore manuale di emergenza.</p>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 16px">
+                  <label class="su-check" style="grid-column:1/-1"><input type="checkbox" data-sel="enabled"><span>Usa il selettore comandato</span></label>
+                  <label class="su-field"><span>Teleruttore motore</span><select data-sel="engineOut"></select></label>
+                  <label class="su-field"><span>Teleruttore servizi</span><select data-sel="houseOut"></select></label>
+                  <label class="su-field"><span>Conferma motore (facoltativa)</span><select data-sel="engineIn"></select></label>
+                  <label class="su-field"><span>Conferma servizi (facoltativa)</span><select data-sel="houseIn"></select></label>
+                </div>
               </div>
             </div>
             <div class="su-io su-inputs" id="su-io-in" hidden>
@@ -312,6 +323,11 @@
               <label class="su-field"><span>Dopo</span><div class="su-unit"><input data-al="gpsAfterS" type="number" step="5" min="5" max="600" inputmode="numeric"><b>s</b></div></label>
             </div>
             <div class="su-card mp-card al-card">
+              <div class="al-top"><label class="su-check"><input type="checkbox" data-al="xteOn"> <b>Fuori rotta</b></label><button class="set-btn" data-test="xte">Prova</button></div>
+              <p class="muted-s mp-sub">Seguendo una rotta, suona quando la barca resta più lontana di così dalla tratta tra due waypoint per 10 secondi; finisce quando rientra sotto l'80% della soglia. Senza rotta attiva non suona.</p>
+              <label class="su-field"><span>Soglia</span><div class="su-unit"><input data-al="xteMaxM" type="number" step="10" min="10" max="5000" inputmode="numeric"><b>m</b></div></label>
+            </div>
+            <div class="su-card mp-card al-card">
               <div class="al-top"><label class="su-check"><input type="checkbox" data-al="windOn"> <b>Vento forte</b></label><button class="set-btn" data-test="wind">Prova</button></div>
               <p class="muted-s mp-sub">Legge il vento che arriva dagli strumenti (NMEA 2000): il reale se c'è, altrimenti l'apparente. Suona quando resta sopra la soglia per 10 secondi (una raffica sola non basta) e finisce quando scende di 3 nodi per un minuto. Nella barra si vede anche la raffica più forte degli ultimi 10 minuti.</p>
               <label class="su-field"><span>Soglia</span><div class="su-unit"><input data-al="windMaxKn" type="number" step="1" min="8" max="80" inputmode="numeric"><b>nodi</b></div></label>
@@ -407,6 +423,11 @@
               <div class="pw-step"><span class="pw-n">2</span><span>Copia di scorta</span></div>
               <p class="muted-s mp-sub">Copia tutto il Raspberry (sistema, Setup, rotte, giornale, mappe) su una SD di scorta messa in un lettore USB. Se in navigazione la scheda si rovina, basta metterci quella di scorta. Navigate resta acceso durante la copia (circa un'ora).</p>
               <div id="sy-backup"></div>
+            </div>
+            <div class="su-card mp-card">
+              <div class="pw-step"><span class="pw-n">3</span><span>Modalità dimostrazione</span></div>
+              <p class="muted-s mp-sub">Accende tutte le simulazioni per presentare Navigate Core: barca che naviga da sola, pilota finto, prova di rotta, quadro elettrico finto. Su ogni schermo compare la scritta DEMO. La barca simulata non va mai in aria via LoRa e non comanda nessuna uscita vera. Si spegne da sola quando il Raspberry si riavvia.</p>
+              <div id="sy-demo"></div>
             </div>
             <p class="muted su-note">Senza Internet: copia su una chiavetta <code>navigate-core-arm64.tar.gz</code> e <code>navigate-core-arm64.tar.gz.sha256</code> (dalla pagina Releases di GitHub), poi sul Raspberry <code>sudo navigate-aggiorna --file /media/…/navigate-core-arm64.tar.gz</code>. Per una versione di prova di un ramo: <code>sudo navigate-aggiorna --ramo NOME</code>.</p>
           </div>
