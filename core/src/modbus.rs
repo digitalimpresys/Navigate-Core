@@ -9,6 +9,9 @@
 //! le risposte vecchie (numero di transazione diverso) si scartano, e la connessione si chiude
 //! solo se la scheda tace per più di `SILENCE`.
 //!
+//! Con `rtu = true` nel core.toml la scheda resta in modo trasparente (protocollo "None",
+//! porta 4196 di fabbrica) e si parla Modbus RTU (unità, PDU, CRC16) dentro la connessione TCP.
+//!
 //! I comandi arrivano dallo stesso canale delle schede I/O: righe JSON
 //! `{"t":"do","ch":N,"on":true|false}` (vedi `io.rs`).
 
@@ -51,6 +54,32 @@ pub fn write_coil_pdu(ch: u16, on: bool) -> Vec<u8> {
     p
 }
 
+/// CRC16 Modbus (polinomio 0xA001), in coda alla trama con il byte basso prima.
+pub fn crc16(data: &[u8]) -> u16 {
+    let mut crc: u16 = 0xffff;
+    for &b in data {
+        crc ^= b as u16;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xa001
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    crc
+}
+
+/// Richiesta Modbus RTU: unità + PDU + CRC.
+pub fn rtu_frame(pdu: &[u8]) -> Vec<u8> {
+    let mut f = Vec::with_capacity(3 + pdu.len());
+    f.push(UNIT);
+    f.extend_from_slice(pdu);
+    let c = crc16(&f);
+    f.extend_from_slice(&c.to_le_bytes());
+    f
+}
+
 /// Bit delle bobine (risposta alla funzione 01) come stringa "0101…" di 16 caratteri.
 pub fn coil_bits(data: &[u8]) -> Option<String> {
     let n = *data.first()? as usize;
@@ -84,7 +113,61 @@ async fn read_frame(s: &mut TcpStream) -> Result<(u16, Vec<u8>), String> {
     Ok((u16::from_be_bytes([head[0], head[1]]), body))
 }
 
-async fn transact(s: &mut TcpStream, tid: u16, pdu: &[u8]) -> Result<Reply, String> {
+/// Legge una risposta RTU: la lunghezza dipende dalla funzione. Controlla il CRC.
+async fn read_rtu(s: &mut TcpStream) -> Result<Vec<u8>, String> {
+    let mut f = vec![0u8; 2];
+    s.read_exact(&mut f).await.map_err(|e| e.to_string())?;
+    let rest = match f[1] {
+        fc if fc & 0x80 != 0 => 3,
+        0x01 => {
+            let mut n = [0u8; 1];
+            s.read_exact(&mut n).await.map_err(|e| e.to_string())?;
+            f.push(n[0]);
+            n[0] as usize + 2
+        }
+        0x05 | 0x0f => 6,
+        _ => return Err("risposta Modbus RTU non valida".into()),
+    };
+    let start = f.len();
+    f.resize(start + rest, 0);
+    s.read_exact(&mut f[start..])
+        .await
+        .map_err(|e| e.to_string())?;
+    let n = f.len() - 2;
+    if crc16(&f[..n]).to_le_bytes() != [f[n], f[n + 1]] {
+        return Err("CRC Modbus RTU sbagliato".into());
+    }
+    Ok(f[1..n].to_vec())
+}
+
+async fn transact_rtu(s: &mut TcpStream, pdu: &[u8]) -> Result<Reply, String> {
+    // Byte rimasti da una risposta arrivata in ritardo: si buttano prima di chiedere di nuovo.
+    let mut junk = [0u8; 256];
+    while let Ok(n) = s.try_read(&mut junk) {
+        if n == 0 {
+            return Err("connessione chiusa dalla scheda".into());
+        }
+    }
+    s.write_all(&rtu_frame(pdu))
+        .await
+        .map_err(|e| e.to_string())?;
+    let body = match tokio::time::timeout(TIMEOUT, read_rtu(s)).await {
+        Err(_) => return Ok(Reply::Late),
+        Ok(r) => r?,
+    };
+    if body[0] & 0x80 != 0 {
+        return Err(format!(
+            "eccezione Modbus {}",
+            body.get(1).copied().unwrap_or(0)
+        ));
+    }
+    Ok(Reply::Ok(body))
+}
+
+async fn transact(s: &mut TcpStream, rtu: bool, tid: u16, pdu: &[u8]) -> Result<Reply, String> {
+    if rtu {
+        return transact_rtu(s, pdu).await;
+    }
     s.write_all(&frame(tid, pdu))
         .await
         .map_err(|e| e.to_string())?;
@@ -120,14 +203,14 @@ fn parse_cmd(line: &str) -> Option<(u16, bool)> {
         .then_some((ch, v["on"].as_bool()?))
 }
 
-async fn session(input: &Arc<Input>, mut s: TcpStream) -> String {
+async fn session(input: &Arc<Input>, mut s: TcpStream, rtu: bool) -> String {
     let mut rx = input.open_commands();
     let mut tid: u16 = 0;
     let mut tick = tokio::time::interval(POLL);
     let mut last_ok = tokio::time::Instant::now();
     loop {
         tid = tid.wrapping_add(1);
-        match transact(&mut s, tid, &read_coils_pdu()).await {
+        match transact(&mut s, rtu, tid, &read_coils_pdu()).await {
             Ok(Reply::Ok(body)) if body[0] == 0x01 => match coil_bits(&body[1..]) {
                 Some(bits) => {
                     last_ok = tokio::time::Instant::now();
@@ -152,23 +235,25 @@ async fn session(input: &Arc<Input>, mut s: TcpStream) -> String {
         };
         if let Some((ch, on)) = parse_cmd(&line) {
             tid = tid.wrapping_add(1);
-            match transact(&mut s, tid, &write_coil_pdu(ch, on)).await {
+            match transact(&mut s, rtu, tid, &write_coil_pdu(ch, on)).await {
                 Ok(Reply::Ok(_)) => last_ok = tokio::time::Instant::now(),
                 // In ritardo: la scheda di solito lo esegue lo stesso, la lettura dopo lo mostra.
-                Ok(Reply::Late) => tracing::warn!("modbus: comando relè {ch} senza risposta in tempo"),
+                Ok(Reply::Late) => {
+                    tracing::warn!("modbus: comando relè {ch} senza risposta in tempo")
+                }
                 Err(e) => return e,
             }
         }
     }
 }
 
-pub async fn run(input: Arc<Input>, addr: String) {
+pub async fn run(input: Arc<Input>, addr: String, rtu: bool) {
     loop {
         match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&addr)).await {
             Ok(Ok(s)) => {
                 let _ = s.set_nodelay(true);
                 input.set_connected(true, None);
-                let err = session(&input, s).await;
+                let err = session(&input, s, rtu).await;
                 input.close_commands();
                 input.set_connected(false, Some(format!("{addr}: {err}")));
             }
@@ -216,17 +301,55 @@ mod tests {
             c.read_exact(&mut buf).await.unwrap();
             let t2 = [buf[0], buf[1]];
             for (t, b) in [(t1, 0x00u8), (t2, 0x05)] {
-                c.write_all(&[t[0], t[1], 0, 0, 0, 5, 1, 1, 2, b, 0]).await.unwrap();
+                c.write_all(&[t[0], t[1], 0, 0, 0, 5, 1, 1, 2, b, 0])
+                    .await
+                    .unwrap();
             }
             tokio::time::sleep(Duration::from_secs(60)).await;
         });
         let mut s = TcpStream::connect(addr).await.unwrap();
-        assert!(matches!(transact(&mut s, 1, &read_coils_pdu()).await, Ok(Reply::Late)));
-        match transact(&mut s, 2, &read_coils_pdu()).await {
+        assert!(matches!(
+            transact(&mut s, false, 1, &read_coils_pdu()).await,
+            Ok(Reply::Late)
+        ));
+        match transact(&mut s, false, 2, &read_coils_pdu()).await {
             Ok(Reply::Ok(body)) => {
                 assert_eq!(coil_bits(&body[1..]).unwrap(), "1010000000000000")
             }
             _ => panic!("attesa la risposta 2"),
+        }
+    }
+
+    #[test]
+    fn rtu_frames() {
+        // Esempio della wiki Waveshare: tutti i relè accesi = 01 05 00 FF FF 00 BC 0A
+        assert_eq!(
+            rtu_frame(&[0x05, 0x00, 0xff, 0xff, 0x00]),
+            [0x01, 0x05, 0x00, 0xff, 0xff, 0x00, 0xbc, 0x0a]
+        );
+    }
+
+    #[tokio::test]
+    async fn rtu_read_coils() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut c, _) = l.accept().await.unwrap();
+            let mut buf = [0u8; 8];
+            c.read_exact(&mut buf).await.unwrap();
+            assert_eq!(buf.to_vec(), rtu_frame(&read_coils_pdu()));
+            let mut r = vec![1u8, 1, 2, 0x01, 0x80];
+            let crc = crc16(&r);
+            r.extend_from_slice(&crc.to_le_bytes());
+            c.write_all(&r).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        match transact(&mut s, true, 0, &read_coils_pdu()).await {
+            Ok(Reply::Ok(body)) => {
+                assert_eq!(coil_bits(&body[1..]).unwrap(), "1000000000000001")
+            }
+            _ => panic!("attesa la risposta RTU"),
         }
     }
 }
