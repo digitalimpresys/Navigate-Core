@@ -331,7 +331,7 @@ async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
         gps["lastAgeMs"] = json!(v.last_age_ms);
         gps["error"] = json!(v.last_error);
     }
-    let mut out = json!({ "gps": gps, "demo": crate::demo::active() });
+    let mut out = json!({ "gps": gps, "demo": crate::demo::active(), "computer": computer() });
     if q.ports == Some(1) {
         out["ports"] = list_ports()
             .into_iter()
@@ -339,6 +339,30 @@ async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
             .collect();
     }
     Json(out).into_response()
+}
+
+/// Su che cosa gira il core: Raspberry (modello dal device tree), Docker (computer Windows,
+/// macOS o Linux con la demo in contenitore: il sistema vero non si vede da qui) o Linux.
+fn computer() -> Value {
+    let model = std::fs::read_to_string("/proc/device-tree/model")
+        .ok()
+        .map(|m| m.trim_end_matches('\0').trim().to_string())
+        .filter(|m| !m.is_empty());
+    json!({
+        "kind": computer_kind(model.as_deref(), Path::new("/.dockerenv").exists()),
+        "model": model,
+        "code": crate::licenza::this_pi_code(),
+    })
+}
+
+fn computer_kind(model: Option<&str>, docker: bool) -> &'static str {
+    if model.is_some_and(|m| m.contains("Raspberry Pi")) {
+        "raspberry"
+    } else if docker {
+        "docker"
+    } else {
+        "linux"
+    }
 }
 
 pub fn router() -> Router {
@@ -390,6 +414,16 @@ mod tests {
         // velocità strane = automatico
         let w = Want::from(&json!({ "gps": { "enabled": true, "baud": 1234 } }));
         assert_eq!(w.baud, 0);
+    }
+
+    #[test]
+    fn kinds() {
+        assert_eq!(
+            computer_kind(Some("Raspberry Pi 5 Model B Rev 1.0"), false),
+            "raspberry"
+        );
+        assert_eq!(computer_kind(None, true), "docker");
+        assert_eq!(computer_kind(Some("Some board"), false), "linux");
     }
 
     #[test]

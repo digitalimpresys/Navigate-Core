@@ -9,7 +9,7 @@ const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 export const BAUDS = [4800, 9600, 38400, 115200];
 
 export function defaultHardware() {
-  return { gps: { enabled: false, device: 'auto', baud: 0 } };
+  return { computer: { os: '' }, gps: { enabled: false, device: 'auto', baud: 0 } };
 }
 
 const fmtPos = (p) => {
@@ -31,6 +31,7 @@ export function initHardware(io) {
 
   function load() {
     hw = io.get() || defaultHardware();
+    hw.computer ??= { os: '' };
   }
 
   async function poll(withPorts) {
@@ -72,6 +73,29 @@ export function initHardware(io) {
     if (el) el.innerHTML = gpsState();
   }
 
+  const OS = [['raspberry', 'Raspberry Pi'], ['windows', 'PC Windows'], ['macos', 'Mac (macOS)'], ['linux', 'PC Linux']];
+  function computerCard() {
+    const c = st?.computer;
+    const guess = c?.kind === 'raspberry' ? 'raspberry' : c?.kind === 'linux' ? 'linux' : '';
+    const os = hw.computer.os || guess;
+    const seen = !c ? 'Il core non risponde…'
+      : c.kind === 'raspberry' ? `Riconosciuto: ${esc(c.model || 'Raspberry Pi')}`
+        : c.kind === 'docker' ? 'Navigate Core gira in Docker: scegli tu su quale computer'
+          : `Riconosciuto: computer Linux${c.model ? ` (${esc(c.model)})` : ''}`;
+    return `<div class="su-card mp-card" style="display:flex;flex-direction:column;gap:10px">
+        <div class="pw-step"><span class="pw-n">●</span><span>Computer</span></div>
+        <p class="muted-s mp-sub">${seen}</p>
+        <div class="sp-btns">
+          <label class="su-field"><span>Navigate Core gira su</span><select class="set-select" id="hw-os">
+            <option value="" ${os ? '' : 'selected'}>— scegli —</option>
+            ${OS.map(([v, l]) => `<option value="${v}" ${v === os ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          <span>Codice identificativo <b style="font-size:22px;letter-spacing:.1em;font-family:ui-monospace,monospace">${esc(c?.code || '—')}</b></span>
+          <button class="set-btn" id="hw-copy" ${c?.code ? '' : 'disabled'}>Copia</button>
+        </div>
+        <p class="muted-s">Il codice serve per avere il codice di attivazione (Setup → Attivazione): mandalo a chi ti ha dato Navigate Core.${c?.kind === 'docker' ? ' Nella prova con Docker il codice può cambiare a ogni installazione: per l\'attivazione vera serve un Raspberry o un computer Linux.' : ''}</p>
+      </div>`;
+  }
+
   function render() {
     if (!root) return;
     load();
@@ -80,7 +104,8 @@ export function initHardware(io) {
       .concat(ports.map((p) => `<option value="${esc(p.path)}" ${p.path === g.device ? 'selected' : ''} ${p.used ? 'disabled' : ''}>${esc(p.name)}${p.used ? ' (già usata)' : ''}</option>`));
     if (g.device !== 'auto' && !ports.some((p) => p.path === g.device)) portOpts.push(`<option value="${esc(g.device)}" selected>${esc(g.device)} (non collegata)</option>`);
     root.querySelector('#hw-body').innerHTML = `
-      <p class="muted su-note">Scegli cosa c'è a bordo. Si parte dal minimo e si aggiunge un pezzo alla volta: ogni livello comprende quelli prima.</p>
+      <p class="muted su-note">Scegli cosa c'è a bordo. Si parte dal minimo e si aggiunge un pezzo alla volta: ogni livello comprende quelli prima. Quello che scegli qui, e quello che il core riconosce da solo, si vede nella pagina Stato.</p>
+      ${computerCard()}
       <div class="su-card mp-card" style="display:flex;flex-direction:column;gap:10px">
         <div class="pw-step"><span class="pw-n">1</span><span>Il minimo: Raspberry o computer con un GPS USB, senza Internet</span></div>
         <p class="muted-s mp-sub">Basta per navigare: posizione, rotta e velocità sulla carta offline, rotte e waypoint, giornale di bordo, allarmi di arrivo e di perdita del GPS. Va bene qualsiasi GPS USB che parli NMEA 0183 (GPS "a mouse", chiavette u-blox).</p>
@@ -100,6 +125,10 @@ export function initHardware(io) {
       </div>`;
     renderState();
     const changed = () => { io.dirty(); };
+    root.querySelector('#hw-os').addEventListener('change', (e) => { hw.computer.os = e.target.value; io.set(hw); changed(); });
+    root.querySelector('#hw-copy').addEventListener('click', async (e) => {
+      try { await navigator.clipboard.writeText(st?.computer?.code || ''); e.target.textContent = 'Copiato'; } catch { e.target.textContent = 'Non copiato'; }
+    });
     root.querySelector('#hw-gps-on').addEventListener('change', (e) => {
       hw.gps.enabled = e.target.checked;
       root.querySelector('#hw-gps-opts').hidden = !hw.gps.enabled;

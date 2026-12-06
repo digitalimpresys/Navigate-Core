@@ -1108,6 +1108,25 @@ export const EN = {
   "le velocità del vento devono crescere": "the wind speeds must increase",
   "non registrata (copia non installata con install.sh)": "not registered (copy not installed with install.sh)",
   // ---------- Setup → Configurazione (livelli dell'hardware) ----------
+  "Configurazione di bordo": "On-board configuration",
+  "cambia in Configurazione": "change in Configuration",
+  "Computer": "Computer",
+  "Navigate Core gira su": "Navigate Core runs on",
+  "— scegli —": "— choose —",
+  "PC Windows": "Windows PC",
+  "Mac (macOS)": "Mac (macOS)",
+  "PC Linux": "Linux PC",
+  "Codice identificativo": "Identification code",
+  "Copiato": "Copied",
+  "Non copiato": "Not copied",
+  "riceve dati": "receiving data",
+  "collegato, senza dati": "connected, no data",
+  "non collegato": "not connected",
+  "Barca simulata (dimostrazione)": "Simulated boat (demo)",
+  "Navigate Core gira in Docker: scegli tu su quale computer": "Navigate Core runs in Docker: choose which computer",
+  "Riconosciuto: computer Linux": "Detected: Linux computer",
+  "Scegli cosa c'è a bordo. Si parte dal minimo e si aggiunge un pezzo alla volta: ogni livello comprende quelli prima. Quello che scegli qui, e quello che il core riconosce da solo, si vede nella pagina Stato.": "Choose what is on board. Start from the minimum and add one piece at a time: each level includes the ones before. What you choose here, and what the core detects by itself, shows on the Status page.",
+  "Il codice serve per avere il codice di attivazione (Setup → Attivazione): mandalo a chi ti ha dato Navigate Core.": "This code is needed to get the activation code (Setup → Activation): send it to whoever gave you Navigate Core.",
   "Configurazione": "Configuration",
   "Scegli cosa c'è a bordo. Si parte dal minimo e si aggiunge un pezzo alla volta: ogni livello comprende quelli prima.": "Choose what is on board. Start from the minimum and add one piece at a time: each level includes the ones before.",
   "Il minimo: Raspberry o computer con un GPS USB, senza Internet": "The minimum: Raspberry or computer with a USB GPS, no internet",
@@ -1132,6 +1151,7 @@ export const EN = {
 const tr = (s) => EN[s] ?? s;
 const SRC = { 'del core': 'from the core', 'dello schermo': 'from the screen', nota: 'known' };
 export const PATTERNS = [
+  [/^Riconosciuto: (.+)$/, 'Detected: $1'],
   [/^(.) GPS collegato su (\S+) a (\d+) baud · (\d+) frasi( · in attesa di dati)?$/, (m, ic, p, b, n, w) => `${ic} GPS connected on ${p} at ${b} baud · ${n} sentences${w ? ' · waiting for data' : ''}`],
   [/^(.+) \(già usata\)$/, '$1 (already in use)'],
   [/^(.+) \(non collegata\)$/, '$1 (not connected)'],
