@@ -7,6 +7,7 @@ edition = "2024"
 aes = "0.8"
 axum = { version = "0.8.9", features = ["ws"] }
 ctr = "0.9"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 flate2 = "1.1.11"
 futures-util = "0.3.34"
 getrandom = "0.3"

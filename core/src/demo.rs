@@ -4,6 +4,7 @@
 //! prova di rotta, pilota finto, quadro elettrico finto negli schermi) funzionano solo con la
 //! dimostrazione accesa, che si accende dal Setup con l'accesso dell'amministratore e si spegne
 //! da sola a ogni riavvio del core. Con la dimostrazione accesa ogni schermo mostra "DEMO".
+//! Finché manca un codice di attivazione valido (licenza.rs) la dimostrazione è sempre accesa.
 
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
@@ -67,7 +68,7 @@ pub fn init(bus: Arc<Bus>, on: bool, time_scale: f64) {
     let _ = BUS.set(bus);
     if on {
         info!(
-            "modalità dimostrazione accesa all'avvio (opzione --sim o [simulator] nella configurazione)"
+            "modalità dimostrazione accesa all'avvio (opzione --sim o nessun codice di attivazione)"
         );
     }
     ON.store(on, Ordering::SeqCst);
@@ -102,7 +103,7 @@ pub fn refused() -> Response {
 
 async fn get_demo() -> Json<Value> {
     Json(
-        json!({ "on": active(), "timeScale": time_scale(), "scales": SCALES,
+        json!({ "on": active(), "required": crate::licenza::demo_required(), "timeScale": time_scale(), "scales": SCALES,
                  "gyro": GYRO.load(Ordering::Relaxed), "cams": cams_json() }),
     )
 }
@@ -134,6 +135,13 @@ async fn put_demo(headers: HeaderMap, Json(b): Json<Value>) -> Response {
         CAM_STERN.store(v, Ordering::Relaxed);
     }
     if let Some(on) = b["on"].as_bool() {
+        if !on && crate::licenza::demo_required() {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "ok": false, "error": "Per uscire dalla dimostrazione serve il codice di attivazione (Setup → Attivazione)" })),
+            )
+                .into_response();
+        }
         set(on);
     }
     Json(

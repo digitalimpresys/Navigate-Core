@@ -136,7 +136,13 @@ fn session_ok(s: &mut State, headers: &HeaderMap) -> bool {
 
 /// Per le chiamate che cambiano impostazioni delicate (giroscopio, Setup): se un account esiste
 /// serve una sessione aperta. Senza account (prima configurazione) tutto resta permesso.
+/// Con il codice di attivazione scaduto (licenza.rs) non si salva niente.
 pub fn allowed(headers: &HeaderMap) -> bool {
+    session_or_first(headers) && !crate::licenza::setup_locked()
+}
+
+/// Come `allowed` ma vale anche con il codice scaduto (serve per incollare il codice nuovo).
+pub fn session_or_first(headers: &HeaderMap) -> bool {
     with(|s| !has_account(s) || session_ok(s, headers))
 }
 
@@ -157,8 +163,9 @@ pub fn section(k: &str) -> Value {
 }
 
 /// C'è una sessione del Setup aperta (amministratore).
+/// Con il codice di attivazione scaduto (licenza.rs) non si salva niente.
 pub fn admin(headers: &HeaderMap) -> bool {
-    with(|s| has_account(s) && session_ok(s, headers))
+    with(|s| has_account(s) && session_ok(s, headers)) && !crate::licenza::setup_locked()
 }
 
 /// Chiavi Victron salvate dall'amministratore, per apparecchio (mac senza ":" in minuscolo).
@@ -320,6 +327,9 @@ async fn ble_search(headers: HeaderMap) -> Response {
 }
 
 pub fn denied() -> Response {
+    if crate::licenza::setup_locked() {
+        return crate::licenza::locked_response();
+    }
     (
         StatusCode::UNAUTHORIZED,
         Json(json!({ "ok": false, "error": "Serve l'accesso al Setup (email e password)" })),

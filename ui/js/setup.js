@@ -20,6 +20,7 @@ import { initCameras, defaultCameras } from './setup-cameras.js';
 import { initAlarms } from './setup-alarms.js';
 import { initPolar } from './setup-polar.js';
 import { initSystem } from './setup-system.js';
+import { initLicenza } from './setup-licenza.js';
 import { initStatus, mockStatus } from './setup-status.js';
 
 const $ = (s) => document.querySelector(s);
@@ -79,6 +80,12 @@ async function mockApi(method, path, body) {
   if (path === '/api/v1/alarms/test') return fake.session ? { ok: true, status: 200, json: { ok: true } } : { ok: false, status: 401, json: {} };
   if (path === '/api/v1/io') return { ok: true, status: 200, json: { master: { connected: true, di: '10010000', do: '00000000' } } };
   if (path === '/api/v1/state') return { ok: true, status: 200, json: { values: { 'wind.tws': { value: 7.9, src: 'n2k', fresh: true } } } };
+  if (path === '/api/v1/licenza') {
+    if (method === 'POST' && body?.code) fake.lic = true;
+    const lic = fake.lic ? { state: 'valid', expires: '2027-12-06', daysLeft: 365, serial: 1, accepted: { terms: 1, name: 'Anteprima', when: '2026-12-06T10:00:00Z' } } : { state: 'none', accepted: null };
+    const json = { enforced: true, pi: 'M83D-SXZ7', termsVersion: 1, renewUrl: null, lastOnline: null, ...lic };
+    return { ok: true, status: 200, json: method === 'POST' ? { ok: true, licenza: json } : json };
+  }
   if (path === '/api/v1/demo') {
     if (method === 'PUT') { if ('on' in body) fake.demo = !!body.on; if (body.timeScale) fake.scale = body.timeScale; if ('gyro' in body) fake.gyro = !!body.gyro; if (body.cams) fake.cams = { ...(fake.cams || { bow: true, stern: true }), ...body.cams }; }
     return { ok: true, status: 200, json: { ok: true, on: !!fake.demo, timeScale: fake.scale || 1, gyro: !!fake.gyro, cams: fake.cams || { bow: true, stern: true } } };
@@ -221,7 +228,7 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---------- Pagine ----------
-const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'status', 'system', 'account'];
+const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'status', 'system', 'licenza', 'account'];
 function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
@@ -245,6 +252,7 @@ function showPage(p) {
   if (p === 'cameras') camerasPage.refresh();
   if (p === 'system') systemPage.refresh();
   if (p === 'status') statusPage.refresh();
+  if (p === 'licenza') licenzaPage.refresh();
 }
 $$('#su-tabs button').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
 window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'boat'); });
@@ -333,6 +341,7 @@ const systemPage = initSystem({
   msg: (text, cls) => msg('system', text, cls),
   confirm: (text) => confirmBox(text, 'Conferma'),
 });
+const licenzaPage = initLicenza({ api: (method, path, body) => api(method, path, body) });
 const statusPage = initStatus({ api: (method, path, body) => api(method, path, body) });
 const mapsPage = initMaps({
   get: () => maps,

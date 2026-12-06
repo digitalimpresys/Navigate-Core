@@ -94,6 +94,7 @@
 .su-state { font-size: 13px; color: var(--text-3); }
 .su-state.good { color: var(--good); }
 .su-state.warn { color: var(--warn); }
+.su-state.bad { color: var(--bad, #e5484d); }
 .su-specs { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14px; color: var(--text-2); }
 .su-specs li { display: flex; gap: 8px; align-items: baseline; }
 .su-specs li::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; transform: translateY(-2px); }
