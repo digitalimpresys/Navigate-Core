@@ -1,3 +1,6 @@
+//! Hardware scelto dal Setup (Setup → Configurazione, sezione `hardware` di setup.json), senza
+//! toccare /etc/navigate/core.toml. Per ora: il GPS USB e la Heltec (LoRa + GPS).
+//!
 //! GPS USB scelto dal Setup (Setup → Configurazione, sezione `hardware.gps` di setup.json),
 //! senza toccare /etc/navigate/core.toml: è il livello 1 delle configurazioni, il minimo per
 //! navigare offline con un Raspberry o un computer e un GPS USB qualsiasi che parli NMEA 0183
@@ -23,7 +26,9 @@ use tokio::io::AsyncReadExt;
 
 use crate::bus::{Bus, Source};
 use crate::config::{Config, SourceKind};
-use crate::sources::{Input, MODEM_IDS, read_lines};
+use crate::lora::node::Node;
+use crate::sources::{Input, MODEM_IDS, modem_attach, modem_input, read_lines, run_modem};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const NAME: &str = "gps-usb";
 const PRIORITY: u8 = 5;
@@ -73,6 +78,94 @@ struct Phase {
 }
 
 static PHASE: Mutex<Option<Phase>> = Mutex::new(None);
+static HELTEC: Mutex<Option<Arc<Input>>> = Mutex::new(None);
+/// La Heltec è già in core.toml: il Setup la mostra ma non la comanda.
+static HELTEC_TOML: AtomicBool = AtomicBool::new(false);
+pub const HELTEC_NAME: &str = "heltec";
+/// Dopo il GPS USB: se ci sono tutti e due, la posizione la dà il GPS USB.
+const HELTEC_PRIORITY: u8 = 6;
+
+/// `{ "heltec": { "enabled": true, "device": "auto" | "/dev/serial/by-id/…" } }`
+#[derive(Clone, Debug, PartialEq)]
+struct HWant {
+    enabled: bool,
+    device: String,
+}
+
+impl HWant {
+    fn from(hw: &Value) -> HWant {
+        let h = &hw["heltec"];
+        let device = h["device"].as_str().unwrap_or("auto").trim();
+        HWant {
+            enabled: h["enabled"].as_bool() == Some(true),
+            device: if device.is_empty() {
+                "auto".into()
+            } else {
+                device.into()
+            },
+        }
+    }
+    fn now() -> HWant {
+        HWant::from(&crate::setup::section("hardware"))
+    }
+}
+
+/// La sorgente è la Heltec del Setup (non quella di core.toml).
+pub fn is_setup_heltec(i: &Arc<Input>) -> bool {
+    HELTEC
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|h| Arc::ptr_eq(h, i))
+}
+
+pub fn heltec_enabled() -> bool {
+    HWant::now().enabled
+}
+
+async fn heltec_changed(want: &HWant) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if HWant::now() != *want {
+            return;
+        }
+    }
+}
+
+/// Heltec dal Setup: solo se core.toml non ne ha già una (una sola Heltec guida la radio).
+pub fn spawn_heltec(bus: Arc<Bus>, node: &Arc<Mutex<Node>>, cfg: &Config) -> Option<Arc<Input>> {
+    if cfg
+        .sources
+        .iter()
+        .any(|s| matches!(s.kind, SourceKind::Modem { .. }))
+    {
+        HELTEC_TOML.store(true, Ordering::Relaxed);
+        return None;
+    }
+    let (input, mut queue) = modem_input(bus, node, HELTEC_NAME, HELTEC_PRIORITY);
+    *HELTEC.lock().unwrap() = Some(input.clone());
+    let task = input.clone();
+    tokio::spawn(async move {
+        loop {
+            let want = HWant::now();
+            if !want.enabled {
+                modem_attach(&task, false);
+                task.set_connected(false, None);
+                task.set_device_info(None);
+                heltec_changed(&want).await;
+                continue;
+            }
+            modem_attach(&task, true);
+            tokio::select! {
+                _ = run_modem(task.clone(), want.device.clone(), &mut queue) => {}
+                _ = heltec_changed(&want) => {}
+            }
+            modem_attach(&task, false);
+            task.set_connected(false, None);
+        }
+    });
+    Some(input)
+}
 static INPUT: Mutex<Option<Arc<Input>>> = Mutex::new(None);
 static USED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
@@ -185,10 +278,13 @@ fn is_gps_sentence(raw: &[u8]) -> bool {
 
 /// Ascolta `device` a `baud` per un po': vero se arrivano almeno due frasi GPS buone.
 async fn probe_one(device: &str, baud: u32) -> bool {
-    use tokio_serial::SerialPortBuilderExt;
+    use tokio_serial::{SerialPort, SerialPortBuilderExt};
     let Ok(mut port) = tokio_serial::new(device, baud).open_native_async() else {
         return false;
     };
+    // DTR e RTS bassi: su molte schede ESP32 riavvierebbero il processore.
+    let _ = port.write_data_terminal_ready(false);
+    let _ = port.write_request_to_send(false);
     let mut buf = [0u8; 1024];
     let mut line: Vec<u8> = Vec::new();
     let mut good = 0;
@@ -331,7 +427,21 @@ async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
         gps["lastAgeMs"] = json!(v.last_age_ms);
         gps["error"] = json!(v.last_error);
     }
-    let mut out = json!({ "gps": gps, "demo": crate::demo::active(), "computer": computer() });
+    let hw_want = HWant::now();
+    let mut heltec = json!({
+        "enabled": hw_want.enabled,
+        "device": hw_want.device,
+        "inConfigFile": HELTEC_TOML.load(Ordering::Relaxed),
+    });
+    if let Some(v) = HELTEC.lock().unwrap().as_ref().map(|i| i.view()) {
+        heltec["connected"] = v.connected.into();
+        heltec["sentences"] = v.sentences.into();
+        heltec["loraPackets"] = v.lora_packets.into();
+        heltec["lastAgeMs"] = json!(v.last_age_ms);
+        heltec["error"] = json!(v.last_error);
+        heltec["info"] = json!(v.device_info);
+    }
+    let mut out = json!({ "gps": gps, "heltec": heltec, "demo": crate::demo::active(), "computer": computer() });
     if q.ports == Some(1) {
         out["ports"] = list_ports()
             .into_iter()
@@ -414,6 +524,25 @@ mod tests {
         // velocità strane = automatico
         let w = Want::from(&json!({ "gps": { "enabled": true, "baud": 1234 } }));
         assert_eq!(w.baud, 0);
+    }
+
+    #[test]
+    fn heltec_want() {
+        assert_eq!(
+            HWant::from(&json!({})),
+            HWant {
+                enabled: false,
+                device: "auto".into()
+            }
+        );
+        let w = HWant::from(&json!({ "heltec": { "enabled": true, "device": "/dev/x" } }));
+        assert_eq!(
+            w,
+            HWant {
+                enabled: true,
+                device: "/dev/x".into()
+            }
+        );
     }
 
     #[test]

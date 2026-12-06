@@ -444,7 +444,12 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
             io_tx: Mutex::default(),
             io_bits: Mutex::default(),
         });
-        tokio::spawn(run_modem(input.clone(), device.clone(), tx_queue));
+        let task = input.clone();
+        let device = device.clone();
+        tokio::spawn(async move {
+            let mut q = tx_queue;
+            run_modem(task, device, &mut q).await
+        });
         return input;
     }
     let input = Input::new(bus, source, cfg.kind.label());
@@ -550,10 +555,10 @@ fn find_modem() -> Option<String> {
     found.into_iter().next()
 }
 
-async fn run_modem(
+pub(crate) async fn run_modem(
     input: Arc<Input>,
     device: String,
-    mut tx_queue: mpsc::UnboundedReceiver<Vec<u8>>,
+    tx_queue: &mut mpsc::UnboundedReceiver<Vec<u8>>,
 ) {
     use tokio_serial::{SerialPort, SerialPortBuilderExt};
     let link = input
@@ -648,6 +653,44 @@ async fn run_modem(
             Err(e) => input.set_connected(false, Some(format!("{path}: {e}"))),
         }
         tokio::time::sleep(RETRY).await;
+    }
+}
+
+/// Heltec accesa dal Setup (Setup → Configurazione), quando core.toml non ne ha una: la
+/// sorgente esiste sempre, ma apre la porta e guida la radio del nodo solo se accesa.
+pub(crate) fn modem_input(
+    bus: Arc<Bus>,
+    node: &Arc<Mutex<Node>>,
+    name: &str,
+    priority: u8,
+) -> (Arc<Input>, mpsc::UnboundedReceiver<Vec<u8>>) {
+    let (link, tx_queue) = ModemLink::new();
+    let input = Arc::new(Input {
+        source: Source::new(name, priority),
+        label: "Heltec (modem)".into(),
+        stats: Arc::default(),
+        bus,
+        lora: Some((node.clone(), link)),
+        n2k_asm: Mutex::default(),
+        io_tx: Mutex::default(),
+        io_bits: Mutex::default(),
+    });
+    (input, tx_queue)
+}
+
+/// Collega o stacca la radio del nodo dalla Heltec di questa sorgente (Heltec dal Setup).
+pub(crate) fn modem_attach(input: &Input, on: bool) {
+    let Some((node, link)) = input.lora.as_ref() else {
+        return;
+    };
+    if on {
+        node.lock().unwrap().modem = Some(link.clone());
+    } else {
+        node.lock().unwrap().modem = None;
+        crate::imupair::set_link(None);
+        link.ready.store(false, Ordering::Relaxed);
+        link.tx_waiting_ms.store(0, Ordering::Relaxed);
+        node.lock().unwrap().on_tx_done(false);
     }
 }
 

@@ -9,7 +9,7 @@ const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 export const BAUDS = [4800, 9600, 38400, 115200];
 
 export function defaultHardware() {
-  return { computer: { os: '' }, gps: { enabled: false, device: 'auto', baud: 0 } };
+  return { computer: { os: '' }, gps: { enabled: false, device: 'auto', baud: 0 }, heltec: { enabled: false, device: 'auto' } };
 }
 
 const fmtPos = (p) => {
@@ -32,6 +32,7 @@ export function initHardware(io) {
   function load() {
     hw = io.get() || defaultHardware();
     hw.computer ??= { os: '' };
+    hw.heltec ??= { enabled: false, device: 'auto' };
   }
 
   async function poll(withPorts) {
@@ -68,9 +69,42 @@ export function initHardware(io) {
     }
   }
 
+  function heltecState() {
+    const h = st?.heltec;
+    if (!st) return '';
+    if (!h?.inConfigFile && !hw.heltec.enabled) return '<span class="su-state">Heltec non usata</span>';
+    if (!h?.inConfigFile && !h?.enabled) return '<span class="su-state warn">● Salva per accendere la Heltec</span>';
+    const age = h.lastAgeMs == null ? null : Math.round(h.lastAgeMs / 1000);
+    const info = h.info ? ` · <span class="muted-s">${esc(h.info)}</span>` : '';
+    if (h.connected && age != null && age < 10) return `<span class="su-state good">✓ Heltec collegata, riceve dati${info}</span>`;
+    if (h.connected) return `<span class="su-state warn">● Heltec collegata, in attesa di dati${info}</span>`;
+    if (h.inConfigFile && h.connected == null) return '<span class="su-state">Lo stato si vede nella pagina Stato.</span>';
+    return `<span class="su-state bad">✕ ${esc(h.error || 'Heltec non collegata')}</span>`;
+  }
+
   function renderState() {
     const el = root?.querySelector('#hw-gps-state');
     if (el) el.innerHTML = gpsState();
+    const he = root?.querySelector('#hw-heltec-state');
+    if (he) he.innerHTML = heltecState();
+  }
+
+  function heltecCard() {
+    const h = hw.heltec, file = !!st?.heltec?.inConfigFile;
+    const ports2 = [`<option value="auto" ${h.device === 'auto' ? 'selected' : ''}>Automatica (cerca da sola)</option>`]
+      .concat(ports.filter((p) => /Espressif|CP210/.test(p.path)).map((p) => `<option value="${esc(p.path)}" ${p.path === h.device ? 'selected' : ''}>${esc(p.name)}</option>`));
+    if (h.device !== 'auto' && !ports.some((p) => p.path === h.device)) ports2.push(`<option value="${esc(h.device)}" selected>${esc(h.device)} (non collegata)</option>`);
+    return `<div class="su-card mp-card" style="display:flex;flex-direction:column;gap:10px">
+        <div class="pw-step"><span class="pw-n">3</span><span>Heltec con LoRa e GPS integrato</span></div>
+        <p class="muted-s mp-sub">Una Heltec V4 (o V2) con il firmware Navigate collegata via USB: radio LoRa per vedere le barche amiche, l'uomo a mare e i rischi di collisione anche senza AIS, più il GPS della V4. Riceve anche il giroscopio senza fili.</p>
+        ${file ? '<p class="muted-s">La Heltec è impostata nel file di configurazione del Raspberry (core.toml): si comanda da lì e qui si vede solo lo stato.</p>' : `
+        <label class="su-check"><input type="checkbox" id="hw-heltec-on" ${h.enabled ? 'checked' : ''}> <span>Uso una Heltec collegata a questo Raspberry</span></label>
+        <div class="sp-btns" ${h.enabled ? '' : 'hidden'} id="hw-heltec-opts">
+          <label class="su-field"><span>Porta</span><select class="set-select" id="hw-heltec-dev">${ports2.join('')}</select></label>
+        </div>`}
+        <div id="hw-heltec-state"></div>
+        <div class="sp-btns"><button class="set-btn" data-goto="lora">Impostazioni LoRa</button><button class="set-btn" data-goto="gyro">Giroscopio</button></div>
+      </div>`;
   }
 
   const OS = [['raspberry', 'Raspberry Pi'], ['windows', 'PC Windows'], ['macos', 'Mac (macOS)'], ['linux', 'PC Linux']];
@@ -119,10 +153,11 @@ export function initHardware(io) {
         </div>
         <div id="hw-gps-state"></div>
       </div>
-      <div class="su-card mp-card" style="display:flex;flex-direction:column;gap:10px;opacity:.6">
+      <div class="su-card mp-card" style="display:flex;flex-direction:column;gap:10px">
         <div class="pw-step"><span class="pw-n">2</span><span>Come il livello 1, con Internet (telefono, router portatile o router di bordo)</span></div>
-        <p class="muted-s mp-sub">In più: previsione meteo scaricata e tenuta per quando la rete manca, carte online e aggiornamenti. Prossimo passo.</p>
-      </div>`;
+        <p class="muted-s mp-sub">In più: previsione meteo scaricata e tenuta per quando la rete manca, carte online e aggiornamenti. Non c'è niente da accendere: basta che il Raspberry sia collegato a Internet.</p>
+      </div>
+      ${heltecCard()}`;
     renderState();
     const changed = () => { io.dirty(); };
     root.querySelector('#hw-os').addEventListener('change', (e) => { hw.computer.os = e.target.value; io.set(hw); changed(); });
@@ -136,6 +171,13 @@ export function initHardware(io) {
     });
     root.querySelector('#hw-gps-dev').addEventListener('change', (e) => { hw.gps.device = e.target.value; io.set(hw); changed(); });
     root.querySelector('#hw-gps-baud').addEventListener('change', (e) => { hw.gps.baud = +e.target.value; io.set(hw); changed(); });
+    root.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => { location.hash = b.dataset.goto; }));
+    root.querySelector('#hw-heltec-on')?.addEventListener('change', (e) => {
+      hw.heltec.enabled = e.target.checked;
+      root.querySelector('#hw-heltec-opts').hidden = !hw.heltec.enabled;
+      io.set(hw); changed(); renderState();
+    });
+    root.querySelector('#hw-heltec-dev')?.addEventListener('change', (e) => { hw.heltec.device = e.target.value; io.set(hw); changed(); });
     root.querySelector('#hw-ports').addEventListener('click', async () => { await poll(true); render(); });
   }
 

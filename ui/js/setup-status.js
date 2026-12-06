@@ -50,7 +50,7 @@ function chart(id, pts, key, { unit, max, warn, title }) {
 }
 
 const KIND = { raspberry: 'Raspberry Pi', docker: 'Computer con Docker (Windows, macOS o Linux)', linux: 'Computer Linux' };
-const SRC_NAME = { 'gps-usb': 'GPS USB', simulatore: 'Barca simulata (dimostrazione)' };
+const SRC_NAME = { 'gps-usb': 'GPS USB', heltec: 'Heltec LoRa + GPS', simulatore: 'Barca simulata (dimostrazione)' };
 
 // La configurazione di bordo come la vede il core adesso: il computer, il suo codice e ogni
 // sorgente (scelta nel Setup → Configurazione o in core.toml) con il suo stato.

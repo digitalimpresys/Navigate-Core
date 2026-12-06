@@ -21,6 +21,7 @@ mod copia;
 mod demo;
 mod derived;
 mod grib;
+mod hardware;
 mod imu;
 mod imupair;
 mod io;
@@ -44,7 +45,6 @@ mod setup;
 mod sim;
 mod sources;
 mod sysinfo;
-mod usbgps;
 mod waypoints;
 
 use std::net::SocketAddr;
@@ -222,7 +222,8 @@ async fn main() {
         inputs.push(sources::spawn(bus.clone(), s, &node));
     }
     // GPS USB scelto dal Setup (livello 1 delle configurazioni): lavora solo se acceso lì.
-    inputs.push(usbgps::spawn(bus.clone(), &cfg));
+    inputs.push(hardware::spawn(bus.clone(), &cfg));
+    inputs.extend(hardware::spawn_heltec(bus.clone(), &node, &cfg));
     // Barca simulata: sempre pronta, si muove solo in modalità dimostrazione.
     // Senza codice di attivazione valido si parte (e si resta) in dimostrazione.
     demo::init(
@@ -232,7 +233,7 @@ async fn main() {
     );
     licenza::spawn();
     inputs.push(sim::spawn(bus.clone(), node.clone(), userdata.clone()));
-    if inputs.len() == 2 && !usbgps::enabled() {
+    if cfg.sources.is_empty() && !hardware::enabled() && !hardware::heltec_enabled() {
         info!(
             "nessuna sorgente configurata: aggiungi un [[source]] in {}",
             path.display()
@@ -288,7 +289,7 @@ async fn main() {
         .merge(routesim::router(onboard_app.clone()))
         .merge(demo::router())
         .merge(licenza::router())
-        .merge(usbgps::router())
+        .merge(hardware::router())
         .merge(selector::router())
         .merge(imu::router())
         .merge(io::router())

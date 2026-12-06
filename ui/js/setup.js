@@ -94,7 +94,9 @@ async function mockApi(method, path, body) {
   if (path.startsWith('/api/v1/hardware')) {
     const g = { ...defaultHardware().gps, ...(fake.data.hardware?.gps || {}) };
     const gps = g.enabled ? { ...g, state: 'connected', port: '/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00', portBaud: 9600, sentences: 1234, errors: 0, lastAgeMs: 400 } : { ...g, state: 'off' };
-    return { ok: true, status: 200, json: { gps, demo: !!fake.demo, computer: { kind: 'raspberry', model: 'Raspberry Pi 5 Model B Rev 1.0', code: 'M83D-SXZ7' }, ports: [{ path: '/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00', name: 'u-blox AG - www.u-blox.com u-blox 7 - GPS GNSS Receiver', used: false }, { path: '/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit-if00', name: 'Espressif USB JTAG serial debug unit', used: true }] } };
+    const hh = fake.data.hardware?.heltec || {};
+    const heltec = { enabled: !!hh.enabled, device: hh.device || 'auto', inConfigFile: false, ...(hh.enabled ? { connected: true, lastAgeMs: 800, info: 'V4 fw 0.3.2 id NAV-5746 radio ok' } : {}) };
+    return { ok: true, status: 200, json: { gps, heltec, demo: !!fake.demo, computer: { kind: 'raspberry', model: 'Raspberry Pi 5 Model B Rev 1.0', code: 'M83D-SXZ7' }, ports: [{ path: '/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00', name: 'u-blox AG - www.u-blox.com u-blox 7 - GPS GNSS Receiver', used: false }, { path: '/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit-if00', name: 'Espressif USB JTAG serial debug unit', used: true }] } };
   }
   if (path === '/api/v1/info') {
     const on = !!fake.data.hardware?.gps?.enabled;

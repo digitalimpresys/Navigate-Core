@@ -1108,6 +1108,18 @@ export const EN = {
   "le velocità del vento devono crescere": "the wind speeds must increase",
   "non registrata (copia non installata con install.sh)": "not registered (copy not installed with install.sh)",
   // ---------- Setup → Configurazione (livelli dell'hardware) ----------
+  "Heltec con LoRa e GPS integrato": "Heltec with LoRa and built-in GPS",
+  "Una Heltec V4 (o V2) con il firmware Navigate collegata via USB: radio LoRa per vedere le barche amiche, l'uomo a mare e i rischi di collisione anche senza AIS, più il GPS della V4. Riceve anche il giroscopio senza fili.": "A Heltec V4 (or V2) with the Navigate firmware connected by USB: LoRa radio to see friend boats, man overboard and collision risks even without AIS, plus the V4 GPS. It also receives the wireless gyroscope.",
+  "La Heltec è impostata nel file di configurazione del Raspberry (core.toml): si comanda da lì e qui si vede solo lo stato.": "The Heltec is set in the Raspberry configuration file (core.toml): it is managed there and only its status shows here.",
+  "Uso una Heltec collegata a questo Raspberry": "I use a Heltec plugged into this Raspberry",
+  "Heltec non usata": "Heltec not used",
+  "● Salva per accendere la Heltec": "● Save to turn on the Heltec",
+  "Lo stato si vede nella pagina Stato.": "The status shows on the Status page.",
+  "Heltec non collegata": "Heltec not connected",
+  "Heltec non trovata sulle porte USB": "Heltec not found on the USB ports",
+  "Impostazioni LoRa": "LoRa settings",
+  "Heltec LoRa + GPS": "Heltec LoRa + GPS",
+  "In più: previsione meteo scaricata e tenuta per quando la rete manca, carte online e aggiornamenti. Non c'è niente da accendere: basta che il Raspberry sia collegato a Internet.": "In addition: weather forecast downloaded and kept for when there is no network, online charts and updates. Nothing to turn on: the Raspberry just needs an internet connection.",
   "Configurazione di bordo": "On-board configuration",
   "cambia in Configurazione": "change in Configuration",
   "Computer": "Computer",
@@ -1144,13 +1156,14 @@ export const EN = {
   "Ancora senza posizione: all'aperto, o vicino a una finestra, il GPS trova i satelliti in qualche minuto.": "No position yet: outdoors, or near a window, the GPS finds the satellites in a few minutes.",
   "Modalità dimostrazione accesa: il GPS vero si sente qui ma sugli schermi va la barca simulata.": "Demo mode on: the real GPS is heard here but the screens show the simulated boat.",
   "Come il livello 1, con Internet (telefono, router portatile o router di bordo)": "Like level 1, with internet (phone, portable router or boat router)",
-  "In più: previsione meteo scaricata e tenuta per quando la rete manca, carte online e aggiornamenti. Prossimo passo.": "In addition: weather forecast downloaded and kept for when there is no network, online charts and updates. Next step.",
 };
 
 // Testi con valori: [espressione, sostituzione]. Si provano solo se il testo esatto manca.
 const tr = (s) => EN[s] ?? s;
 const SRC = { 'del core': 'from the core', 'dello schermo': 'from the screen', nota: 'known' };
 export const PATTERNS = [
+  [/^✓ Heltec collegata, riceve dati$/, '✓ Heltec connected, receiving data'],
+  [/^● Heltec collegata, in attesa di dati$/, '● Heltec connected, waiting for data'],
   [/^Riconosciuto: (.+)$/, 'Detected: $1'],
   [/^(.) GPS collegato su (\S+) a (\d+) baud · (\d+) frasi( · in attesa di dati)?$/, (m, ic, p, b, n, w) => `${ic} GPS connected on ${p} at ${b} baud · ${n} sentences${w ? ' · waiting for data' : ''}`],
   [/^(.+) \(già usata\)$/, '$1 (already in use)'],
