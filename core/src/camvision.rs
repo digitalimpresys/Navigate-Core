@@ -36,6 +36,9 @@ const REC_MAX_FRAMES: u32 = 3600;
 const REC_MIN_FREE: u64 = 500 << 20;
 /// Oltre questo tempo senza notizie il servizio di riconoscimento si considera fermo.
 const VISION_STALE: Duration = Duration::from_secs(15);
+/// Senza "anche a finestra chiusa" il riconoscimento resta acceso fino a questo tempo dopo
+/// l'ultima volta che una pagina ha chiesto i riquadri della telecamera.
+const VIEW_HOLD: Duration = Duration::from_secs(20);
 
 static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
 
@@ -55,6 +58,8 @@ struct St {
     vision: Option<(Instant, Value)>,
     /// Registrazioni in corso, per telecamera.
     rec: HashMap<String, Rec>,
+    /// Ultima volta che una pagina ha chiesto i riquadri, per telecamera.
+    viewed: HashMap<String, Instant>,
 }
 
 #[derive(Clone)]
@@ -96,10 +101,17 @@ pub fn router() -> Router {
 
 // ---------------------------------------------------------------- riconoscimento
 
+/// Telecamere da guardare: con il riconoscimento acceso e, se non va "anche a finestra
+/// chiusa", solo se una pagina le sta mostrando.
+fn wanted(c: &Cam, viewed: &HashMap<String, Instant>) -> bool {
+    c.detect && (c.detect_always || viewed.get(&c.id).is_some_and(|t| t.elapsed() < VIEW_HOLD))
+}
+
 async fn vision_cameras() -> Json<Value> {
+    let viewed = st(|s| s.viewed.clone());
     let l: Vec<Value> = all()
         .into_iter()
-        .filter(|c| c.detect)
+        .filter(|c| wanted(c, &viewed))
         .map(|c| json!({ "id": c.id, "name": c.name }))
         .collect();
     Json(json!({ "cameras": l }))
@@ -172,6 +184,7 @@ async fn objects_get(UrlPath(id): UrlPath<String>) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     };
     let (vision, last) = st(|s| {
+        s.viewed.insert(id.clone(), Instant::now());
         (
             s.vision
                 .as_ref()

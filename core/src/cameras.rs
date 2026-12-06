@@ -43,6 +43,9 @@ pub struct Cam {
     pub onvif_port: u16,
     /// Riconoscimento oggetti acceso (servizio navigate-vision, vedi `camvision`).
     pub detect: bool,
+    /// Riconoscimento anche a finestra chiusa ("detectAlways"). Senza, il servizio guarda la
+    /// telecamera solo mentre una pagina la mostra: meno carico sul Wi-Fi e sul Raspberry.
+    pub detect_always: bool,
     /// Escursione del brandeggio in gradi rispetto all'installazione (Tapo: da −180 a +180;
     /// la Prua di Gianni da −270 a +90). ONVIF x = −1 è `pan_min`, x = +1 è `pan_max`.
     pub pan_min: f64,
@@ -148,6 +151,7 @@ pub fn parse(section: &Value) -> Vec<Cam> {
                             .filter(|p| *p > 0)
                             .unwrap_or(2020),
                         detect: c["detect"].as_bool().unwrap_or(false),
+                        detect_always: c["detectAlways"].as_bool().unwrap_or(false),
                         pan_min: deg(&c["panMin"], -180.0),
                         pan_max: deg(&c["panMax"], 180.0),
                         auto_alarm: c["autoAlarm"].as_bool().unwrap_or(false),
@@ -437,7 +441,7 @@ async fn list() -> Json<Value> {
         .map(|c| {
             let (live, err, secs, viewers) = now.get(&c.id).cloned().unwrap_or_default();
             json!({ "id": c.id, "name": c.name, "host": c.host, "port": c.port, "quality": c.quality,
-                    "ptz": c.ptz, "mount": c.mount, "detect": c.detect,
+                    "ptz": c.ptz, "mount": c.mount, "detect": c.detect, "detectAlways": c.detect_always,
                     "panMin": c.pan_min, "panMax": c.pan_max, "autoAlarm": c.auto_alarm,
                     "bowX": c.bow_x, "horizonY": c.horizon_y, "panReverse": c.pan_reverse,
                     "recording": crate::camvision::recording_of(&c.id),
