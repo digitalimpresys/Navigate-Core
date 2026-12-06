@@ -64,7 +64,7 @@ export function initSystem(io) {
     el.querySelector('#sy-demo-btn').addEventListener('click', async () => {
       let r = null;
       try { r = await io.api('PUT', '/api/v1/demo', { on: !demo }); } catch { r = null; }
-      if (!r?.ok) { renderDemo(r?.status === 401 ? 'Serve di nuovo l\'accesso al Setup' : 'Il core non ha risposto, riprova'); return; }
+      if (!r?.ok) { renderDemo(r?.status === 401 ? 'Serve di nuovo l\'accesso al Setup' : (r?.json?.error || 'Il core non ha risposto, riprova')); return; }
       demo = !!r.json?.on;
       renderDemo();
     });

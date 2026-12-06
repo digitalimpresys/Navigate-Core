@@ -112,6 +112,17 @@ Si apre la **pagina di avvio** con la barca 3D (trascina per ruotare, pizzica pe
 e le luci di navigazione; il pulsante **Plancia** porta alla schermata di navigazione
 (`nav.html`). Da un tablet sulla stessa rete Wi-Fi: `http://<ip-del-raspberry>:8080`.
 
+## Attivazione con codice (vendita)
+
+Navigate Core parte in **modalità dimostrazione** finché non ha un codice di attivazione valido.
+Il cliente legge il **codice del Pi** in Setup → Attivazione e lo manda a chi vende; chi vende crea
+il codice sul suo computer con `python3 tools/licenza.py crea --pi ABCD-EFGH --mesi 12 --cliente "…"`
+(la prima volta `python3 tools/licenza.py nuova-chiave`, poi la chiave pubblica va in
+`core/src/licenza.rs`). Il cliente incolla il codice, accetta le condizioni d'uso e conferma le
+impostazioni della barca. Il codice è firmato e si controlla sul Pi anche senza Internet; alla
+scadenza la navigazione continua e si blocca solo il salvataggio del Setup. Finché nel core non c'è
+una chiave pubblica l'attivazione è spenta (dal 6 dic 2026 c'è quella di Gianni).
+
 ## Avvio automatico su Raspberry Pi
 
 Per far partire il Raspberry direttamente sull'infotainment (Raspberry Pi OS Bookworm con desktop):

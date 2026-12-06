@@ -24,6 +24,7 @@ mod grib;
 mod imu;
 mod imupair;
 mod io;
+mod licenza;
 mod logbook;
 mod lora;
 mod maps;
@@ -62,6 +63,7 @@ Uso: navigate-core [opzioni]
   --no-sim        (come senza opzioni: simulazioni spente)
   parse           legge frasi NMEA da stdin e stampa i valori (prova di un log)
   n2k             legge l'uscita di candump da stdin e stampa i valori NMEA 2000
+  codice-pi       stampa il codice del Pi da mandare per avere il codice di attivazione
 ";
 
 #[tokio::main]
@@ -87,6 +89,10 @@ async fn main() {
             "--no-sim" => sim = Some(false),
             "parse" => return parse_stdin(),
             "n2k" => return n2k_stdin(),
+            "codice-pi" => {
+                println!("{}", licenza::this_pi_code());
+                return;
+            }
             "account-reset" => {
                 let dir = args
                     .next()
@@ -176,6 +182,7 @@ async fn main() {
     lora::spawn_node_task(bus.clone(), node.clone());
     imu::init(data_dir.as_ref());
     setup::init(data_dir.as_ref());
+    licenza::init(data_dir.as_ref());
     camvision::init(data_dir.as_ref());
     sysinfo::spawn(data_dir.as_ref());
     imupair::init(data_dir.as_ref());
@@ -214,7 +221,13 @@ async fn main() {
         inputs.push(sources::spawn(bus.clone(), s, &node));
     }
     // Barca simulata: sempre pronta, si muove solo in modalità dimostrazione.
-    demo::init(bus.clone(), sim == Some(true), cfg.simulator.time_scale);
+    // Senza codice di attivazione valido si parte (e si resta) in dimostrazione.
+    demo::init(
+        bus.clone(),
+        sim == Some(true) || licenza::demo_required(),
+        cfg.simulator.time_scale,
+    );
+    licenza::spawn();
     inputs.push(sim::spawn(bus.clone(), node.clone(), userdata.clone()));
     if inputs.len() == 1 {
         info!(
@@ -271,6 +284,7 @@ async fn main() {
         .merge(ais::router())
         .merge(routesim::router(onboard_app.clone()))
         .merge(demo::router())
+        .merge(licenza::router())
         .merge(selector::router())
         .merge(imu::router())
         .merge(io::router())
