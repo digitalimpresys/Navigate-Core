@@ -1,0 +1,186 @@
+{
+  "alarms": {
+    "arrivalOn": true,
+    "batteryOn": true,
+    "depthMin": 3,
+    "depthOn": true,
+    "engineMaxC": 95,
+    "engineMin": 11.5,
+    "engineOn": true,
+    "gpsAfterS": 30,
+    "gpsOn": true,
+    "houseMin": 11.5,
+    "inputs": [
+      {
+        "delayS": 5,
+        "id": "I1",
+        "level": "alarm",
+        "mode": "pump",
+        "name": "Sentina",
+        "on": true,
+        "pumpMaxMin": 3,
+        "pumpMaxStarts": 6,
+        "when": "closed"
+      }
+    ],
+    "windMaxKn": 25,
+    "windOn": true
+  },
+  "arch": {
+    "extension": "modbus16relays",
+    "master": "8di8do"
+  },
+  "autopilot": {
+    "commands": true
+  },
+  "boat": {
+    "beam": 3.46,
+    "draft": 1.7,
+    "height": 14,
+    "loa": 9.99,
+    "mmsi": "",
+    "name": "Acqua di mare"
+  },
+  "cameras": {
+    "list": [
+      {
+        "autoAlarm": true,
+        "bowX": 0.018109,
+        "detect": true,
+        "horizonY": -0.765625,
+        "host": "192.168.10.35",
+        "id": "prua",
+        "name": "Prua",
+        "panMax": 90,
+        "panMin": -270,
+        "panReverse": true,
+        "port": 554,
+        "ptz": true,
+        "quality": "high"
+      }
+    ]
+  },
+  "inputs": {
+    "I1": {
+      "name": "Batteria motore"
+    },
+    "I2": {
+      "name": "Batteria servizi"
+    }
+  },
+  "panel": {
+    "channels": {
+      "A9": {
+        "name": "Luci interne"
+      },
+      "M1": {
+        "name": "Router",
+        "sub": "router"
+      }
+    },
+    "slots": [
+      "A1",
+      "A2",
+      "A3",
+      "A4",
+      "A5",
+      "A6",
+      "A7",
+      "M1",
+      "A9",
+      "A10",
+      "A11",
+      "A12",
+      "A13",
+      "A14",
+      "A15",
+      "A16"
+    ]
+  },
+  "polar": {
+    "kind": "cruiser",
+    "lwl": 9.9,
+    "mode": "stima",
+    "name": null,
+    "text": null
+  },
+  "power": {
+    "batteries": [
+      {
+        "ah": 100,
+        "chem": "lead",
+        "id": "b1",
+        "mac": "",
+        "monitor": "bt-tester",
+        "name": "Motore 1",
+        "role": "engine",
+        "volts": 12
+      },
+      {
+        "ah": 100,
+        "chem": "lead",
+        "id": "b2",
+        "mac": "",
+        "monitor": "bt-tester",
+        "name": "Motore 2",
+        "role": "engine",
+        "volts": 12
+      },
+      {
+        "ah": 320,
+        "chem": "lifepo4",
+        "id": "b3",
+        "mac": "",
+        "monitor": "bms",
+        "name": "Servizi",
+        "role": "house",
+        "volts": 12
+      }
+    ],
+    "chargers": [
+      {
+        "id": "c1",
+        "model": "alt",
+        "to": [
+          "b1",
+          "b2",
+          "b3"
+        ]
+      },
+      {
+        "id": "c2",
+        "model": "mppt-100-50",
+        "to": [
+          "b3"
+        ]
+      },
+      {
+        "id": "c3",
+        "model": "ip22-3",
+        "to": [
+          "b1",
+          "b2"
+        ]
+      },
+      {
+        "id": "c4",
+        "model": "ip22-1",
+        "to": [
+          "b3"
+        ]
+      },
+      {
+        "id": "c5",
+        "model": "orion-tr-30",
+        "to": [
+          "b3"
+        ]
+      }
+    ],
+    "layout": "2m1s"
+  },
+  "traffic": {
+    "ais": true,
+    "lora": true
+  }
+}
