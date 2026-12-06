@@ -645,7 +645,11 @@ export function initSafety(opts = {}) {
       pop.addEventListener('click', (e) => {
         const b = e.target.closest('[data-cap]'); if (!b) return;
         if (b.dataset.cap === 'open') { opts.openApp?.('cameras'); return; }
-        if (b.dataset.cap === 'close') { const cur = vals['alarm.camera']; if (cur?.key) popClosed.add(cur.key); camPop(); }
+        if (b.dataset.cap === 'close') {
+          const cur = vals['alarm.camera']; if (cur?.key) popClosed.add(cur.key);
+          if (String(cur?.key).startsWith('look:')) fetch(`${core ? core.http : ''}/api/v1/camalarm/silence`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: cur.key }) }).catch(() => {});
+          camPop();
+        }
       });
       if (!opts.openApp) pop.querySelector('.cap-btns').remove();
     }

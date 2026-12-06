@@ -189,7 +189,8 @@ fn looking(bus: &Bus, alarms: &[Event]) -> Option<Event> {
         .map(String::from)
         .unwrap_or_else(|| format!("MMSI {id}"));
     Some(Event {
-        key: format!("look:{id}"),
+        // ogni "Guarda" ha la sua chiave: chiusa con la ✕, la volta dopo si riapre
+        key: format!("look:{id}:{until}"),
         title: "TELECAMERA".into(),
         text: name.clone(),
         at,
@@ -267,7 +268,6 @@ async fn look(Json(b): Json<Value>) -> axum::response::Response {
             .into_response();
     }
     st(|s| {
-        s.silenced.remove(&format!("look:{id}"));
         s.look = Some((id, now_ms() + LOOK_MS));
     });
     // la telecamera si gira al prossimo giro del controllo (ogni 2 secondi)

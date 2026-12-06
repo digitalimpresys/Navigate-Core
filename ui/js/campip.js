@@ -83,7 +83,12 @@ export function createCamPip({ openCameras, hiddenOn } = {}) {
     const b = e.target.closest('[data-pip]'); if (!b) return;
     const k = b.dataset.pip;
     const c = shown();
-    if (k === 'close' && c?.alarm) { closedAlarms.add(c.alarm.key); refresh(); return; }
+    if (k === 'close' && c?.alarm) {
+      closedAlarms.add(c.alarm.key);
+      // "Guarda" chiuso: la telecamera smette di seguire la nave (per tutti gli schermi)
+      if (String(c.alarm.key).startsWith('look:')) fetch('/api/v1/camalarm/silence', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: c.alarm.key }) }).catch(() => {});
+      refresh(); return;
+    }
     if (k === 'close') { cam = null; try { localStorage.removeItem(KEY); } catch { /* niente */ } refresh(); }
     if (k === 'big') openCameras?.(c?.id);
     if (k === 'home') ptz({ act: 'home' });
