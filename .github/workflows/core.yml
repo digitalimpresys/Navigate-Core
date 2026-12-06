@@ -10,7 +10,7 @@ on:
   push:
     branches: [main, "claude/**"]
     tags: ["v*"]
-    paths: ["core/**", "ui/**", "vision/**", "deploy/raspberry-pi/**", ".github/workflows/core.yml"]
+    paths: ["core/**", "ui/**", "vision/**", "deploy/raspberry-pi/**", "deploy/fabbrica/**", ".github/workflows/core.yml"]
   workflow_dispatch:
 
 jobs:
