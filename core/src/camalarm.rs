@@ -259,11 +259,19 @@ async fn look(Json(b): Json<Value>) -> axum::response::Response {
         )
             .into_response();
     };
-    if !crate::demo::active() && !all().iter().any(|c| c.ptz) {
+    let none = if crate::demo::active() {
+        crate::demo::cams().is_empty()
+    } else {
+        !all().iter().any(|c| c.ptz)
+    };
+    if none {
         return (
             axum::http::StatusCode::CONFLICT,
-            Json(json!({ "ok": false,
-                "error": "Nessuna telecamera col brandeggio: aggiungila in Setup → Telecamere" })),
+            Json(json!({ "ok": false, "error": if crate::demo::active() {
+                "Nessuna telecamera demo accesa: scegline una in Setup → Sistema → Modalità dimostrazione"
+            } else {
+                "Nessuna telecamera col brandeggio: aggiungila in Setup → Telecamere"
+            } })),
         )
             .into_response();
     }
@@ -305,6 +313,17 @@ async fn restore(c: Cur) {
     }
 }
 
+/// La telecamera finta che vede la nave (prua o poppa, 90° per lato); se nessuna ci arriva, la
+/// prima accesa con "fuori campo". Nessuna accesa: niente telecamera.
+fn demo_cam(bearing: Option<f64>) -> Option<(&'static str, &'static str, bool)> {
+    let cams = crate::demo::cams();
+    let reach = |c: f64| bearing.is_some_and(|b| angle_diff(b, c) <= 90.0);
+    cams.iter()
+        .find(|(_, _, c)| reach(*c))
+        .map(|(id, n, _)| (*id, *n, true))
+        .or_else(|| cams.first().map(|(id, n, _)| (*id, *n, false)))
+}
+
 fn publish() {
     let Some(bus) = BUS.get() else { return };
     let demo = crate::demo::active();
@@ -318,11 +337,14 @@ fn publish() {
     let v = st(|s| {
         s.cur.as_ref().map(|c| {
             // Dimostrazione: una telecamera finta disegna la nave vista dal suo angolo.
-            if demo && let Some(t) = &c.ev.target {
+            if demo
+                && let Some(t) = &c.ev.target
+                && let Some((id, name, reachable)) = demo_cam(c.bearing)
+            {
                 return json!({
                     "key": c.ev.key, "title": c.ev.title, "text": c.ev.text,
                     "bearing": c.bearing.map(|b| b.round()), "since": c.since,
-                    "cam": { "id": "demo", "name": "Telecamera demo", "reachable": true,
+                    "cam": { "id": id, "name": name, "reachable": reachable,
                              "auto": true, "demo": true },
                     "target": t, "own": own,
                 });
@@ -470,6 +492,15 @@ mod tests {
         assert!(heading(&bus).is_none());
         bus.publish(&s, [("nav.sog", json!(3.0))]);
         assert!((heading(&bus).unwrap().to_degrees() - 12.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn demo_cameras_bow_and_stern() {
+        // accese tutte e due (come all'avvio)
+        assert_eq!(demo_cam(Some(30.0)), Some(("demo-prua", "Prua (demo)", true)));
+        assert_eq!(demo_cam(Some(300.0)).unwrap().0, "demo-prua");
+        assert_eq!(demo_cam(Some(150.0)).unwrap().0, "demo-poppa");
+        assert_eq!(demo_cam(None), Some(("demo-prua", "Prua (demo)", false)));
     }
 
     #[test]

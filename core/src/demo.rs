@@ -21,6 +21,26 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// "Guida col giroscopio": la barca della dimostrazione va dove punta il giroscopio vero.
 static GYRO: AtomicBool = AtomicBool::new(false);
 
+/// Telecamere finte della dimostrazione: a prua e a poppa, ognuna gira di 180° (90 per lato).
+static CAM_BOW: AtomicBool = AtomicBool::new(true);
+static CAM_STERN: AtomicBool = AtomicBool::new(true);
+
+/// Le telecamere finte accese: (id, nome, centro in gradi dalla prua).
+pub fn cams() -> Vec<(&'static str, &'static str, f64)> {
+    let mut v = vec![];
+    if CAM_BOW.load(Ordering::Relaxed) {
+        v.push(("demo-prua", "Prua (demo)", 0.0));
+    }
+    if CAM_STERN.load(Ordering::Relaxed) {
+        v.push(("demo-poppa", "Poppa (demo)", 180.0));
+    }
+    v
+}
+
+fn cams_json() -> Value {
+    json!({ "bow": CAM_BOW.load(Ordering::Relaxed), "stern": CAM_STERN.load(Ordering::Relaxed) })
+}
+
 /// In dimostrazione la barca segue la prua del giroscopio vero (si gira a mano).
 pub fn gyro_steer() -> bool {
     active() && GYRO.load(Ordering::Relaxed)
@@ -83,7 +103,7 @@ pub fn refused() -> Response {
 async fn get_demo() -> Json<Value> {
     Json(
         json!({ "on": active(), "timeScale": time_scale(), "scales": SCALES,
-                 "gyro": GYRO.load(Ordering::Relaxed) }),
+                 "gyro": GYRO.load(Ordering::Relaxed), "cams": cams_json() }),
     )
 }
 
@@ -107,12 +127,18 @@ async fn put_demo(headers: HeaderMap, Json(b): Json<Value>) -> Response {
     if let Some(g) = b["gyro"].as_bool() {
         GYRO.store(g, Ordering::Relaxed);
     }
+    if let Some(v) = b["cams"]["bow"].as_bool() {
+        CAM_BOW.store(v, Ordering::Relaxed);
+    }
+    if let Some(v) = b["cams"]["stern"].as_bool() {
+        CAM_STERN.store(v, Ordering::Relaxed);
+    }
     if let Some(on) = b["on"].as_bool() {
         set(on);
     }
     Json(
         json!({ "ok": true, "on": active(), "timeScale": time_scale(),
-                 "gyro": GYRO.load(Ordering::Relaxed) }),
+                 "gyro": GYRO.load(Ordering::Relaxed), "cams": cams_json() }),
     )
     .into_response()
 }

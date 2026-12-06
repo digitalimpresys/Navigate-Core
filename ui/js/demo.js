@@ -40,8 +40,9 @@ const KEY = 'nc.demo';
 
 /** Da chiamare prima di avviare le parti che possono simulare. Non fa aspettare la pagina: usa
  *  l'ultimo stato visto su questo schermo e lo controlla col core subito dopo; se era cambiato
- *  la pagina si ricarica da sola. */
-export function initDemo() {
+ *  la pagina si ricarica da sola. Con `onChange` (il Setup, che non simula niente) la pagina non si
+ *  ricarica: si chiama onChange(acceso) e si aggiorna solo la scritta DEMO. */
+export function initDemo({ onChange } = {}) {
   if (started) return started;
   if (!LOCAL) {
     try { on = localStorage.getItem(KEY) === '1'; } catch { on = false; }
@@ -49,7 +50,9 @@ export function initDemo() {
       const v = await read();
       if (v === null) return;
       try { localStorage.setItem(KEY, v ? '1' : '0'); } catch { /* ignorato */ }
-      if (v !== on) location.reload();
+      if (v === on) return;
+      if (!onChange) { location.reload(); return; }
+      on = v; badge(); onChange(v);
     };
     check();
     setInterval(check, 5000);

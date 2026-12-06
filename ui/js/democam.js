@@ -5,6 +5,9 @@
 // con il riquadro del riconoscimento come le telecamere vere. Ogni nave della demo ha la sua
 // sagoma; una nave sconosciuta prende quella del suo tipo AIS.
 //
+// Telecamere finte: a prua e a poppa (Setup → Sistema), ognuna gira 90° per lato; se la nave è
+// fuori dal loro giro si vede solo il mare con "fuori campo".
+//
 // startDemoCam(contenitore, () => alarm.camera) → stop()
 
 const D2R = Math.PI / 180;
@@ -187,7 +190,8 @@ export function startDemoCam(box, get) {
     }
 
     let bbox = null, zoom = 1;
-    if (view) {
+    const out = a.cam && a.cam.reachable === false; // la nave è fuori dal giro di questa telecamera
+    if (view && !out) {
       const P = profileOf(tg);
       const f = W / (2 * Math.tan(22 * D2R)); // obiettivo di circa 44°
       // Come una telecamera col brandeggio, zooma da sola sulla nave (fino a 8×).
@@ -241,7 +245,8 @@ export function startDemoCam(box, get) {
     // scritte: DEMO in alto, nave e angolo in basso
     c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(8 * dpr, 8 * dpr, c.measureText('DEMO').width + 14 * dpr, fs + 8 * dpr);
     c.fillStyle = '#ffd23c'; c.fillText('DEMO', 15 * dpr, 8 * dpr + fs);
-    const info = view
+    const info = out ? `${tg?.name || 'nave'}: fuori campo di ${a.cam.name} (gira 90° per lato)`
+      : view
       ? `${tg?.name || 'nave'} · ${(view.d / NM).toFixed(2).replace('.', ',')} NM · vista: ${aspectName(view.th)}${zoom > 1.2 ? ` · zoom ${zoom.toFixed(1).replace('.', ',')}×` : ''}`
       : 'in attesa della posizione…';
     const iw = c.measureText(info).width + 14 * dpr;

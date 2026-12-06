@@ -18,12 +18,14 @@ export function initSystem(io) {
   let demo = null;
   let scale = 1;
   let gyro = false;
+  let cams = { bow: true, stern: true };
   async function refreshDemo() {
     let r = null;
     try { r = await io.api('GET', '/api/v1/demo'); } catch { r = null; }
     demo = r?.ok ? !!r.json?.on : null;
     if (r?.ok && Number.isFinite(r.json?.timeScale)) scale = r.json.timeScale;
     if (r?.ok) gyro = !!r.json?.gyro;
+    if (r?.ok && r.json?.cams) cams = { bow: !!r.json.cams.bow, stern: !!r.json.cams.stern };
     renderDemo();
   }
   function renderDemo(err) {
@@ -33,6 +35,9 @@ export function initSystem(io) {
       <button class="set-btn" id="sy-demo-btn">${demo ? 'Spegni la dimostrazione' : 'Accendi la dimostrazione'}</button>
       <label>Velocità <select class="set-select" id="sy-demo-scale" style="min-height:44px;font-size:16px;padding:0 10px;border-radius:10px">${[1, 5, 10, 30].map((v) => `<option value="${v}" ${v === scale ? 'selected' : ''}>${v === 1 ? 'tempo reale' : `${v}× più veloce`}</option>`).join('')}</select></label></div>
       <label class="su-check"><input type="checkbox" id="sy-demo-gyro" ${gyro ? 'checked' : ''}> <span>Guida col giroscopio: la barca va dove punta il giroscopio vero (giralo a mano per seguire la rotta e provare gli allarmi di arrivo e fuori rotta)</span></label>
+      <div class="sp-btns"><span>Telecamere demo:</span>
+        <label class="su-check"><input type="checkbox" data-demo-cam="bow" ${cams.bow ? 'checked' : ''}> <span>Prua (gira 180°, prua al centro)</span></label>
+        <label class="su-check"><input type="checkbox" data-demo-cam="stern" ${cams.stern ? 'checked' : ''}> <span>Poppa (gira 180°, poppa al centro)</span></label></div>
       <p class="muted-s">La barca fa il giro del Golfo di Trieste (Trieste, Miramare, Sistiana, Grado, Pirano, Isola, Capodistria) con la bora, tra motonavi, mercantili, pescherecci e barche amiche; nella traversata da Grado a Pirano un motoscafo arriva in rotta di collisione. Il giro è una rotta della carta, "Giro demo Trieste", che diventa la rotta attiva: i suoi waypoint si possono spostare dalla pagina Rotte e la barca segue la rotta attiva (anche un'altra, o una destinazione scelta sulla carta). Spenta la dimostrazione torna la rotta di prima. Il giro completo dura circa 6 ore e mezza a tempo reale, 13 minuti a 30×. Durante la dimostrazione GPS, giroscopio, NMEA 2000, AIS e barche LoRa veri non vanno sugli schermi (il giroscopio sì, con la guida col giroscopio); restano attivi la scheda ingressi e uscite e le batterie Bluetooth.</p>
       ${err ? `<p class="bad">${esc(err)}</p>` : ''}`;
     el.querySelector('#sy-demo-scale').addEventListener('change', async (e) => {
@@ -49,6 +54,13 @@ export function initSystem(io) {
       if (!r?.ok) { renderDemo(r?.status === 401 ? 'Serve di nuovo l\'accesso al Setup' : 'Scelta non salvata, riprova'); return; }
       gyro = v;
     });
+    el.querySelectorAll('[data-demo-cam]').forEach((cb) => cb.addEventListener('change', async (e) => {
+      const k = e.target.dataset.demoCam, v = e.target.checked;
+      let r = null;
+      try { r = await io.api('PUT', '/api/v1/demo', { cams: { [k]: v } }); } catch { r = null; }
+      if (!r?.ok) { renderDemo(r?.status === 401 ? 'Serve di nuovo l\'accesso al Setup' : 'Scelta non salvata, riprova'); return; }
+      cams[k] = v;
+    }));
     el.querySelector('#sy-demo-btn').addEventListener('click', async () => {
       let r = null;
       try { r = await io.api('PUT', '/api/v1/demo', { on: !demo }); } catch { r = null; }
