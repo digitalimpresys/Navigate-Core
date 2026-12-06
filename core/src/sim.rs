@@ -89,8 +89,17 @@ pub fn spawn(bus: Arc<Bus>, node: Arc<Mutex<Node>>, store: Arc<UserStore>) -> Ar
         let mut n: u64 = 0;
         let mut was_on = false;
         let mut last_leg: Option<usize> = None;
+        let mut first = true;
         loop {
             tick.tick().await;
+            // All'avvio senza dimostrazione (anche dopo un blackout durante la demo): la rotta del
+            // giro non deve restare tra le rotte.
+            if std::mem::take(&mut first)
+                && !crate::demo::active()
+                && let Err(e) = store.update(|ud| end_demo_route(ud).then_some(()))
+            {
+                tracing::warn!("dimostrazione: rotta del giro non tolta: {e}");
+            }
             // Solo con la modalità dimostrazione accesa; allo spegnimento i valori spariscono.
             let on = crate::demo::active();
             if on != was_on {
@@ -235,11 +244,15 @@ fn start_demo_route(ud: &mut Value) -> Option<Option<(f64, f64)>> {
             ud[k] = json!([]);
         }
     }
-    let existing = ud["routes"]
+    let mut existing = ud["routes"]
         .as_array()?
         .iter()
         .find(|r| r["name"] == DEMO_ROUTE)
         .map(|r| r["id"].clone());
+    // messa da parte allo spegnimento della volta prima (con le modifiche fatte allora)
+    if existing.is_none() {
+        existing = restore_demo_route(ud);
+    }
     let rid = match existing {
         Some(id) => id,
         None => {
@@ -303,16 +316,107 @@ fn next_id(ud: &Value, list: &str, counter: &str) -> u64 {
 /// Spenta la dimostrazione: torna la rotta o destinazione di prima (la rotta del giro resta tra
 /// le rotte, per la prossima volta). Falso se non c'era niente da rimettere.
 fn end_demo_route(ud: &mut Value) -> bool {
-    let Some(prev) = ud.get("demoPrev").filter(|p| p.is_object()).cloned() else {
-        return false;
+    let mut changed = false;
+    if let Some(prev) = ud.get("demoPrev").filter(|p| p.is_object()).cloned() {
+        for k in ["dest", "route", "leg"] {
+            ud[k] = prev[k].clone();
+        }
+        if let Some(o) = ud.as_object_mut() {
+            o.remove("demoPrev");
+        }
+        changed = true;
+    }
+    // Fuori dalla dimostrazione la rotta del giro non si vede: si mette da parte (`demoRoute`)
+    // con i suoi waypoint, e torna uguale alla prossima dimostrazione.
+    let Some(pos) = ud["routes"]
+        .as_array()
+        .and_then(|rs| rs.iter().position(|r| r["name"] == DEMO_ROUTE))
+    else {
+        return changed;
     };
-    for k in ["dest", "route", "leg"] {
-        ud[k] = prev[k].clone();
+    let Some(route) = ud["routes"].as_array_mut().map(|rs| rs.remove(pos)) else {
+        return changed;
+    };
+    if ud["route"] == route["id"] {
+        for k in ["dest", "route", "leg"] {
+            ud[k] = Value::Null;
+        }
     }
-    if let Some(o) = ud.as_object_mut() {
-        o.remove("demoPrev");
+    let mine: Vec<Value> = route["wps"].as_array().cloned().unwrap_or_default();
+    // un waypoint usato anche da un'altra rotta o come destinazione resta dov'è
+    let used = |id: &Value| {
+        ud["dest"] == *id
+            || ud["routes"].as_array().is_some_and(|rs| {
+                rs.iter()
+                    .any(|r| r["wps"].as_array().is_some_and(|w| w.contains(id)))
+            })
+    };
+    let take: Vec<Value> = mine.iter().filter(|id| !used(id)).cloned().collect();
+    let mut moved = vec![];
+    if let Some(wps) = ud["wps"].as_array_mut() {
+        wps.retain(|w| {
+            if take.contains(&w["id"]) {
+                moved.push(w.clone());
+                false
+            } else {
+                true
+            }
+        });
     }
+    ud["demoRoute"] = json!({ "route": route, "wps": moved });
     true
+}
+
+/// Rimette la rotta del giro messa da parte; i numeri dei waypoint presi nel frattempo da altri
+/// si cambiano. Restituisce il numero della rotta.
+fn restore_demo_route(ud: &mut Value) -> Option<Value> {
+    let saved = ud.get("demoRoute").filter(|v| v.is_object()).cloned()?;
+    if let Some(o) = ud.as_object_mut() {
+        o.remove("demoRoute");
+    }
+    let mut route = saved["route"].clone();
+    let mut map = std::collections::HashMap::new();
+    for w in saved["wps"].as_array().into_iter().flatten() {
+        let old = w["id"].clone();
+        let taken = ud["wps"]
+            .as_array()
+            .is_some_and(|ws| ws.iter().any(|x| x["id"] == old));
+        let id = if taken {
+            json!(next_id(ud, "wps", "nextId"))
+        } else {
+            old.clone()
+        };
+        let mut w = w.clone();
+        w["id"] = id.clone();
+        if let Some(n) = id.as_u64() {
+            ud["nextId"] = json!(next_id(ud, "wps", "nextId").max(n + 1));
+        }
+        ud["wps"].as_array_mut()?.push(w);
+        map.insert(old.to_string(), id);
+    }
+    if let Some(ids) = route["wps"].as_array_mut() {
+        for id in ids.iter_mut() {
+            if let Some(n) = map.get(&id.to_string()) {
+                *id = n.clone();
+            }
+        }
+    }
+    let rid = route["id"].clone();
+    let rid = if ud["routes"]
+        .as_array()
+        .is_some_and(|rs| rs.iter().any(|r| r["id"] == rid))
+        || !rid.is_u64()
+    {
+        json!(next_id(ud, "routes", "nextRouteId"))
+    } else {
+        rid
+    };
+    route["id"] = rid.clone();
+    if let Some(n) = rid.as_u64() {
+        ud["nextRouteId"] = json!(next_id(ud, "routes", "nextRouteId").max(n + 1));
+    }
+    ud["routes"].as_array_mut()?.push(route);
+    Some(rid)
 }
 
 impl Boat {
@@ -1063,10 +1167,44 @@ mod tests {
         start_demo_route(&mut again).unwrap();
         assert_eq!(again["routes"].as_array().unwrap().len(), 1);
         assert_eq!(again["demoPrev"]["dest"], json!(4));
+        // spostato un waypoint durante la demo
+        ud["wps"][2]["lat"] = json!(45.71);
         assert!(end_demo_route(&mut ud));
         assert_eq!(ud["dest"], json!(4));
         assert!(ud["route"].is_null() && ud.get("demoPrev").is_none());
+        // fuori dalla demo la rotta e i suoi waypoint non si vedono
+        assert!(ud["routes"].as_array().unwrap().is_empty());
+        assert_eq!(ud["wps"].as_array().unwrap().len(), 1);
         assert!(!end_demo_route(&mut ud));
+        // nel frattempo l'utente crea un waypoint col numero 5
+        ud["wps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": 5, "name": "Nuovo", "lat": 45.0, "lon": 13.0 }));
+        start_demo_route(&mut ud).unwrap();
+        let r = &ud["routes"][0];
+        assert_eq!(r["name"], DEMO_ROUTE);
+        let ids: Vec<u64> = r["wps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap())
+            .collect();
+        assert!(!ids.contains(&5));
+        let mira = ud["wps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["name"] == "Miramare")
+            .unwrap();
+        assert_eq!(mira["lat"], json!(45.71)); // la modifica è rimasta
+        let all: std::collections::HashSet<u64> = ud["wps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(all.len(), ud["wps"].as_array().unwrap().len()); // niente doppioni
     }
 
     #[test]

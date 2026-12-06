@@ -497,7 +497,10 @@ mod tests {
     #[test]
     fn demo_cameras_bow_and_stern() {
         // accese tutte e due (come all'avvio)
-        assert_eq!(demo_cam(Some(30.0)), Some(("demo-prua", "Prua (demo)", true)));
+        assert_eq!(
+            demo_cam(Some(30.0)),
+            Some(("demo-prua", "Prua (demo)", true))
+        );
         assert_eq!(demo_cam(Some(300.0)).unwrap().0, "demo-prua");
         assert_eq!(demo_cam(Some(150.0)).unwrap().0, "demo-poppa");
         assert_eq!(demo_cam(None), Some(("demo-prua", "Prua (demo)", false)));
