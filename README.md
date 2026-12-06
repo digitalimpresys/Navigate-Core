@@ -117,7 +117,7 @@ e le luci di navigazione; il pulsante **Plancia** porta alla schermata di naviga
 Per far partire il Raspberry direttamente sull'infotainment (Raspberry Pi OS Bookworm con desktop):
 
 ```bash
-git clone https://github.com/digitalimpresys/navigate-core.git
+git clone https://github.com/digitalimpresys/navigate-core.git   # se è privato chiede utente e token
 cd navigate-core
 ./deploy/raspberry-pi/install.sh
 sudo reboot
@@ -132,7 +132,9 @@ schermo intero sulla pagina di avvio a ogni accensione. Se Chromium va in crash 
 
 | Operazione | Comando |
 |---|---|
-| Aggiornare (a barca ferma) | `cd ~/navigate-core && git pull --ff-only && ./deploy/raspberry-pi/install.sh` |
+| Aggiornare senza compilare | Setup → Sistema → Aggiornamenti, oppure `sudo navigate-aggiorna` |
+| Repository privato: chiave per gli aggiornamenti | `sudo navigate-aggiorna --chiave` (incolla un token GitHub fine-grained di sola lettura: solo questo repository, permesso *Contents: Read-only*); `--chiave togli` la cancella |
+| Aggiornare da sorgente (a barca ferma) | `cd ~/navigate-core && git pull --ff-only && ./deploy/raspberry-pi/install.sh` |
 | Sapere che versione è installata | Plancia > Impostazioni > **Versione installata** (la scrive `install.sh`) |
 | Uscire dal kiosk (fino al prossimo avvio) | Plancia > Impostazioni > **Esci al desktop**, oppure tieni premuto il logo Navigate per 1,5 s; da SSH `/opt/navigate-core/navigate-kiosk.sh stop` |
 | Riaprire il kiosk | menu del desktop > **Navigate Core** |
