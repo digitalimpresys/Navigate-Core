@@ -50,8 +50,10 @@ impl Want {
     fn from(hw: &Value) -> Want {
         let g = &hw["gps"];
         let device = g["device"].as_str().unwrap_or("auto").trim();
+        // La Heltec V4 ha il suo GPS: con lei accesa il GPS USB non serve e resta spento.
+        let heltec_gps = heltec_has_gps(hw);
         Want {
-            enabled: g["enabled"].as_bool() == Some(true),
+            enabled: g["enabled"].as_bool() == Some(true) && !heltec_gps,
             device: if device.is_empty() {
                 "auto".into()
             } else {
@@ -66,6 +68,11 @@ impl Want {
     fn now() -> Want {
         Want::from(&crate::setup::section("hardware"))
     }
+}
+
+/// La Heltec accesa è una V4 col suo GPS (`heltec.gps` non `false`).
+fn heltec_has_gps(hw: &Value) -> bool {
+    hw["heltec"]["enabled"].as_bool() == Some(true) && hw["heltec"]["gps"].as_bool() != Some(false)
 }
 
 /// Cosa sta facendo il GPS USB, per la pagina del Setup.
@@ -420,6 +427,7 @@ async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
         "state": if ph.state.is_empty() { "off" } else { ph.state },
         "port": ph.port,
         "portBaud": ph.baud,
+        "byHeltec": heltec_has_gps(&crate::setup::section("hardware")),
     });
     if let Some(v) = view {
         gps["sentences"] = v.sentences.into();
@@ -521,6 +529,11 @@ mod tests {
                 baud: 9600
             }
         );
+        // con la Heltec V4 (GPS suo) il GPS USB resta spento; con una V2 senza GPS no
+        let both = json!({ "gps": { "enabled": true }, "heltec": { "enabled": true } });
+        assert!(!Want::from(&both).enabled);
+        let v2 = json!({ "gps": { "enabled": true }, "heltec": { "enabled": true, "gps": false } });
+        assert!(Want::from(&v2).enabled);
         // velocità strane = automatico
         let w = Want::from(&json!({ "gps": { "enabled": true, "baud": 1234 } }));
         assert_eq!(w.baud, 0);

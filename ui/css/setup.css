@@ -444,3 +444,51 @@ b.good { color: var(--good); } b.warn { color: var(--warn); } b.bad { color: var
 .st-verdict ul { margin: 4px 0 4px 20px; }
 .st-grid2 { margin-bottom: 14px; }
 .st-grid2 .st-card { margin-bottom: 0; }
+
+/* ---------- Setup → Configurazione ---------- */
+#su-hardware #hw-body { display: flex; flex-direction: column; gap: 14px; }
+.hw-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.hw-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-size: 15px; cursor: pointer; }
+.hw-chip .ic { width: 20px; height: 20px; }
+.hw-chip.later { opacity: .4; cursor: default; }
+.hw-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-3); }
+.hw-dot.good { background: var(--good); } .hw-dot.warn { background: var(--warn); } .hw-dot.bad { background: var(--bad); } .hw-dot.info { background: var(--accent); }
+.hw-card { display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 12px; border-left: 4px solid transparent; }
+.hw-card.on { border-left-color: var(--accent); }
+.hw-card.off .hw-tt b { color: var(--text-2); }
+.hw-top { display: grid; grid-template-columns: 64px 1fr auto; gap: 16px; align-items: center; }
+.hw-ic { position: relative; width: 64px; height: 64px; border-radius: 18px; background: var(--panel-2); display: grid; place-items: center; }
+.hw-ic .ic { width: 34px; height: 34px; }
+.hw-card.on .hw-ic { color: var(--accent); }
+.hw-n { position: absolute; top: -6px; left: -6px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; }
+.hw-card.off .hw-n { background: var(--text-3); }
+.hw-tt { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.hw-tt b { font-size: 19px; }
+.hw-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.hw-yn { display: flex; align-items: center; gap: 10px; }
+.hw-yn-q { font-size: 14px; color: var(--text-2); }
+.hw-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.hw-seg button { min-height: 44px; min-width: 64px; padding: 0 14px; border: 0; background: var(--panel-2); color: var(--text-2); font: inherit; font-size: 15px; cursor: pointer; }
+.hw-seg button + button { border-left: 1px solid var(--line); }
+.hw-seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+.hw-seg button:disabled { opacity: .45; cursor: default; }
+.hw-pill { display: inline-block; padding: 4px 12px; border-radius: 14px; font-size: 14px; background: var(--panel-2); color: var(--text-2); white-space: nowrap; }
+.hw-pill.good { color: var(--good); } .hw-pill.warn { color: var(--warn); } .hw-pill.bad { color: var(--bad); } .hw-pill.info { color: var(--accent); }
+.hw-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 0 0 80px; border-top: 1px solid var(--line); }
+.hw-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.hw-row .su-field { min-width: 200px; }
+.hw-code { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--text-2); }
+.hw-code b { font-size: 24px; letter-spacing: .1em; font-family: ui-monospace, monospace; color: var(--text); }
+.hw-note { margin: 0 0 0 80px; font-size: 14px; color: var(--accent); }
+.hw-pos { margin: 0; font-family: ui-monospace, monospace; font-size: 18px; color: var(--good); }
+.hw-later { opacity: .7; padding: 16px 20px; }
+.hw-later ol { margin: 8px 0 0; padding-left: 0; list-style: none; counter-reset: n 4; display: flex; flex-direction: column; gap: 8px; }
+.hw-later li { display: flex; align-items: center; gap: 10px; counter-increment: n; }
+.hw-later li::before { content: counter(n); width: 22px; height: 22px; border-radius: 50%; background: var(--text-3); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.hw-later li .ic { width: 20px; height: 20px; }
+@media (max-width: 760px) {
+  .hw-top { grid-template-columns: 48px 1fr; }
+  .hw-ic { width: 48px; height: 48px; }
+  .hw-side { grid-column: 1 / -1; align-items: flex-start; }
+  .hw-body, .hw-note { padding-left: 0; margin-left: 0; }
+}
