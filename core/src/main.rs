@@ -215,7 +215,7 @@ async fn main() {
     }
     // Barca simulata: sempre pronta, si muove solo in modalità dimostrazione.
     demo::init(bus.clone(), sim == Some(true), cfg.simulator.time_scale);
-    inputs.push(sim::spawn(bus.clone(), node.clone()));
+    inputs.push(sim::spawn(bus.clone(), node.clone(), userdata.clone()));
     if inputs.len() == 1 {
         info!(
             "nessuna sorgente configurata: aggiungi un [[source]] in {}",

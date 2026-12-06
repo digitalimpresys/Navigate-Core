@@ -323,6 +323,11 @@
               <label class="su-field"><span>Dopo</span><div class="su-unit"><input data-al="gpsAfterS" type="number" step="5" min="5" max="600" inputmode="numeric"><b>s</b></div></label>
             </div>
             <div class="su-card mp-card al-card">
+              <div class="al-top"><label class="su-check"><input type="checkbox" data-al="xteOn"> <b>Fuori rotta</b></label><button class="set-btn" data-test="xte">Prova</button></div>
+              <p class="muted-s mp-sub">Seguendo una rotta, suona quando la barca resta più lontana di così dalla tratta tra due waypoint per 10 secondi; finisce quando rientra sotto l'80% della soglia. Senza rotta attiva non suona.</p>
+              <label class="su-field"><span>Soglia</span><div class="su-unit"><input data-al="xteMaxM" type="number" step="10" min="10" max="5000" inputmode="numeric"><b>m</b></div></label>
+            </div>
+            <div class="su-card mp-card al-card">
               <div class="al-top"><label class="su-check"><input type="checkbox" data-al="windOn"> <b>Vento forte</b></label><button class="set-btn" data-test="wind">Prova</button></div>
               <p class="muted-s mp-sub">Legge il vento che arriva dagli strumenti (NMEA 2000): il reale se c'è, altrimenti l'apparente. Suona quando resta sopra la soglia per 10 secondi (una raffica sola non basta) e finisce quando scende di 3 nodi per un minuto. Nella barra si vede anche la raffica più forte degli ultimi 10 minuti.</p>
               <label class="su-field"><span>Soglia</span><div class="su-unit"><input data-al="windMaxKn" type="number" step="1" min="8" max="80" inputmode="numeric"><b>nodi</b></div></label>

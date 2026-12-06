@@ -8,11 +8,13 @@
 //! Si muove solo con la modalità dimostrazione accesa (vedi `demo`); le barche amiche entrano
 //! solo nella lista del core (ttl 0, segnate simulate): non vanno mai in aria.
 
-use crate::bus::{Bus, Source};
+use crate::bus::{Bus, FRESH_MS, Source};
 use crate::lora::node::Node;
 use crate::lora::protocol::{NODE_BOAT, Position};
 use crate::nmea0183::sentence;
 use crate::sources::Input;
+use crate::waypoints::UserStore;
+use serde_json::{Value, json};
 use std::f64::consts::PI;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -34,6 +36,8 @@ const ROUTE: [(&str, f64, f64); 9] = [
     ("Capodistria", 45.568, 13.700),
     ("Punta Sottile", 45.615, 13.690),
 ];
+/// Nome della rotta della dimostrazione tra le rotte della carta (al massimo 20 lettere).
+pub const DEMO_ROUTE: &str = "Giro demo Trieste";
 /// Tappa in cui arriva il motoscafo in rotta di collisione (traversata da Grado a Pirano).
 const COLLISION_LEG: usize = 5;
 /// Costa semplificata (lat, lon) per il fondale: da Lignano a Trieste e giù fino a Salvore,
@@ -71,7 +75,7 @@ const VARIATION_DEG: f64 = 4.2; // declinazione magnetica est
 const TICK: Duration = Duration::from_millis(250);
 const RAD: f64 = PI / 180.0;
 
-pub fn spawn(bus: Arc<Bus>, node: Arc<Mutex<Node>>) -> Arc<Input> {
+pub fn spawn(bus: Arc<Bus>, node: Arc<Mutex<Node>>, store: Arc<UserStore>) -> Arc<Input> {
     let input = Input::new(
         bus.clone(),
         Source::new(SOURCE_NAME, PRIORITY),
@@ -84,6 +88,7 @@ pub fn spawn(bus: Arc<Bus>, node: Arc<Mutex<Node>>) -> Arc<Input> {
         let mut tick = tokio::time::interval(TICK);
         let mut n: u64 = 0;
         let mut was_on = false;
+        let mut last_leg: Option<usize> = None;
         loop {
             tick.tick().await;
             // Solo con la modalità dimostrazione accesa; allo spegnimento i valori spariscono.
@@ -97,11 +102,21 @@ pub fn spawn(bus: Arc<Bus>, node: Arc<Mutex<Node>>) -> Arc<Input> {
                     .targets
                     .clear();
                 if on {
-                    // Ogni dimostrazione riparte da Trieste.
+                    // Ogni dimostrazione riparte dal primo punto del giro, che diventa la rotta
+                    // attiva della carta (si può spostare come le altre).
                     boat = Boat::new();
                     traffic = Traffic::new();
+                    match store.update(start_demo_route) {
+                        Ok(Some((_, Some((lat, lon))))) => boat.place(lat, lon),
+                        Ok(_) => {}
+                        Err(e) => tracing::warn!("dimostrazione: rotta non preparata: {e}"),
+                    }
                 } else {
                     bus.release(SOURCE_NAME);
+                    // Torna la rotta (o la destinazione) che c'era prima della dimostrazione.
+                    if let Err(e) = store.update(|ud| end_demo_route(ud).then_some(())) {
+                        tracing::warn!("dimostrazione: rotta di prima non rimessa: {e}");
+                    }
                 }
                 was_on = on;
             }
@@ -109,11 +124,15 @@ pub fn spawn(bus: Arc<Bus>, node: Arc<Mutex<Node>>) -> Arc<Input> {
                 continue;
             }
             let dt = TICK.as_secs_f64() * crate::demo::time_scale();
-            let leg_before = boat.wp;
-            boat.step(dt);
-            if boat.wp != leg_before && boat.wp == COLLISION_LEG {
+            let target = nav_target(&bus);
+            let to = target.map(|t| t.name);
+            boat.step(dt, target, gyro_heading(&bus));
+            // Il motoscafo arriva quando si parte verso Pirano (dal giro o dalla rotta della carta).
+            let leg_now = to.or((!boat.following).then_some(boat.wp));
+            if leg_now != last_leg && leg_now == Some(COLLISION_LEG) {
                 traffic.intercept(&boat);
             }
+            last_leg = leg_now;
             traffic.step(dt);
             for s in boat.sentences(n.is_multiple_of(4)) {
                 task.line(s.as_bytes());
@@ -156,9 +175,152 @@ struct Boat {
     xte: f64,
     dtw: f64,
     btw: f64,
+    /// Segue la destinazione o la rotta avviata dalla carta (non il giro del golfo).
+    following: bool,
+}
+
+/// Punto da raggiungere secondo la navigazione del core, in miglia dall'origine.
+#[derive(Clone, Copy)]
+struct Target {
+    x: f64,
+    y: f64,
+    /// ultimo punto (o destinazione diretta): lì ci si ferma
+    last: bool,
+    /// tappa del giro con lo stesso nome (`usize::MAX` se il punto non è del giro)
+    name: usize,
+}
+
+/// Raggio in cui la barca si ferma sull'ultimo punto (~50 m).
+const ARRIVED_NM: f64 = 0.027;
+
+/// La destinazione scelta sulla carta (o il prossimo punto della rotta avviata), dalla
+/// navigazione del core; `None` se non c'è e la barca fa il giro del golfo.
+fn nav_target(bus: &Bus) -> Option<Target> {
+    let fresh = |p: &str| {
+        bus.get(p).filter(|e| {
+            &*e.src != SOURCE_NAME && crate::bus::now_ms().saturating_sub(e.ts) <= FRESH_MS
+        })
+    };
+    let wp = fresh("route.nextWp")?;
+    let (x, y) = from_lat_lon(wp.value["lat"].as_f64()?, wp.value["lon"].as_f64()?);
+    let n = fresh("route.active").and_then(|r| r.value["waypoints"].as_array().map(|a| a.len()));
+    let last = match (wp.value["index"].as_u64(), n) {
+        (Some(i), Some(n)) => i as usize + 1 >= n,
+        _ => true,
+    };
+    let name = wp.value["name"]
+        .as_str()
+        .and_then(|n| ROUTE.iter().position(|r| r.0 == n))
+        .unwrap_or(usize::MAX);
+    Some(Target { x, y, last, name })
+}
+
+/// "Guida col giroscopio": la prua vera (gradi) dal giroscopio, se fresca.
+fn gyro_heading(bus: &Bus) -> Option<f64> {
+    if !crate::demo::gyro_steer() {
+        return None;
+    }
+    let e = bus.get("nav.headingMagnetic").filter(|e| {
+        &*e.src != SOURCE_NAME && crate::bus::now_ms().saturating_sub(e.ts) <= FRESH_MS
+    })?;
+    Some(e.value.as_f64()?.to_degrees() + VARIATION_DEG)
+}
+
+/// Accesa la dimostrazione: il giro del golfo diventa la rotta attiva della carta. Se c'è già
+/// (magari spostata a mano) si usa quella; la rotta o destinazione di prima si mette da parte in
+/// `demoPrev`. Restituisce il primo punto, dove parte la barca.
+fn start_demo_route(ud: &mut Value) -> Option<Option<(f64, f64)>> {
+    for k in ["wps", "routes"] {
+        if !ud[k].is_array() {
+            ud[k] = json!([]);
+        }
+    }
+    let existing = ud["routes"]
+        .as_array()?
+        .iter()
+        .find(|r| r["name"] == DEMO_ROUTE)
+        .map(|r| r["id"].clone());
+    let rid = match existing {
+        Some(id) => id,
+        None => {
+            let first = next_id(ud, "wps", "nextId");
+            let mut ids = Vec::new();
+            for (i, (name, lat, lon)) in ROUTE.iter().enumerate() {
+                let id = first + i as u64;
+                ud["wps"]
+                    .as_array_mut()?
+                    .push(json!({ "id": id, "name": name, "lat": lat, "lon": lon }));
+                ids.push(json!(id));
+            }
+            // si chiude il giro tornando a Trieste
+            ids.push(json!(first));
+            ud["nextId"] = json!(first + ROUTE.len() as u64);
+            let rid = next_id(ud, "routes", "nextRouteId");
+            ud["routes"]
+                .as_array_mut()?
+                .push(json!({ "id": rid, "name": DEMO_ROUTE, "wps": ids }));
+            ud["nextRouteId"] = json!(rid + 1);
+            json!(rid)
+        }
+    };
+    let route = ud["routes"]
+        .as_array()?
+        .iter()
+        .find(|r| r["id"] == rid)?
+        .clone();
+    let wps = route["wps"].as_array()?.clone();
+    if ud["route"] != rid && ud.get("demoPrev").is_none_or(Value::is_null) {
+        ud["demoPrev"] = json!({ "dest": ud["dest"], "route": ud["route"], "leg": ud["leg"] });
+    }
+    let start = wps.first().and_then(|id| {
+        let w = ud["wps"].as_array()?.iter().find(|w| &w["id"] == id)?;
+        Some((w["lat"].as_f64()?, w["lon"].as_f64()?))
+    });
+    let leg = usize::from(wps.len() > 1);
+    ud["route"] = rid;
+    ud["dest"] = wps.get(leg).cloned().unwrap_or(Value::Null);
+    ud["leg"] = if ud["dest"].is_null() {
+        Value::Null
+    } else {
+        json!(leg)
+    };
+    Some(start)
+}
+
+/// Primo numero libero per un waypoint o una rotta nuova.
+fn next_id(ud: &Value, list: &str, counter: &str) -> u64 {
+    ud[list]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w["id"].as_u64())
+        .map(|i| i + 1)
+        .chain(ud[counter].as_u64())
+        .max()
+        .unwrap_or(1)
+}
+
+/// Spenta la dimostrazione: torna la rotta o destinazione di prima (la rotta del giro resta tra
+/// le rotte, per la prossima volta). Falso se non c'era niente da rimettere.
+fn end_demo_route(ud: &mut Value) -> bool {
+    let Some(prev) = ud.get("demoPrev").filter(|p| p.is_object()).cloned() else {
+        return false;
+    };
+    for k in ["dest", "route", "leg"] {
+        ud[k] = prev[k].clone();
+    }
+    if let Some(o) = ud.as_object_mut() {
+        o.remove("demoPrev");
+    }
+    true
 }
 
 impl Boat {
+    /// Mette la barca in un punto (il primo della rotta del giro).
+    fn place(&mut self, lat: f64, lon: f64) {
+        (self.x, self.y) = from_lat_lon(lat, lon);
+    }
+
     fn new() -> Self {
         let (x, y) = wp_xy(0);
         Self {
@@ -178,10 +340,11 @@ impl Boat {
             xte: 0.0,
             dtw: 0.0,
             btw: 0.0,
+            following: false,
         }
     }
 
-    fn step(&mut self, dt: f64) {
+    fn step(&mut self, dt: f64, target: Option<Target>, manual: Option<f64>) {
         self.t += dt;
         let t = self.t;
         // Libeccio che rinforza e cala piano piano.
@@ -189,30 +352,70 @@ impl Boat {
             14.0 + 4.0 * (t / 2400.0).sin() + 1.5 * (t / 300.0).sin() + 0.8 * (t / 37.0).sin();
         let twd = 225.0 + 12.0 * (t / 3000.0).sin() + 3.0 * (t / 53.0).sin();
 
-        // Pilota: punta al prossimo waypoint.
-        let (wx, wy) = wp_xy(self.wp);
-        let mut dist = (wx - self.x).hypot(wy - self.y);
-        if dist < 0.08 {
-            self.wp = (self.wp + 1) % ROUTE.len();
-        }
-        let (wx, wy) = wp_xy(self.wp);
+        // Pilota: con una destinazione o una rotta avviata dalla carta punta lì (la navigazione
+        // del core dice il prossimo punto); altrimenti fa il giro del golfo.
+        let (wx, wy) = match target {
+            Some(Target { x, y, .. }) => (x, y),
+            None => {
+                let (wx, wy) = wp_xy(self.wp);
+                if (wx - self.x).hypot(wy - self.y) < 0.08 {
+                    self.wp = (self.wp + 1) % ROUTE.len();
+                }
+                wp_xy(self.wp)
+            }
+        };
+        self.following = target.is_some();
         let (dx, dy) = (wx - self.x, wy - self.y);
-        dist = dx.hypot(dy);
+        let dist = dx.hypot(dy);
         let btw = (dx.atan2(dy) / RAD).rem_euclid(360.0);
+        // Arrivati all'ultimo punto ci si ferma lì.
+        // Guidando col giroscopio la barca non si ferma da sola e non "aggancia" i punti.
+        let target = if manual.is_some() { None } else { target };
+        let stopped = target.is_some_and(|t| t.last && dist < ARRIVED_NM);
         let err = wrap(btw - self.hdg);
-        self.hdg = (self.hdg + err.clamp(-6.0, 6.0) * (dt / 6.0).min(1.0)).rem_euclid(360.0);
-        let hdg = (self.hdg + 2.5 * (t / 9.0).sin() + 1.2 * (t / 3.1).sin()).rem_euclid(360.0);
+        if let Some(h) = manual {
+            self.hdg = h.rem_euclid(360.0);
+        } else if !stopped {
+            // Vicino al punto si punta dritti, senza girarci attorno.
+            let max = if target.is_some() && dist < 0.1 {
+                180.0
+            } else {
+                6.0
+            };
+            self.hdg = (self.hdg + err.clamp(-max, max) * (dt / 6.0).min(1.0)).rem_euclid(360.0);
+        }
+        let hdg = if manual.is_some() {
+            self.hdg
+        } else {
+            (self.hdg + 2.5 * (t / 9.0).sin() + 1.2 * (t / 3.1).sin()).rem_euclid(360.0)
+        };
 
         let twa = wrap(twd - hdg);
         // Troppo all'orza si va a motore (5,5 nodi).
-        let target = (tws * polar(twa)).clamp(5.5, 7.6);
-        self.stw += (target - self.stw) * (dt / 20.0).min(1.0);
+        let target_kn = if stopped {
+            0.0
+        } else {
+            (tws * polar(twa)).clamp(5.5, 7.6)
+        };
+        self.stw += (target_kn - self.stw) * (dt / 20.0).min(1.0);
 
-        // Corrente leggera verso nord-ovest.
-        let vx = self.stw * (hdg * RAD).sin() - 0.15;
-        let vy = self.stw * (hdg * RAD).cos() + 0.1;
-        self.x += vx * dt / 3600.0;
-        self.y += vy * dt / 3600.0;
+        // Corrente leggera verso nord-ovest (ferma, la barca resta sul punto).
+        let drift = if stopped { 0.0 } else { 1.0 };
+        let mut vx = self.stw * (hdg * RAD).sin() - 0.15 * drift;
+        let mut vy = self.stw * (hdg * RAD).cos() + 0.1 * drift;
+        if stopped {
+            (vx, vy) = (0.0, 0.0);
+            self.stw = 0.0;
+        }
+        // Un punto della rotta non si scavalca (a 30× un passo è lungo): ci si ferma sopra
+        // finché la navigazione non passa al successivo.
+        let step_nm = vx.hypot(vy) * dt / 3600.0;
+        if target.is_some() && step_nm > dist && step_nm > 0.0 {
+            (self.x, self.y) = (wx, wy);
+        } else {
+            self.x += vx * dt / 3600.0;
+            self.y += vy * dt / 3600.0;
+        }
 
         // Vento apparente (vettore "da dove viene", x dritta, y prua).
         let ax = tws * (twa * RAD).sin();
@@ -240,7 +443,11 @@ impl Boat {
         let (px, py) = wp_xy((self.wp + ROUTE.len() - 1) % ROUTE.len());
         let (lx, ly) = (wx - px, wy - py);
         let ll = lx.hypot(ly).max(1e-6);
-        self.xte = ((self.x - px) * ly - (self.y - py) * lx) / ll;
+        self.xte = if self.following {
+            0.0
+        } else {
+            ((self.x - px) * ly - (self.y - py) * lx) / ll
+        };
         self.dtw = dist;
         self.btw = btw;
         self.hdg_noisy = hdg;
@@ -264,6 +471,19 @@ impl Boat {
             let (wla, wns) = nmea_coord(wlat, 2, 'N', 'S');
             let (wlo, wew) = nmea_coord(wlon, 3, 'E', 'W');
             let (prev, ..) = ROUTE[(self.wp + ROUTE.len() - 1) % ROUTE.len()];
+            // La rotta del giro del golfo, come la darebbe un plotter; seguendo una rotta della
+            // carta la calcola la navigazione del core.
+            if !self.following {
+                out.push(sentence(&format!(
+                    "ECRMB,A,{:.3},{},{prev},{},{wla},{wns},{wlo},{wew},{:.2},{:.1},{:.1},V",
+                    self.xte.abs(),
+                    if self.xte > 0.0 { "L" } else { "R" },
+                    ROUTE[self.wp].0,
+                    self.dtw,
+                    self.btw,
+                    self.sog
+                )));
+            }
             out.extend([
                 sentence(&format!(
                     "GPRMC,{time},A,{la},{ns},{lo},{ew},{:.1},{:.1},{date},{VARIATION_DEG:.1},E,A",
@@ -287,15 +507,6 @@ impl Boat {
                     "WIMDA,,I,{:.4},B,{:.1},C,,C,,,,C,,T,,M,,N,,M",
                     1.0158 + 0.0004 * (self.t / 1500.0).sin(),
                     19.4 + 0.6 * (self.t / 500.0).sin()
-                )),
-                sentence(&format!(
-                    "ECRMB,A,{:.3},{},{prev},{},{wla},{wns},{wlo},{wew},{:.2},{:.1},{:.1},V",
-                    self.xte.abs(),
-                    if self.xte > 0.0 { "L" } else { "R" },
-                    ROUTE[self.wp].0,
-                    self.dtw,
-                    self.btw,
-                    self.sog
                 )),
             ]);
         }
@@ -773,11 +984,89 @@ mod tests {
     #[test]
     fn sentences_parse() {
         let mut b = Boat::new();
-        b.step(1.0);
+        b.step(1.0, None, None);
         for s in b.sentences(true) {
             let u = parse(&s).unwrap_or_else(|e| panic!("{s}: {e:?}"));
             assert!(!u.is_empty(), "{s}");
         }
+    }
+
+    #[test]
+    fn follows_chart_destination_and_stops() {
+        // Da Trieste a Muggia (destinazione diretta): la barca ci arriva e si ferma.
+        let mut b = Boat::new();
+        let (x, y) = from_lat_lon(45.606, 13.735);
+        let to = Target {
+            x,
+            y,
+            last: true,
+            name: usize::MAX,
+        };
+        for _ in 0..(3 * 3600) {
+            b.step(7.5, Some(to), None);
+        }
+        assert!((b.x - x).hypot(b.y - y) < ARRIVED_NM, "non arrivata");
+        assert!(b.sog < 0.01, "non ferma: {}", b.sog);
+        // Un punto intermedio non si scavalca: ci si ferma sopra.
+        let mut b = Boat::new();
+        let mid = Target {
+            x,
+            y,
+            last: false,
+            name: usize::MAX,
+        };
+        for _ in 0..(3 * 3600) {
+            b.step(7.5, Some(mid), None);
+        }
+        assert!((b.x - x).hypot(b.y - y) < 0.06, "lontana dal punto");
+        assert!(!b.sentences(true).iter().any(|s| s.contains("RMB")));
+    }
+
+    #[test]
+    fn gyro_steers_the_boat() {
+        // Giroscopio verso est: la barca va a est, anche con una destinazione a nord-ovest.
+        let mut b = Boat::new();
+        let (x0, y0) = (b.x, b.y);
+        let (x, y) = from_lat_lon(45.700, 13.690);
+        let to = Target {
+            x,
+            y,
+            last: true,
+            name: 1,
+        };
+        for _ in 0..120 {
+            b.step(1.0, Some(to), Some(90.0));
+        }
+        assert!(
+            b.x - x0 > 0.1 && (b.y - y0).abs() < 0.05,
+            "{} {}",
+            b.x - x0,
+            b.y - y0
+        );
+        assert!(b.following, "con la rotta della carta niente RMB del giro");
+    }
+
+    #[test]
+    fn demo_route_becomes_active_and_goes_back() {
+        let mut ud = json!({ "wps": [{ "id": 4, "name": "Casa", "lat": 45.6, "lon": 13.7 }],
+            "routes": [], "dest": 4, "route": null, "leg": null, "nextId": 5, "nextRouteId": 1 });
+        let start = start_demo_route(&mut ud).unwrap().unwrap();
+        assert_eq!(start, (ROUTE[0].1, ROUTE[0].2));
+        let r = &ud["routes"][0];
+        assert_eq!(r["name"], DEMO_ROUTE);
+        assert_eq!(r["wps"].as_array().unwrap().len(), ROUTE.len() + 1);
+        assert_eq!(ud["route"], r["id"]);
+        assert_eq!(ud["dest"], json!(6)); // Miramare
+        assert_eq!(ud["leg"], json!(1));
+        // la seconda volta si usa la stessa rotta, senza doppioni
+        let mut again = ud.clone();
+        start_demo_route(&mut again).unwrap();
+        assert_eq!(again["routes"].as_array().unwrap().len(), 1);
+        assert_eq!(again["demoPrev"]["dest"], json!(4));
+        assert!(end_demo_route(&mut ud));
+        assert_eq!(ud["dest"], json!(4));
+        assert!(ud["route"].is_null() && ud.get("demoPrev").is_none());
+        assert!(!end_demo_route(&mut ud));
     }
 
     #[test]

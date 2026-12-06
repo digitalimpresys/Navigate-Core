@@ -237,7 +237,8 @@ impl Input {
         if text.trim().is_empty() {
             return;
         }
-        if self.demo_muted() {
+        // "Guida col giroscopio": in dimostrazione passa solo la prua del giroscopio vero.
+        if self.demo_muted() && !(imu && crate::demo::gyro_steer()) {
             self.count_only();
             return;
         }

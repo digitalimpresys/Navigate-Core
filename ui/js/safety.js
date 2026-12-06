@@ -1,7 +1,7 @@
 // Sicurezza su ogni pagina (plancia, pagina iniziale, pannello): pulsante MOB sempre visibile e
 // barra degli allarmi con suono. Ha un suo collegamento al core, separato dal resto della pagina,
 // così funziona ovunque. Gli allarmi li decide il core (alarm.mob, alarm.anchor, lora.alarm,
-// alarm.depth, alarm.battery, alarm.gps, alarm.arrival, alarm.wind, alarm.engine, alarm.inputs).
+// alarm.depth, alarm.battery, alarm.gps, alarm.arrival, alarm.xte, alarm.wind, alarm.engine, alarm.inputs).
 // Un allarme con `test: true` viene da "Prova" in Setup → Allarmi: si scrive PROVA nel titolo.
 //
 // - Se il core non risponde più, l'ultimo stato resta sullo schermo con "CORE SCOLLEGATO" e un
@@ -58,6 +58,7 @@ const SOUNDS = {
   battery: { every: 20000, seq: [[700, 0.4], [0, 0.2], [700, 0.4]] },
   gps: { every: 10000, seq: [[900, 0.25], [0, 0.15], [600, 0.4]] },
   arrival: { every: 1e9, seq: [[660, 0.15], [880, 0.15], [1100, 0.3]] },
+  xte: { every: 10000, seq: [[700, 0.2], [500, 0.2], [700, 0.2]] },
   wind: { every: 8000, seq: [[800, 0.2], [1000, 0.2], [800, 0.2], [1000, 0.2]] },
   engine: { every: 4000, seq: [[1400, 0.3], [0, 0.1], [1400, 0.3], [0, 0.1], [1400, 0.3]] },
   inputs: { every: 3000, seq: [[1100, 0.25], [0, 0.1], [900, 0.25], [0, 0.1], [1100, 0.25]] },
@@ -335,6 +336,12 @@ export function initSafety(opts = {}) {
         text: `nessuna posizione ${Number.isFinite(gp.ageS) ? `da <b>${fmtAge(gp.ageS * 1000)}</b>` : 'dal GPS'}: controlla il ricevitore; carta, rotta, ancora e collisioni non sono aggiornate`,
         btns: [['mute', 'Silenzia']] });
     }
+    const xt = vals['alarm.xte'];
+    if (xt) {
+      out.push({ id: 'xte', level: 'bad', title: 'FUORI ROTTA',
+        text: `${Number.isFinite(xt.xte) ? `<b>${Math.abs(Math.round(xt.xte))} m</b> ${xt.xte > 0 ? 'a dritta' : 'a sinistra'} della tratta` : 'scarto non noto'}${xt.route ? ` di <b>${esc(xt.route)}</b>` : ''} (soglia ${Math.round(xt.maxM)} m)${old(xt)}`,
+        btns: [['mute', 'Silenzia']] });
+    }
     const KN = 1.943844;
     const wd = vals['alarm.wind'];
     if (wd) {
@@ -367,7 +374,7 @@ export function initSafety(opts = {}) {
     }
     // Allarmi di prova (Setup → Allarmi → Prova)
     for (const a of out) {
-      const v = { depth: dp, battery: bt, gps: gp, wind: wd, engine: en, inputs: ins }[a.id];
+      const v = { depth: dp, battery: bt, gps: gp, xte: xt, wind: wd, engine: en, inputs: ins }[a.id];
       if (v?.test) { a.title = `PROVA · ${a.title}`; a.text += ' · <b>è solo una prova</b> (finisce da sola in 30 secondi)'; }
     }
     const ar = vals['alarm.arrival'];

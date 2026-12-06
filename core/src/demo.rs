@@ -18,6 +18,13 @@ use tracing::info;
 use crate::bus::Bus;
 
 static ON: AtomicBool = AtomicBool::new(false);
+/// "Guida col giroscopio": la barca della dimostrazione va dove punta il giroscopio vero.
+static GYRO: AtomicBool = AtomicBool::new(false);
+
+/// In dimostrazione la barca segue la prua del giroscopio vero (si gira a mano).
+pub fn gyro_steer() -> bool {
+    active() && GYRO.load(Ordering::Relaxed)
+}
 /// Velocità della dimostrazione (1 = tempo reale), come bit di un f64.
 static SCALE: AtomicU64 = AtomicU64::new(0);
 /// Velocità che si possono scegliere dal Setup.
@@ -74,22 +81,40 @@ pub fn refused() -> Response {
 }
 
 async fn get_demo() -> Json<Value> {
-    Json(json!({ "on": active(), "timeScale": time_scale(), "scales": SCALES }))
+    Json(
+        json!({ "on": active(), "timeScale": time_scale(), "scales": SCALES,
+                 "gyro": GYRO.load(Ordering::Relaxed) }),
+    )
 }
 
 async fn put_demo(headers: HeaderMap, Json(b): Json<Value>) -> Response {
     if !crate::setup::admin(&headers) {
         return crate::setup::denied();
     }
-    let Some(on) = b["on"].as_bool() else {
+    let scale = b
+        .get("timeScale")
+        .map(|v| v.as_f64().filter(|s| SCALES.contains(s)));
+    if scale == Some(None) {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "manca on" })),
+            Json(json!({ "ok": false, "error": "velocità non valida (1, 5, 10 o 30)" })),
         )
             .into_response();
-    };
-    set(on);
-    Json(json!({ "ok": true, "on": active() })).into_response()
+    }
+    if let Some(Some(s)) = scale {
+        SCALE.store(s.to_bits(), Ordering::Relaxed);
+    }
+    if let Some(g) = b["gyro"].as_bool() {
+        GYRO.store(g, Ordering::Relaxed);
+    }
+    if let Some(on) = b["on"].as_bool() {
+        set(on);
+    }
+    Json(
+        json!({ "ok": true, "on": active(), "timeScale": time_scale(),
+                 "gyro": GYRO.load(Ordering::Relaxed) }),
+    )
+    .into_response()
 }
 
 pub fn router() -> Router {
