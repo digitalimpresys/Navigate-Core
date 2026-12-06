@@ -1107,12 +1107,34 @@ export const EN = {
   "gli angoli devono crescere": "the angles must increase",
   "le velocità del vento devono crescere": "the wind speeds must increase",
   "non registrata (copia non installata con install.sh)": "not registered (copy not installed with install.sh)",
+  // ---------- Setup → Configurazione (livelli dell'hardware) ----------
+  "Configurazione": "Configuration",
+  "Scegli cosa c'è a bordo. Si parte dal minimo e si aggiunge un pezzo alla volta: ogni livello comprende quelli prima.": "Choose what is on board. Start from the minimum and add one piece at a time: each level includes the ones before.",
+  "Il minimo: Raspberry o computer con un GPS USB, senza Internet": "The minimum: Raspberry or computer with a USB GPS, no internet",
+  "Basta per navigare: posizione, rotta e velocità sulla carta offline, rotte e waypoint, giornale di bordo, allarmi di arrivo e di perdita del GPS. Va bene qualsiasi GPS USB che parli NMEA 0183 (GPS \"a mouse\", chiavette u-blox).": "Enough to navigate: position, course and speed on the offline chart, routes and waypoints, logbook, arrival and GPS loss alarms. Any USB GPS speaking NMEA 0183 works (\"mouse\" GPS, u-blox sticks).",
+  "Uso un GPS USB collegato a questo Raspberry": "I use a USB GPS plugged into this Raspberry",
+  "Porta": "Port",
+  "Automatica (cerca da sola)": "Automatic (finds it by itself)",
+  "Automatica": "Automatic",
+  "Cerca di nuovo le porte": "Look for ports again",
+  "GPS USB non usato": "USB GPS not used",
+  "● Salva per accendere il GPS USB": "● Save to turn on the USB GPS",
+  "… Cerco il GPS sulle porte USB": "… Looking for the GPS on the USB ports",
+  "✕ Nessun GPS USB trovato. Controlla che sia collegato; se l'hai appena attaccato aspetta qualche secondo.": "✕ No USB GPS found. Check that it is plugged in; if you just plugged it in, wait a few seconds.",
+  "GPS USB spento": "USB GPS off",
+  "Ancora senza posizione: all'aperto, o vicino a una finestra, il GPS trova i satelliti in qualche minuto.": "No position yet: outdoors, or near a window, the GPS finds the satellites in a few minutes.",
+  "Modalità dimostrazione accesa: il GPS vero si sente qui ma sugli schermi va la barca simulata.": "Demo mode on: the real GPS is heard here but the screens show the simulated boat.",
+  "Come il livello 1, con Internet (telefono, router portatile o router di bordo)": "Like level 1, with internet (phone, portable router or boat router)",
+  "In più: previsione meteo scaricata e tenuta per quando la rete manca, carte online e aggiornamenti. Prossimo passo.": "In addition: weather forecast downloaded and kept for when there is no network, online charts and updates. Next step.",
 };
 
 // Testi con valori: [espressione, sostituzione]. Si provano solo se il testo esatto manca.
 const tr = (s) => EN[s] ?? s;
 const SRC = { 'del core': 'from the core', 'dello schermo': 'from the screen', nota: 'known' };
 export const PATTERNS = [
+  [/^(.) GPS collegato su (\S+) a (\d+) baud · (\d+) frasi( · in attesa di dati)?$/, (m, ic, p, b, n, w) => `${ic} GPS connected on ${p} at ${b} baud · ${n} sentences${w ? ' · waiting for data' : ''}`],
+  [/^(.+) \(già usata\)$/, '$1 (already in use)'],
+  [/^(.+) \(non collegata\)$/, '$1 (not connected)'],
   [/^Spostare (.+)\? È la destinazione: distanza e rotta da seguire cambiano\.$/, 'Move $1? It is the destination: distance and course to steer change.'],
   [/^Spostare (.+)\? Fa parte della rotta seguita \((.+)\): distanza e rotta da seguire cambiano\.$/, 'Move $1? It is part of the route being followed ($2): distance and course to steer change.'],
   [/^Canale (\S+) \(libero\)$/, 'Channel $1 (free)'],

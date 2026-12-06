@@ -384,6 +384,10 @@ impl Input {
         }
     }
 
+    pub(crate) fn set_device_info(&self, info: Option<String>) {
+        *self.stats.device_info.lock().unwrap() = info;
+    }
+
     pub(crate) fn set_connected(&self, on: bool, error: Option<String>) {
         let was = self.stats.connected.swap(on, Ordering::Relaxed);
         let mut last = self.stats.last_error.lock().unwrap();
@@ -533,7 +537,7 @@ async fn run_seatalk(input: Arc<Input>, device: String, baud: u32) {
 }
 
 /// Schede Heltec viste da Linux: V4 (USB dell'ESP32-S3) e V2 (CP2102).
-const MODEM_IDS: [&str; 2] = ["Espressif", "CP210"];
+pub(crate) const MODEM_IDS: [&str; 2] = ["Espressif", "CP210"];
 
 fn find_modem() -> Option<String> {
     let mut found: Vec<String> = std::fs::read_dir("/dev/serial/by-id")
@@ -860,7 +864,11 @@ async fn run_udp(input: Arc<Input>, addr: String) {
 }
 
 /// Legge righe terminate da `\n` (o `\r`) finché lo stream non si chiude o va in errore.
-async fn read_lines<R: AsyncRead + Unpin>(r: R, input: &Input, idle: Option<Duration>) -> String {
+pub(crate) async fn read_lines<R: AsyncRead + Unpin>(
+    r: R,
+    input: &Input,
+    idle: Option<Duration>,
+) -> String {
     read_lines_with(r, idle, |l| input.line(l)).await
 }
 

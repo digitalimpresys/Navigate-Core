@@ -47,6 +47,7 @@
       <!-- Pagine del Setup -->
       <section class="su-main" id="su-main" hidden>
         <nav class="su-tabs" id="su-tabs">
+          <button data-page="hardware"><svg viewBox="0 0 24 24" class="ic"><rect x="4" y="4" width="16" height="4" rx="1"/><rect x="4" y="10" width="16" height="4" rx="1"/><rect x="4" y="16" width="16" height="4" rx="1"/></svg>Configurazione</button>
           <button data-page="boat"><svg viewBox="0 0 24 24" class="ic"><path d="M4 15h16l-2 4H6z"/><path d="M12 3v12M12 4l6 9h-6"/></svg>Barca</button>
           <button data-page="arch"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/><path d="M7 11v5h6"/></svg>Architettura</button>
           <button data-page="power"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="7" width="16" height="12" rx="2"/><path d="M19 11h2v4h-2M7 4v3M15 4v3M8 13h3M9.5 11.5v3M13 13h3"/></svg>Impianto elettrico</button>
@@ -431,6 +432,12 @@
               <div id="sy-demo"></div>
             </div>
             <p class="muted su-note">Senza Internet: copia su una chiavetta <code>navigate-core-arm64.tar.gz</code> e <code>navigate-core-arm64.tar.gz.sha256</code> (dalla pagina Releases di GitHub), poi sul Raspberry <code>sudo navigate-aggiorna --file /media/…/navigate-core-arm64.tar.gz</code>. Per una versione di prova di un ramo: <code>sudo navigate-aggiorna --ramo NOME</code>.</p>
+          </div>
+
+          <!-- Configurazione: livelli dell'hardware di bordo -->
+          <div class="su-page" data-page="hardware" id="su-hardware">
+            <div class="su-head"><h2>Configurazione</h2><span class="su-msg" data-msg="hardware"></span><button class="set-btn primary" data-save="hardware">Salva</button></div>
+            <div id="hw-body"></div>
           </div>
 
           <!-- Attivazione (codice di licenza) -->

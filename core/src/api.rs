@@ -62,6 +62,7 @@ async fn info(State(app): State<App>) -> Json<Value> {
             .inputs
             .iter()
             .filter(|i| crate::demo::active() || &*i.source.name != crate::sim::SOURCE_NAME)
+            .filter(|i| &*i.source.name != crate::usbgps::NAME || crate::usbgps::enabled())
             .map(|i| i.view())
             .collect::<Vec<_>>(),
     }))

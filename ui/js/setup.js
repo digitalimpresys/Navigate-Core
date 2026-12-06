@@ -22,6 +22,7 @@ import { initPolar } from './setup-polar.js';
 import { initSystem } from './setup-system.js';
 import { initLicenza } from './setup-licenza.js';
 import { initStatus, mockStatus } from './setup-status.js';
+import { initHardware, defaultHardware } from './setup-hardware.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -79,7 +80,7 @@ async function mockApi(method, path, body) {
   // Anteprima di allarmi e stato del sistema: valori inventati.
   if (path === '/api/v1/alarms/test') return fake.session ? { ok: true, status: 200, json: { ok: true } } : { ok: false, status: 401, json: {} };
   if (path === '/api/v1/io') return { ok: true, status: 200, json: { master: { connected: true, di: '10010000', do: '00000000' } } };
-  if (path === '/api/v1/state') return { ok: true, status: 200, json: { values: { 'wind.tws': { value: 7.9, src: 'n2k', fresh: true } } } };
+  if (path === '/api/v1/state') return { ok: true, status: 200, json: { values: { 'wind.tws': { value: 7.9, src: 'n2k', fresh: true }, 'nav.position': { value: { lat: 45.6496, lon: 13.7562 }, src: 'gps-usb', fresh: !!fake.data.hardware?.gps?.enabled } } } };
   if (path === '/api/v1/licenza') {
     if (method === 'POST' && body?.code) fake.lic = true;
     const lic = fake.lic ? { state: 'valid', expires: '2027-12-06', daysLeft: 365, serial: 1, accepted: { terms: 1, name: 'Anteprima', when: '2026-12-06T10:00:00Z' } } : { state: 'none', accepted: null };
@@ -89,6 +90,11 @@ async function mockApi(method, path, body) {
   if (path === '/api/v1/demo') {
     if (method === 'PUT') { if ('on' in body) fake.demo = !!body.on; if (body.timeScale) fake.scale = body.timeScale; if ('gyro' in body) fake.gyro = !!body.gyro; if (body.cams) fake.cams = { ...(fake.cams || { bow: true, stern: false }), ...body.cams }; }
     return { ok: true, status: 200, json: { ok: true, on: !!fake.demo, timeScale: fake.scale || 1, gyro: !!fake.gyro, cams: fake.cams || { bow: true, stern: false } } };
+  }
+  if (path.startsWith('/api/v1/hardware')) {
+    const g = { ...defaultHardware().gps, ...(fake.data.hardware?.gps || {}) };
+    const gps = g.enabled ? { ...g, state: 'connected', port: '/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00', portBaud: 9600, sentences: 1234, errors: 0, lastAgeMs: 400 } : { ...g, state: 'off' };
+    return { ok: true, status: 200, json: { gps, demo: !!fake.demo, ports: [{ path: '/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00', name: 'u-blox AG - www.u-blox.com u-blox 7 - GPS GNSS Receiver', used: false }, { path: '/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit-if00', name: 'Espressif USB JTAG serial debug unit', used: true }] } };
   }
   if (path === '/api/v1/system/status') return { ok: true, status: 200, json: mockStatus() };
   if (path.startsWith('/api/v1/ble') || path === '/api/v1/setup/victron-key') return mockBle(method, path, body);
@@ -137,6 +143,7 @@ let panel = defaultPanel();
 let inputNames = {};
 let dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false, polar: false, autopilot: false };
 let power = null;
+let hardware = null;
 let maps = null;
 let cameras = null;
 
@@ -158,6 +165,8 @@ async function load() {
   panel.channels ??= {};
   inputNames = clone(cfg.inputs) || {};
   power = cfg.power?.batteries ? clone(cfg.power) : defaultPower();
+  hardware = { ...defaultHardware(), ...clone(cfg.hardware || {}) };
+  hardware.gps = { ...defaultHardware().gps, ...(hardware.gps || {}) };
   maps = { ...defaultMaps(), ...(clone(cfg.maps) || {}) };
   maps.layers = { ...defaultMaps().layers, ...(maps.layers || {}) };
   cameras = cfg.cameras?.list ? clone(cfg.cameras) : defaultCameras();
@@ -228,15 +237,15 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---------- Pagine ----------
-const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'status', 'system', 'licenza', 'account'];
+const PAGES = ['hardware', 'boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'status', 'system', 'licenza', 'account'];
 function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
   $('#su-logout').hidden = false;
-  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render(); polarPage.render(); fillPilot(); fillSelector();
+  hardwarePage.render(); fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render(); polarPage.render(); fillPilot(); fillSelector();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
-  showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
+  showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'hardware');
 }
 function showPage(p) {
   $$('#su-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.page === p));
@@ -253,6 +262,7 @@ function showPage(p) {
   if (p === 'system') systemPage.refresh();
   if (p === 'status') statusPage.refresh();
   if (p === 'licenza') licenzaPage.refresh();
+  if (p === 'hardware') hardwarePage.refresh();
 }
 $$('#su-tabs button').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
 window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'boat'); });
@@ -340,6 +350,17 @@ const systemPage = initSystem({
   api: (method, path, body) => api(method, path, body),
   msg: (text, cls) => msg('system', text, cls),
   confirm: (text) => confirmBox(text, 'Conferma'),
+});
+// ---------- Configurazione (livelli dell'hardware di bordo) ----------
+const hardwarePage = initHardware({
+  get: () => hardware,
+  set: (h) => { hardware = h; },
+  dirty: () => markDirty('hardware'),
+  api: (method, path, body) => api(method, path, body),
+});
+$('[data-save="hardware"]').addEventListener('click', async () => {
+  await save('hardware', { hardware: clone(hardware) });
+  hardwarePage.saved();
 });
 const licenzaPage = initLicenza({ api: (method, path, body) => api(method, path, body) });
 const statusPage = initStatus({ api: (method, path, body) => api(method, path, body) });

@@ -1,0 +1,445 @@
+//! GPS USB scelto dal Setup (Setup → Configurazione, sezione `hardware.gps` di setup.json),
+//! senza toccare /etc/navigate/core.toml: è il livello 1 delle configurazioni, il minimo per
+//! navigare offline con un Raspberry o un computer e un GPS USB qualsiasi che parli NMEA 0183
+//! (GPS "a mouse", chiavette u-blox…).
+//!
+//! `{ "gps": { "enabled": true, "device": "auto" | "/dev/serial/by-id/…", "baud": 0 | 4800 … } }`
+//! Con `device = "auto"` il core prova le porte seriali USB libere (non quelle già in core.toml,
+//! non le schede Heltec) e con `baud = 0` le velocità più comuni, finché sente frasi `$G…`
+//! con il checksum giusto. La sorgente si chiama `gps-usb` e lascia il passo alle sorgenti di
+//! core.toml con priorità più alta.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::Query;
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
+
+use crate::bus::{Bus, Source};
+use crate::config::{Config, SourceKind};
+use crate::sources::{Input, MODEM_IDS, read_lines};
+
+pub const NAME: &str = "gps-usb";
+const PRIORITY: u8 = 5;
+/// Velocità provate in automatico: 4800 è lo standard NMEA 0183 (GPS a mouse), 9600 u-blox.
+const BAUDS: [u32; 4] = [4800, 9600, 38400, 115200];
+/// Quanto ascoltare una porta a una velocità prima di passare alla prossima.
+const PROBE: Duration = Duration::from_millis(2500);
+/// Senza frasi per tanto tempo la porta si richiude e si cerca di nuovo.
+const IDLE: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Debug, PartialEq)]
+struct Want {
+    enabled: bool,
+    device: String,
+    baud: u32,
+}
+
+impl Want {
+    fn from(hw: &Value) -> Want {
+        let g = &hw["gps"];
+        let device = g["device"].as_str().unwrap_or("auto").trim();
+        Want {
+            enabled: g["enabled"].as_bool() == Some(true),
+            device: if device.is_empty() {
+                "auto".into()
+            } else {
+                device.into()
+            },
+            baud: g["baud"]
+                .as_u64()
+                .filter(|b| BAUDS.contains(&(*b as u32)))
+                .unwrap_or(0) as u32,
+        }
+    }
+    fn now() -> Want {
+        Want::from(&crate::setup::section("hardware"))
+    }
+}
+
+/// Cosa sta facendo il GPS USB, per la pagina del Setup.
+#[derive(Clone, Default)]
+struct Phase {
+    /// off | searching | notfound | connected
+    state: &'static str,
+    port: Option<String>,
+    baud: u32,
+}
+
+static PHASE: Mutex<Option<Phase>> = Mutex::new(None);
+static INPUT: Mutex<Option<Arc<Input>>> = Mutex::new(None);
+static USED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn set_phase(state: &'static str, port: Option<String>, baud: u32) {
+    *PHASE.lock().unwrap() = Some(Phase { state, port, baud });
+}
+
+pub fn enabled() -> bool {
+    Want::now().enabled
+}
+
+/// Porte seriali già date a una sorgente di core.toml: il GPS USB non le tocca.
+fn used_by_config(cfg: &Config) -> Vec<PathBuf> {
+    cfg.sources
+        .iter()
+        .filter_map(|s| match &s.kind {
+            SourceKind::Serial { device, .. } | SourceKind::Seatalk { device, .. } => {
+                Some(device.clone())
+            }
+            SourceKind::Modem { device } if device != "auto" => Some(device.clone()),
+            _ => None,
+        })
+        .map(|d| std::fs::canonicalize(&d).unwrap_or_else(|_| PathBuf::from(d)))
+        .collect()
+}
+
+/// Una porta seriale vista da Linux, col nome leggibile del dispositivo.
+#[derive(Clone, Debug, PartialEq)]
+struct Port {
+    path: String,
+    name: String,
+    /// già di un'altra sorgente o di una scheda Heltec
+    used: bool,
+}
+
+/// Nome leggibile da /dev/serial/by-id: `usb-Prolific_Technology_Inc._USB-Serial_Controller-if00-port0`
+/// → `Prolific Technology Inc. USB-Serial Controller`.
+fn pretty(id: &str) -> String {
+    let s = id.strip_prefix("usb-").unwrap_or(id);
+    let s = match s.rfind("-if") {
+        Some(i) => &s[..i],
+        None => s,
+    };
+    s.replace('_', " ")
+}
+
+fn list_ports_in(by_id: &Path, dev: &Path, used: &[PathBuf]) -> Vec<Port> {
+    let mut out = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(by_id) {
+        for e in rd.flatten() {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let heltec = MODEM_IDS.iter().any(|id| name.contains(id));
+            out.push(Port {
+                path: path.to_string_lossy().into_owned(),
+                name: pretty(&name),
+                used: heltec || used.contains(&real),
+            });
+            seen.push(real);
+        }
+    }
+    // Senza /dev/serial/by-id (computer senza udev, Docker…) si guardano ttyUSB e ttyACM.
+    if let Ok(rd) = std::fs::read_dir(dev) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !(name.starts_with("ttyUSB") || name.starts_with("ttyACM")) {
+                continue;
+            }
+            let path = e.path();
+            let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            if seen.contains(&real) {
+                continue;
+            }
+            out.push(Port {
+                path: path.to_string_lossy().into_owned(),
+                name: name.clone(),
+                used: used.contains(&real),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+fn list_ports() -> Vec<Port> {
+    let used = USED.lock().unwrap().clone();
+    list_ports_in(Path::new("/dev/serial/by-id"), Path::new("/dev"), &used)
+}
+
+/// Frase di un ricevitore satellitare (`$GP…`, `$GN…`, `$GL…`…) con il checksum giusto.
+fn is_gps_sentence(raw: &[u8]) -> bool {
+    let Ok(t) = std::str::from_utf8(raw) else {
+        return false;
+    };
+    let t = t.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+    let Some(body) = t.strip_prefix("$G") else {
+        return false;
+    };
+    let Some((data, sum)) = body.split_once('*') else {
+        return false;
+    };
+    let Some(Ok(want)) = sum.get(..2).map(|h| u8::from_str_radix(h, 16)) else {
+        return false;
+    };
+    let got = b'G' ^ data.bytes().fold(0u8, |a, b| a ^ b);
+    got == want && data.len() >= 5
+}
+
+/// Ascolta `device` a `baud` per un po': vero se arrivano almeno due frasi GPS buone.
+async fn probe_one(device: &str, baud: u32) -> bool {
+    use tokio_serial::SerialPortBuilderExt;
+    let Ok(mut port) = tokio_serial::new(device, baud).open_native_async() else {
+        return false;
+    };
+    let mut buf = [0u8; 1024];
+    let mut line: Vec<u8> = Vec::new();
+    let mut good = 0;
+    let end = tokio::time::Instant::now() + PROBE;
+    while let Ok(Ok(n)) = tokio::time::timeout_at(end, port.read(&mut buf)).await {
+        if n == 0 {
+            break;
+        }
+        for &b in &buf[..n] {
+            if b == b'\n' || b == b'\r' {
+                if is_gps_sentence(&line) {
+                    good += 1;
+                    if good >= 2 {
+                        return true;
+                    }
+                }
+                line.clear();
+            } else if line.len() < 200 {
+                line.push(b);
+            }
+        }
+    }
+    false
+}
+
+/// Cerca la porta e la velocità del GPS secondo quanto chiesto nel Setup.
+async fn find(want: &Want) -> Option<(String, u32)> {
+    let devices: Vec<String> = if want.device == "auto" {
+        list_ports()
+            .into_iter()
+            .filter(|p| !p.used)
+            .map(|p| p.path)
+            .collect()
+    } else {
+        vec![want.device.clone()]
+    };
+    let bauds: Vec<u32> = if want.baud == 0 {
+        BAUDS.to_vec()
+    } else {
+        vec![want.baud]
+    };
+    for d in &devices {
+        for &b in &bauds {
+            if Want::now() != *want {
+                return None; // il Setup è cambiato mentre si cercava
+            }
+            if probe_one(d, b).await {
+                return Some((d.clone(), b));
+            }
+        }
+    }
+    None
+}
+
+/// Finisce quando il Setup del GPS cambia.
+async fn changed(want: &Want) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if Want::now() != *want {
+            return;
+        }
+    }
+}
+
+async fn run(input: Arc<Input>) {
+    use tokio_serial::SerialPortBuilderExt;
+    loop {
+        let want = Want::now();
+        if !want.enabled {
+            set_phase("off", None, 0);
+            input.set_connected(false, None);
+            input.set_device_info(None);
+            changed(&want).await;
+            continue;
+        }
+        set_phase("searching", None, 0);
+        let Some((dev, baud)) = find(&want).await else {
+            if Want::now() == want {
+                set_phase("notfound", None, 0);
+                input.set_connected(false, Some("nessun GPS USB trovato".into()));
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                    _ = changed(&want) => {}
+                }
+            }
+            continue;
+        };
+        match tokio_serial::new(&dev, baud).open_native_async() {
+            Ok(port) => {
+                set_phase("connected", Some(dev.clone()), baud);
+                input.set_device_info(Some(format!("{dev} · {baud} baud")));
+                input.set_connected(true, None);
+                tokio::select! {
+                    err = read_lines(port, &input, Some(IDLE)) => {
+                        input.set_connected(false, Some(format!("{dev}: {err}")));
+                    }
+                    _ = changed(&want) => input.set_connected(false, None),
+                }
+            }
+            Err(e) => input.set_connected(false, Some(format!("{dev}: {e}"))),
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Sorgente sempre pronta: lavora solo se il Setup accende il GPS USB.
+pub fn spawn(bus: Arc<Bus>, cfg: &Config) -> Arc<Input> {
+    *USED.lock().unwrap() = used_by_config(cfg);
+    let input = Input::new(bus, Source::new(NAME, PRIORITY), "GPS USB".into());
+    *INPUT.lock().unwrap() = Some(input.clone());
+    tokio::spawn(run(input.clone()));
+    input
+}
+
+#[derive(serde::Deserialize)]
+struct Q {
+    #[serde(default)]
+    ports: Option<u8>,
+}
+
+/// GET /api/v1/hardware: stato del GPS USB (e, con `?ports=1`, le porte seriali viste).
+async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
+    if !crate::setup::session_or_first(&headers) {
+        return crate::setup::denied();
+    }
+    let want = Want::now();
+    let ph = PHASE.lock().unwrap().clone().unwrap_or_default();
+    let view = INPUT.lock().unwrap().as_ref().map(|i| i.view());
+    let mut gps = json!({
+        "enabled": want.enabled,
+        "device": want.device,
+        "baud": want.baud,
+        "state": if ph.state.is_empty() { "off" } else { ph.state },
+        "port": ph.port,
+        "portBaud": ph.baud,
+    });
+    if let Some(v) = view {
+        gps["sentences"] = v.sentences.into();
+        gps["errors"] = v.errors.into();
+        gps["lastAgeMs"] = json!(v.last_age_ms);
+        gps["error"] = json!(v.last_error);
+    }
+    let mut out = json!({ "gps": gps, "demo": crate::demo::active() });
+    if q.ports == Some(1) {
+        out["ports"] = list_ports()
+            .into_iter()
+            .map(|p| json!({ "path": p.path, "name": p.name, "used": p.used }))
+            .collect();
+    }
+    Json(out).into_response()
+}
+
+pub fn router() -> Router {
+    Router::new().route("/api/v1/hardware", get(status))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_sum(body: &str) -> String {
+        let s = body.bytes().fold(0u8, |a, b| a ^ b);
+        format!("${body}*{s:02X}")
+    }
+
+    #[test]
+    fn sentences() {
+        let rmc = with_sum("GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W");
+        assert!(is_gps_sentence(rmc.as_bytes()));
+        assert!(is_gps_sentence(format!("{rmc}\r\n").as_bytes()));
+        assert!(is_gps_sentence(with_sum("GNGGA,1,2,3").as_bytes()));
+        // checksum sbagliato, niente checksum, non GPS, rumore a velocità sbagliata
+        assert!(!is_gps_sentence(b"$GPRMC,123519,A*00"));
+        assert!(!is_gps_sentence(b"$GPRMC,123519,A,4807.038"));
+        assert!(!is_gps_sentence(with_sum("IIMWV,045,R,10,N,A").as_bytes()));
+        assert!(!is_gps_sentence(&[0xff, 0x80, 0x24, 0x47, 0x00]));
+    }
+
+    #[test]
+    fn want_from_setup() {
+        let w = Want::from(&json!({}));
+        assert_eq!(
+            w,
+            Want {
+                enabled: false,
+                device: "auto".into(),
+                baud: 0
+            }
+        );
+        let w = Want::from(&json!({ "gps": { "enabled": true, "device": "", "baud": 9600 } }));
+        assert_eq!(
+            w,
+            Want {
+                enabled: true,
+                device: "auto".into(),
+                baud: 9600
+            }
+        );
+        // velocità strane = automatico
+        let w = Want::from(&json!({ "gps": { "enabled": true, "baud": 1234 } }));
+        assert_eq!(w.baud, 0);
+    }
+
+    #[test]
+    fn names() {
+        assert_eq!(
+            pretty("usb-Prolific_Technology_Inc._USB-Serial_Controller-if00-port0"),
+            "Prolific Technology Inc. USB-Serial Controller"
+        );
+        assert_eq!(
+            pretty("usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00"),
+            "u-blox AG - www.u-blox.com u-blox 7 - GPS GNSS Receiver"
+        );
+    }
+
+    #[test]
+    fn ports_skip_heltec_and_used() {
+        let dir = std::env::temp_dir().join(format!("usbgps-{}", std::process::id()));
+        let by_id = dir.join("by-id");
+        let dev = dir.join("dev");
+        std::fs::create_dir_all(&by_id).unwrap();
+        std::fs::create_dir_all(&dev).unwrap();
+        for n in ["ttyUSB0", "ttyACM0", "ttyACM1", "tty1"] {
+            std::fs::write(dev.join(n), "").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(
+                dev.join("ttyUSB0"),
+                by_id.join("usb-Prolific_USB-Serial-if00-port0"),
+            )
+            .unwrap();
+            symlink(
+                dev.join("ttyACM0"),
+                by_id.join("usb-Espressif_USB_JTAG-if00"),
+            )
+            .unwrap();
+        }
+        let used = vec![std::fs::canonicalize(dev.join("ttyACM1")).unwrap()];
+        let p = list_ports_in(&by_id, &dev, &used);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(p.len(), 3, "{p:?}");
+        let gps = p.iter().find(|x| x.name == "Prolific USB-Serial").unwrap();
+        assert!(!gps.used);
+        assert!(
+            p.iter()
+                .find(|x| x.name.contains("Espressif"))
+                .unwrap()
+                .used
+        );
+        assert!(p.iter().find(|x| x.name == "ttyACM1").unwrap().used);
+    }
+}
