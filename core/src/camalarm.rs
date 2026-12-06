@@ -62,7 +62,12 @@ struct Cur {
 struct St {
     cur: Option<Cur>,
     silenced: HashSet<String>,
+    /// "Guarda" dalla scheda di una nave: (id della nave, fino a quando)
+    look: Option<(u64, u64)>,
 }
+
+/// "Guarda" segue la nave al massimo per così.
+const LOOK_MS: u64 = 10 * 60_000;
 
 static ST: Mutex<Option<St>> = Mutex::new(None);
 static BUS: OnceLock<Arc<Bus>> = OnceLock::new();
@@ -139,6 +144,7 @@ pub fn events(bus: &Bus) -> Vec<Event> {
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
         out.extend(hits.into_iter().map(|(_, e)| e));
     }
+    let look = looking(bus, &out);
     if current(bus, "alarm.anchor").is_some_and(|a| a["reason"] == "drag")
         && let Some(at) = current(bus, "anchor.position").and_then(|v| ll(&v))
     {
@@ -150,7 +156,47 @@ pub fn events(bus: &Bus) -> Vec<Event> {
             target: None,
         });
     }
+    // per ultimo, sotto ogni allarme: la nave da guardare scelta sulla carta
+    out.extend(look);
     out
+}
+
+/// La nave scelta con "Guarda" (scheda della nave sulla carta o nella pagina AIS), se c'è ancora.
+fn looking(bus: &Bus, alarms: &[Event]) -> Option<Event> {
+    let (id, until) = st(|s| s.look)?;
+    let found = (now_ms() < until)
+        .then(|| fresh(bus, "ais.targets"))
+        .flatten()
+        .and_then(|ts| {
+            ts.as_array()?
+                .iter()
+                .find(|t| t["mmsi"].as_u64() == Some(id))
+                .cloned()
+        });
+    let Some(t) = found else {
+        // finito il tempo o nave sparita: si smette
+        st(|s| s.look = None);
+        return None;
+    };
+    let at = ll(&t)?;
+    // già in allarme collisione: c'è già la telecamera su di lei
+    if alarms.iter().any(|e| e.key == format!("ais:{}", t["mmsi"])) {
+        return None;
+    }
+    let name = t["name"]
+        .as_str()
+        .filter(|n| !n.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| format!("MMSI {id}"));
+    Some(Event {
+        key: format!("look:{id}"),
+        title: "TELECAMERA".into(),
+        text: name.clone(),
+        at,
+        target: Some(json!({ "name": name, "lat": at.lat, "lon": at.lon,
+            "cog": t["cog"], "sog": t["sog"], "heading": t["heading"],
+            "kind": t["kind"], "shipType": t["shipType"] })),
+    })
 }
 
 /// Sotto questa velocità (m/s, circa 1 nodo) la rotta del GPS è solo rumore.
@@ -184,8 +230,12 @@ fn angle_diff(a: f64, b: f64) -> f64 {
 }
 
 /// La telecamera da usare: quella col brandeggio che ci arriva, altrimenti la prima col brandeggio.
-fn pick(cams: &[Cam], bearing: Option<f64>) -> Option<Cam> {
-    let auto: Vec<&Cam> = cams.iter().filter(|c| c.ptz && c.auto_alarm).collect();
+/// Per gli allarmi solo quelle che "si girano da sole verso gli allarmi"; per "Guarda" tutte.
+fn pick(cams: &[Cam], bearing: Option<f64>, any: bool) -> Option<Cam> {
+    let auto: Vec<&Cam> = cams
+        .iter()
+        .filter(|c| c.ptz && (any || c.auto_alarm))
+        .collect();
     bearing
         .and_then(|b| auto.iter().find(|c| camptz::bearing_to_pan(c, b).is_some()))
         .or(auto.first())
@@ -193,12 +243,43 @@ fn pick(cams: &[Cam], bearing: Option<f64>) -> Option<Cam> {
 }
 
 pub fn router() -> Router {
-    Router::new().route("/api/v1/camalarm/silence", post(silence))
+    Router::new()
+        .route("/api/v1/camalarm/silence", post(silence))
+        .route("/api/v1/camalarm/look", post(look))
+}
+
+/// "Guarda": `{mmsi}` gira una telecamera col brandeggio verso quella nave e la segue (fino a 10
+/// minuti o alla ✕). Un allarme vero ha sempre la precedenza.
+async fn look(Json(b): Json<Value>) -> axum::response::Response {
+    let Some(id) = b["mmsi"].as_u64() else {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "manca la nave" })),
+        )
+            .into_response();
+    };
+    if !crate::demo::active() && !all().iter().any(|c| c.ptz) {
+        return (
+            axum::http::StatusCode::CONFLICT,
+            Json(json!({ "ok": false,
+                "error": "Nessuna telecamera col brandeggio: aggiungila in Setup → Telecamere" })),
+        )
+            .into_response();
+    }
+    st(|s| {
+        s.silenced.remove(&format!("look:{id}"));
+        s.look = Some((id, now_ms() + LOOK_MS));
+    });
+    // la telecamera si gira al prossimo giro del controllo (ogni 2 secondi)
+    Json(json!({ "ok": true })).into_response()
 }
 
 async fn silence(Json(b): Json<Value>) -> impl IntoResponse {
     let key = b["key"].as_str().unwrap_or("").to_string();
     let old = st(|s| {
+        if key.starts_with("look:") {
+            s.look = None;
+        }
         s.silenced.insert(key.clone());
         if s.cur.as_ref().is_some_and(|c| c.ev.key == key) {
             s.cur.take()
@@ -292,7 +373,7 @@ async fn step(bus: &Bus) {
             let bearing = rel_bearing(bus, n.at);
             // In dimostrazione le telecamere vere restano ferme: c'è quella finta degli schermi.
             let cams = if crate::demo::active() { vec![] } else { all() };
-            let cam = pick(&cams, bearing).map(|c| CamSt {
+            let cam = pick(&cams, bearing, n.key.starts_with("look:")).map(|c| CamSt {
                 cam: c,
                 saved: None,
                 auto: true,
@@ -398,9 +479,15 @@ mod tests {
             { "id": "prua", "host": "1.2.3.5", "ptz": true, "autoAlarm": true, "mount": 0, "panMin": -270, "panMax": 90 },
             { "id": "fissa", "host": "1.2.3.6" },
         ] }));
-        assert_eq!(pick(&cams, Some(10.0)).unwrap().id, "prua");
-        assert_eq!(pick(&cams, Some(180.0)).unwrap().id, "poppa");
-        assert_eq!(pick(&cams, None).unwrap().id, "poppa");
-        assert!(pick(&cams[2..], Some(0.0)).is_none());
+        assert_eq!(pick(&cams, Some(10.0), false).unwrap().id, "prua");
+        assert_eq!(pick(&cams, Some(180.0), false).unwrap().id, "poppa");
+        assert_eq!(pick(&cams, None, false).unwrap().id, "poppa");
+        assert!(pick(&cams[2..], Some(0.0), false).is_none());
+        // "Guarda" usa anche una telecamera che non si gira da sola verso gli allarmi
+        let manual = crate::cameras::parse(&json!({ "list": [
+            { "id": "prua", "host": "1.2.3.5", "ptz": true, "mount": 0 },
+        ] }));
+        assert!(pick(&manual, Some(10.0), false).is_none());
+        assert_eq!(pick(&manual, Some(10.0), true).unwrap().id, "prua");
     }
 }

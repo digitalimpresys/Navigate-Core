@@ -50,7 +50,7 @@ export function createCamPip({ openCameras, hiddenOn } = {}) {
     const want = hide || demo ? '' : `/api/v1/cameras/${encodeURIComponent(c.id)}/live`;
     if (want !== src) { src = want; img.src = want; } // vuoto = connessione chiusa, ffmpeg si ferma
     if (hide) return;
-    el.classList.toggle('cpp-alarm', !!c.alarm);
+    el.classList.toggle('cpp-alarm', !!c.alarm && !String(c.alarm.key).startsWith('look:'));
     el.setAttribute('role', c.alarm ? 'alertdialog' : 'dialog');
     $('.cpp-name').textContent = c.alarm ? c.alarm.title : (c.name || c.id);
     $('.cpp-sub').textContent = c.alarm ? c.alarm.sub : '';

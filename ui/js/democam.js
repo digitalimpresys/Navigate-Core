@@ -186,15 +186,17 @@ export function startDemoCam(box, get) {
       c.stroke();
     }
 
-    let bbox = null;
+    let bbox = null, zoom = 1;
     if (view) {
       const P = profileOf(tg);
       const f = W / (2 * Math.tan(22 * D2R)); // obiettivo di circa 44°
-      let k = f / view.d; // pixel per metro
+      // Come una telecamera col brandeggio, zooma da sola sulla nave (fino a 8×).
+      zoom = Math.min(8, Math.max(1, (W * 0.3) / (P.L * f / view.d)));
+      let k = (f * zoom) / view.d; // pixel per metro
       const minPx = 10 * dpr;
       if (P.L * k < minPx) k = minPx / P.L; // lontana: almeno un puntino che si vede
       const cx = W / 2 + Math.sin(t * 0.37) * W * 0.03;
-      const wy = hy + Math.max(2 * dpr, f * 3 / view.d); // più vicina = più in basso sotto l'orizzonte
+      const wy = hy + Math.max(2 * dpr, f * zoom * 3 / view.d); // più vicina = più in basso sotto l'orizzonte
       const bob = Math.sin(t * 1.1) * 0.25 * k, pitch = 2.5 * Math.sin(t * 0.9 + 1) * D2R;
       c.save();
       c.translate(cx, wy + bob); c.rotate(pitch);
@@ -240,7 +242,7 @@ export function startDemoCam(box, get) {
     c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(8 * dpr, 8 * dpr, c.measureText('DEMO').width + 14 * dpr, fs + 8 * dpr);
     c.fillStyle = '#ffd23c'; c.fillText('DEMO', 15 * dpr, 8 * dpr + fs);
     const info = view
-      ? `${tg?.name || 'nave'} · ${(view.d / NM).toFixed(2).replace('.', ',')} NM · vista: ${aspectName(view.th)}`
+      ? `${tg?.name || 'nave'} · ${(view.d / NM).toFixed(2).replace('.', ',')} NM · vista: ${aspectName(view.th)}${zoom > 1.2 ? ` · zoom ${zoom.toFixed(1).replace('.', ',')}×` : ''}`
       : 'in attesa della posizione…';
     const iw = c.measureText(info).width + 14 * dpr;
     c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(8 * dpr, H - fs - 16 * dpr, iw, fs + 8 * dpr);

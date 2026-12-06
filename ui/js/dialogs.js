@@ -39,6 +39,17 @@ export function notice(title, html, cls = '') {
   (d, close) => { d.firstElementChild.classList.add(...cls.split(' ').filter(Boolean)); d.addEventListener('click', (e) => { if (e.target.closest('[data-v]')) close(true); }); });
 }
 
+/** Come `notice`, con altri tasti prima di OK (`actions` = [[valore, testo], ...]): il valore del
+ *  tasto premuto, o null con OK. */
+export function noticeActions(title, html, actions) {
+  return dialog(`<div class="dlg-title">${esc(title)}</div><div class="dlg-body">${html}</div>
+    <div class="dlg-btns">${actions.map(([, l], i) => `<button class="set-btn" data-i="${i}">${esc(l)}</button>`).join('')}<button class="set-btn primary" data-v="1">OK</button></div>`,
+  (d, close) => d.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-i],[data-v]');
+    if (b) close(b.dataset.i != null ? actions[+b.dataset.i][0] : null);
+  }));
+}
+
 /** Scelta fra più voci (`items` = [[valore, testo], ...]): il valore scelto, o null se annullata. */
 export function choose(title, items, cancel = 'Annulla') {
   return dialog(`<div class="dlg-title">${esc(title)}</div>
