@@ -33,6 +33,8 @@ jobs:
         with:
           name: navigate-core-arm64
           path: dist/*
+          # serve solo al passo "pubblica": con il repository privato lo spazio degli artifact si paga
+          retention-days: 1
 
   pubblica:
     needs: arm64

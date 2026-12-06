@@ -9,6 +9,9 @@
 #                                             da chiavetta (serve anche il .sha256 accanto)
 #   sudo navigate-aggiorna.sh --controlla     dice solo se c'è una versione nuova
 #   sudo navigate-aggiorna.sh --indietro      torna alla versione di prima
+#   sudo navigate-aggiorna.sh --chiave        salva la chiave GitHub (token di sola lettura) per
+#                                             scaricare da un repository privato; --chiave togli
+#                                             la cancella
 #   sudo navigate-aggiorna.sh --avvio         (lo usa systemd all'accensione: vedi sotto)
 #   navigate-aggiorna.sh --richiesta FILE     (lo usa systemd quando si tocca un pulsante in
 #                                             Setup → Sistema: riga "<azione> [ramo]")
@@ -31,6 +34,9 @@ ATTESA="${NAVIGATE_ATTESA:-60}"
 STATO="$APP/stato.json"
 PROVA="$APP/in-prova"         # c'è solo mentre si prova una versione nuova
 TENERE=3                      # versioni vecchie da tenere
+# Chiave di sola lettura per il repository privato (token GitHub "fine-grained", permesso
+# Contents: read). Senza chiave si scarica come da repository pubblico.
+CHIAVE="${NAVIGATE_CHIAVE:-/etc/navigate/github-token}"
 
 die() { stato errore "$*"; echo "ERRORE: $*" >&2; exit 1; }
 say() { echo "==> $*"; }
@@ -153,8 +159,9 @@ while [ $# -gt 0 ]; do
     --controlla) AZIONE=controlla ;;
     --indietro) AZIONE=indietro ;;
     --avvio) AZIONE=avvio ;;
+    --chiave) AZIONE=chiave; [ "${2:-}" = togli ] && { AZIONE=chiave-togli; shift; } ;;
     --prepara) AZIONE=prepara ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "Opzione sconosciuta: $1" >&2; exit 2 ;;
   esac
   shift
@@ -171,6 +178,46 @@ if [ "$AZIONE" = avvio ]; then
     rm -f "$PROVA"; sync -f "$APP"
   fi
   exit 0
+fi
+
+# --- Chiave GitHub (repository privato) -----------------------------------------------------
+TOKEN="$(cat "$CHIAVE" 2>/dev/null | tr -d ' \r\n' || true)"
+# scarica <nome file> <destinazione>: dal rilascio $TAG, con la chiave se c'è
+scarica() {
+  local nome="$1" dest="$2" tempo="$3"
+  if [ -z "$TOKEN" ]; then
+    curl -fsSL --retry 3 --max-time "$tempo" -o "$dest" "https://github.com/$REPO_GH/releases/download/$TAG/$nome"
+    return
+  fi
+  # Repository privato: si cerca il file nel rilascio e lo si scarica dall'API con la chiave
+  # (curl non passa la chiave al server dei file dopo il rinvio: il link è già firmato).
+  if [ -z "${RILASCIO:-}" ]; then
+    RILASCIO="$(curl -fsSL --retry 3 --max-time 30 -H "Authorization: Bearer $TOKEN" \
+      -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO_GH/releases/tags/$TAG")" || return 1
+  fi
+  local id; id="$(printf '%s' "$RILASCIO" | python3 -c 'import json,sys
+n=sys.argv[1]
+print(next((str(a["id"]) for a in json.load(sys.stdin).get("assets",[]) if a.get("name")==n),""))' "$nome")"
+  [ -n "$id" ] || return 1
+  curl -fsSL --retry 3 --max-time "$tempo" -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
+    -o "$dest" "https://api.github.com/repos/$REPO_GH/releases/assets/$id"
+}
+prova_chiave() { # 0 = la chiave legge il repository
+  curl -fsS --max-time 20 -o /dev/null -H "Authorization: Bearer $1" \
+    -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO_GH"
+}
+if [ "$AZIONE" = chiave-togli ]; then
+  rm -f "$CHIAVE"; echo "Chiave GitHub cancellata: si scarica come da repository pubblico."; exit 0
+fi
+if [ "$AZIONE" = chiave ]; then
+  if [ -t 0 ]; then read -r -s -p "Incolla la chiave GitHub (non si vede mentre scrivi) e premi Invio: " nuova; echo
+  else read -r nuova || true; fi
+  nuova="$(printf '%s' "${nuova:-}" | tr -d ' \r\n')"
+  [ -n "$nuova" ] || { echo "Nessuna chiave incollata." >&2; exit 1; }
+  prova_chiave "$nuova" || { echo "Questa chiave non legge $REPO_GH (sbagliata, scaduta o senza permesso Contents: read). Non salvata." >&2; exit 1; }
+  mkdir -p "$(dirname "$CHIAVE")"
+  ( umask 077; printf '%s\n' "$nuova" > "$CHIAVE.tmp" ) && mv -f "$CHIAVE.tmp" "$CHIAVE" && chmod 600 "$CHIAVE"
+  echo "Chiave salvata in $CHIAVE e provata: legge $REPO_GH."; exit 0
 fi
 
 prepara
@@ -191,11 +238,17 @@ if [ "$SORGENTE" = file ]; then
   cp "$FILE" "$DL/navigate-core-arm64.tar.gz"
   cp "$FILE.sha256" "$DL/navigate-core-arm64.tar.gz.sha256"
 else
-  URL="https://github.com/$REPO_GH/releases/download/$TAG"
   stato scarico "Scarico la versione da $TAG"
-  say "Scarico da $URL"
-  curl -fsSL --retry 3 --max-time 30 -o "$DL/navigate-core-arm64.tar.gz.sha256" "$URL/navigate-core-arm64.tar.gz.sha256" \
-    || die "Non riesco a scaricare $TAG da GitHub (manca Internet, o quella versione non esiste)."
+  say "Scarico $TAG da $REPO_GH$([ -n "$TOKEN" ] && echo ' (con la chiave)')"
+  if ! scarica navigate-core-arm64.tar.gz.sha256 "$DL/navigate-core-arm64.tar.gz.sha256" 30; then
+    if [ -n "$TOKEN" ] && curl -fsS --max-time 10 -o /dev/null https://api.github.com/ 2>/dev/null && ! prova_chiave "$TOKEN"; then
+      die "La chiave GitHub non funziona più (scaduta o cancellata): rimettila con  sudo navigate-aggiorna --chiave"
+    fi
+    if [ -z "$TOKEN" ] && curl -fsS --max-time 10 -o /dev/null https://github.com/ 2>/dev/null; then
+      die "Non riesco a scaricare $TAG: se il repository è diventato privato serve la chiave (sudo navigate-aggiorna --chiave), altrimenti quella versione non esiste."
+    fi
+    die "Non riesco a scaricare $TAG da GitHub (manca Internet, o quella versione non esiste)."
+  fi
   if [ "$AZIONE" = controlla ]; then
     # Il pacchetto non si scarica: basta confrontare con quello installato.
     if [ -f "$APP/attuale/.sha256" ] && [ "$(cut -d' ' -f1 "$APP/attuale/.sha256")" = "$(cut -d' ' -f1 "$DL/navigate-core-arm64.tar.gz.sha256")" ]; then
@@ -205,8 +258,7 @@ else
     fi
     rm -rf "$DL"; exit 0
   fi
-  curl -fSL --retry 3 --max-time 600 -o "$DL/navigate-core-arm64.tar.gz" "$URL/navigate-core-arm64.tar.gz" \
-    || die "Download interrotto."
+  scarica navigate-core-arm64.tar.gz "$DL/navigate-core-arm64.tar.gz" 600 || die "Download interrotto."
 fi
 ( cd "$DL" && sha256sum -c --quiet navigate-core-arm64.tar.gz.sha256 ) || die "Il pacchetto è rovinato (controllo sha256 sbagliato)."
 
