@@ -28,7 +28,6 @@ use crate::bus::{Bus, Source};
 use crate::config::{Config, SourceKind};
 use crate::lora::node::Node;
 use crate::sources::{Input, MODEM_IDS, modem_attach, modem_input, read_lines, run_modem};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const NAME: &str = "gps-usb";
 const PRIORITY: u8 = 5;
@@ -70,9 +69,10 @@ impl Want {
     }
 }
 
-/// La Heltec accesa è una V4 col suo GPS (`heltec.gps` non `false`).
+/// La Heltec accesa (dal Setup o, senza scelta, da core.toml) è una V4 col suo GPS.
 fn heltec_has_gps(hw: &Value) -> bool {
-    hw["heltec"]["enabled"].as_bool() == Some(true) && hw["heltec"]["gps"].as_bool() != Some(false)
+    let toml = HELTEC_TOML.lock().unwrap().as_ref().map(|(d, _)| d.clone());
+    HWant::from(hw, toml.as_deref()).enabled && hw["heltec"]["gps"].as_bool() != Some(false)
 }
 
 /// Cosa sta facendo il GPS USB, per la pagina del Setup.
@@ -86,10 +86,10 @@ struct Phase {
 
 static PHASE: Mutex<Option<Phase>> = Mutex::new(None);
 static HELTEC: Mutex<Option<Arc<Input>>> = Mutex::new(None);
-/// La Heltec è già in core.toml: il Setup la mostra ma non la comanda.
-static HELTEC_TOML: AtomicBool = AtomicBool::new(false);
+/// Heltec scritta in core.toml (porta, priorità): vale finché il Setup non dice la sua.
+static HELTEC_TOML: Mutex<Option<(String, u8)>> = Mutex::new(None);
 pub const HELTEC_NAME: &str = "heltec";
-/// Dopo il GPS USB: se ci sono tutti e due, la posizione la dà il GPS USB.
+/// Dopo il GPS USB (che però con la Heltec V4 resta spento: la posizione è la sua).
 const HELTEC_PRIORITY: u8 = 6;
 
 /// `{ "heltec": { "enabled": true, "device": "auto" | "/dev/serial/by-id/…" } }`
@@ -100,8 +100,17 @@ struct HWant {
 }
 
 impl HWant {
-    fn from(hw: &Value) -> HWant {
+    fn from(hw: &Value, toml: Option<&str>) -> HWant {
         let h = &hw["heltec"];
+        // Senza scelta nel Setup vale core.toml (installazioni di prima della Configurazione).
+        if h["enabled"].is_null()
+            && let Some(dev) = toml
+        {
+            return HWant {
+                enabled: true,
+                device: dev.to_string(),
+            };
+        }
         let device = h["device"].as_str().unwrap_or("auto").trim();
         HWant {
             enabled: h["enabled"].as_bool() == Some(true),
@@ -113,11 +122,17 @@ impl HWant {
         }
     }
     fn now() -> HWant {
-        HWant::from(&crate::setup::section("hardware"))
+        let toml = HELTEC_TOML.lock().unwrap().as_ref().map(|(d, _)| d.clone());
+        HWant::from(&crate::setup::section("hardware"), toml.as_deref())
     }
 }
 
-/// La sorgente è la Heltec del Setup (non quella di core.toml).
+/// Giroscopio: i suoi dati si usano, salvo un "No" esplicito nel Setup.
+pub fn gyro_allowed() -> bool {
+    crate::setup::section("hardware")["gyro"]["enabled"].as_bool() != Some(false)
+}
+
+/// La sorgente è la Heltec del Setup.
 pub fn is_setup_heltec(i: &Arc<Input>) -> bool {
     HELTEC
         .lock()
@@ -139,17 +154,21 @@ async fn heltec_changed(want: &HWant) {
     }
 }
 
-/// Heltec dal Setup: solo se core.toml non ne ha già una (una sola Heltec guida la radio).
-pub fn spawn_heltec(bus: Arc<Bus>, node: &Arc<Mutex<Node>>, cfg: &Config) -> Option<Arc<Input>> {
-    if cfg
+/// Heltec comandata dal Setup. Una Heltec scritta in core.toml non parte da sé: diventa la
+/// scelta di partenza di questa (porta e priorità), così il Setup può sempre accenderla o spegnerla.
+pub fn spawn_heltec(bus: Arc<Bus>, node: &Arc<Mutex<Node>>, cfg: &Config) -> Arc<Input> {
+    let mut priority = HELTEC_PRIORITY;
+    if let Some(s) = cfg
         .sources
         .iter()
-        .any(|s| matches!(s.kind, SourceKind::Modem { .. }))
+        .find(|s| matches!(s.kind, SourceKind::Modem { .. }))
     {
-        HELTEC_TOML.store(true, Ordering::Relaxed);
-        return None;
+        if let SourceKind::Modem { device } = &s.kind {
+            *HELTEC_TOML.lock().unwrap() = Some((device.clone(), s.priority));
+        }
+        priority = s.priority.max(1);
     }
-    let (input, mut queue) = modem_input(bus, node, HELTEC_NAME, HELTEC_PRIORITY);
+    let (input, mut queue) = modem_input(bus, node, HELTEC_NAME, priority);
     *HELTEC.lock().unwrap() = Some(input.clone());
     let task = input.clone();
     tokio::spawn(async move {
@@ -171,7 +190,7 @@ pub fn spawn_heltec(bus: Arc<Bus>, node: &Arc<Mutex<Node>>, cfg: &Config) -> Opt
             task.set_connected(false, None);
         }
     });
-    Some(input)
+    input
 }
 static INPUT: Mutex<Option<Arc<Input>>> = Mutex::new(None);
 static USED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -439,7 +458,7 @@ async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
     let mut heltec = json!({
         "enabled": hw_want.enabled,
         "device": hw_want.device,
-        "inConfigFile": HELTEC_TOML.load(Ordering::Relaxed),
+        "inConfigFile": false,
     });
     if let Some(v) = HELTEC.lock().unwrap().as_ref().map(|i| i.view()) {
         heltec["connected"] = v.connected.into();
@@ -541,14 +560,15 @@ mod tests {
 
     #[test]
     fn heltec_want() {
-        assert_eq!(
-            HWant::from(&json!({})),
-            HWant {
-                enabled: false,
-                device: "auto".into()
-            }
+        let off = HWant {
+            enabled: false,
+            device: "auto".into(),
+        };
+        assert_eq!(HWant::from(&json!({}), None), off);
+        let w = HWant::from(
+            &json!({ "heltec": { "enabled": true, "device": "/dev/x" } }),
+            None,
         );
-        let w = HWant::from(&json!({ "heltec": { "enabled": true, "device": "/dev/x" } }));
         assert_eq!(
             w,
             HWant {
@@ -556,6 +576,9 @@ mod tests {
                 device: "/dev/x".into()
             }
         );
+        // Heltec in core.toml: accesa finché il Setup non sceglie, poi decide il Setup
+        assert!(HWant::from(&json!({}), Some("auto")).enabled);
+        assert!(!HWant::from(&json!({ "heltec": { "enabled": false } }), Some("auto")).enabled);
     }
 
     #[test]

@@ -12,8 +12,8 @@ export function defaultHardware() {
   return {
     computer: { os: '' },
     gps: { enabled: false, device: 'auto', baud: 0 },
-    heltec: { enabled: false, device: 'auto', gps: true },
-    gyro: { enabled: false, kind: 'wireless' },
+    heltec: { device: 'auto' },
+    gyro: { kind: 'wireless' },
   };
 }
 
@@ -84,7 +84,15 @@ export function initHardware(io) {
 
   // ---------- Stato di ogni voce: [livello, testo] ----------
   // livello: off (non c'è), good, warn, bad, info
-  const heltecGps = () => hw.heltec.enabled && hw.heltec.gps !== false;
+  // Senza una scelta salvata vale com'è adesso a bordo: la Heltec come la usa il core (anche
+  // dal file di configurazione), il giroscopio se manda dati. Non si salva finché non si sceglie.
+  const on = (k) => {
+    if (typeof hw[k].enabled === 'boolean') return hw[k].enabled;
+    if (k === 'heltec') return !!st?.heltec?.enabled;
+    if (k === 'gyro') return !!vals['sys.imu.calibration']?.fresh;
+    return false;
+  };
+  const heltecGps = () => on('heltec');
 
   function computerState() {
     const c = st?.computer;
@@ -96,7 +104,7 @@ export function initHardware(io) {
     if (!hw.gps.enabled) return ['off', 'non c\'è'];
     const g = st?.gps;
     if (!g) return ['warn', 'il core non risponde'];
-    if (!g.enabled) return ['warn', 'da salvare'];
+    if (!g.enabled) return ['warn', 'salvataggio…'];
     if (g.state === 'connected') {
       const age = g.lastAgeMs == null ? 99 : g.lastAgeMs / 1000;
       return age < 5 ? ['good', 'funziona'] : ['warn', 'collegato, senza dati'];
@@ -106,20 +114,18 @@ export function initHardware(io) {
   }
   function heltecState() {
     const h = st?.heltec;
-    if (h?.inConfigFile) {
-      if (h.connected == null) return ['info', 'nel file di configurazione'];
-    } else if (!hw.heltec.enabled) return ['off', 'non c\'è'];
+    if (!on('heltec')) return ['off', 'non c\'è'];
     if (!h) return ['warn', 'il core non risponde'];
-    if (!h.inConfigFile && !h.enabled) return ['warn', 'da salvare'];
+    if (!h.enabled) return ['warn', 'salvataggio…'];
     const age = h.lastAgeMs == null ? 99 : h.lastAgeMs / 1000;
     if (h.connected && age < 10) return ['good', 'funziona'];
     if (h.connected) return ['warn', 'collegata, senza dati'];
     return ['bad', h.error ? 'non collegata' : 'non trovata'];
   }
   function gyroState() {
-    if (!hw.gyro.enabled) return ['off', 'non c\'è'];
+    if (!on('gyro')) return ['off', 'non c\'è'];
     if (hw.gyro.kind === 'ethernet') return ['info', 'via cavo: in preparazione'];
-    if (!hw.heltec.enabled && !st?.heltec?.inConfigFile) return ['bad', 'serve la Heltec'];
+    if (hw.gyro.kind !== 'ethernet' && !on('heltec')) return ['bad', 'serve la Heltec'];
     const v = vals['sys.imu.calibration'];
     if (v?.fresh) return ['good', `funziona · taratura ${v.value}/3`];
     return ['warn', 'nessun dato dal giroscopio'];
@@ -186,16 +192,9 @@ export function initHardware(io) {
   }
 
   function heltecBody() {
-    const h = hw.heltec;
-    if (st?.heltec?.inConfigFile) {
-      return `<p class="muted-s">La Heltec è impostata nel file di configurazione del Raspberry (core.toml): si comanda da lì e qui si vede solo lo stato.</p>
-        <div data-detail="heltec"></div>
-        <div class="hw-row"><button class="set-btn" data-goto="lora">Impostazioni LoRa</button></div>`;
-    }
     return `<div class="hw-row">
-        <div class="su-field"><span>Modello</span><div class="hw-seg">
-          <button class="${h.gps !== false ? 'on' : ''}" data-heltec-gps="1">V4 con GPS</button><button class="${h.gps === false ? 'on' : ''}" data-heltec-gps="0">V2 senza GPS</button></div></div>
-        <label class="su-field"><span>Porta</span><select class="set-select" id="hw-heltec-dev">${portOptions(h.device, (p) => /Espressif|CP210/.test(p.path))}</select></label>
+        <div class="hw-code"><span>Modello</span><b style="font-family:inherit;letter-spacing:0;font-size:18px">Heltec WiFi LoRa 32 V4 con GPS</b></div>
+        <label class="su-field"><span>Porta</span><select class="set-select" id="hw-heltec-dev">${portOptions(hw.heltec.device, (p) => /Espressif|CP210/.test(p.path))}</select></label>
       </div>
       <div data-detail="heltec"></div>
       <div class="hw-row"><button class="set-btn" data-goto="lora">Impostazioni LoRa</button></div>`;
@@ -204,12 +203,12 @@ export function initHardware(io) {
   function gyroBody() {
     const g = hw.gyro;
     return `<div class="hw-row">
-        <div class="su-field"><span>Collegamento</span><div class="hw-seg">
-          <button class="${g.kind !== 'ethernet' ? 'on' : ''}" data-gyro-kind="wireless">Senza fili (ESP32 + Heltec)</button><button class="${g.kind === 'ethernet' ? 'on' : ''}" data-gyro-kind="ethernet">Via cavo Ethernet (Waveshare)</button></div></div>
+        <div class="su-field"><span>Modello</span><div class="hw-seg">
+          <button class="${g.kind !== 'ethernet' ? 'on' : ''}" data-gyro-kind="wireless">ESP32-S3 + GY-BNO08X (senza fili)</button><button class="${g.kind === 'ethernet' ? 'on' : ''}" data-gyro-kind="ethernet">ESP32-S3-ETH (cavo Ethernet)</button></div></div>
       </div>
       <p class="muted-s">${g.kind === 'ethernet'
-    ? 'Il giroscopio sulla scheda Waveshare via cavo di rete è in preparazione.'
-    : 'Il giroscopio (ESP32 con BNO08x) manda prua, sbandamento e beccheggio alla Heltec senza fili: si associa e si monta dalla pagina Giroscopio.'}</p>
+    ? 'Il giroscopio su ESP32-S3-ETH collegato col cavo di rete è in preparazione.'
+    : 'ESP32-S3 con sensore GY-BNO08X: manda prua, sbandamento e beccheggio alla Heltec senza fili. Si associa e si monta dalla pagina Giroscopio.'}</p>
       <div class="hw-row"><button class="set-btn" data-goto="gyro">Impostazioni giroscopio</button></div>`;
   }
 
@@ -223,22 +222,21 @@ export function initHardware(io) {
     if (!root) return;
     load();
     const hgps = heltecGps();
-    const hfile = !!st?.heltec?.inConfigFile;
     root.querySelector('#hw-body').innerHTML = `
       <p class="muted su-note">Dall'alto in basso, in ordine di importanza, quello che può esserci a bordo. Per ogni voce rispondi "C'è a bordo?": se sì, sotto compaiono lo stato e le impostazioni. Quello che scegli qui, e quello che il core riconosce da solo, si vede anche nella pagina Stato.</p>
       ${strip()}
       ${card('computer', '', 'Computer', 'Il Raspberry o il computer su cui gira Navigate Core', { body: computerBody() })}
       ${card('gps', 1, 'GPS USB', 'Il minimo per navigare senza Internet: posizione, rotta e velocità sulla carta offline, rotte, giornale e allarmi. Va bene qualsiasi GPS USB NMEA 0183 (GPS "a mouse", chiavette u-blox).', {
-    toggle: { on: hw.gps.enabled && !hgps, disabled: hgps, note: hgps ? 'Con la Heltec V4 la posizione arriva dal suo GPS: il GPS USB non serve e resta spento.' : '' },
+    toggle: { on: hw.gps.enabled && !hgps, disabled: hgps, note: hgps ? 'C\'è la Heltec V4: la posizione arriva dal suo GPS, quindi il GPS USB non serve e resta spento.' : '' },
     body: gpsBody(),
   })}
       ${card('internet', 2, 'Internet', 'Telefono, router portatile o router di bordo. In più: previsione meteo (tenuta per quando la rete manca), carte online e aggiornamenti. Non c\'è niente da accendere: si usa da sola quando c\'è.')}
-      ${card('heltec', 3, 'Heltec con LoRa e GPS', 'Radio LoRa per vedere le barche amiche, l\'uomo a mare e i rischi di collisione anche senza AIS. La V4 ha anche il GPS e sostituisce il GPS USB.', {
-    toggle: { on: hw.heltec.enabled || hfile, disabled: hfile },
+      ${card('heltec', 3, 'Heltec V4 con LoRa e GPS', 'Radio LoRa per vedere le barche amiche, l\'uomo a mare e i rischi di collisione anche senza AIS. Ha anche il GPS: con lei il GPS USB non serve.', {
+    toggle: { on: on('heltec') },
     body: heltecBody(),
   })}
       ${card('gyro', 4, 'Giroscopio', 'Prua, sbandamento e beccheggio: la barca sulla carta punta dove punta davvero, anche da ferma.', {
-    toggle: { on: hw.gyro.enabled },
+    toggle: { on: on('gyro') },
     body: gyroBody(),
   })}
       <section class="su-card hw-later">
@@ -271,21 +269,22 @@ export function initHardware(io) {
           : g.state === 'notfound' ? '<p class="muted-s">Controlla che sia collegato; se l\'hai appena attaccato aspetta qualche secondo.</p>' : '';
     }
     const h = st?.heltec, hd = root.querySelector('[data-detail="heltec"]');
-    if (hd) hd.innerHTML = h?.info ? `<p class="muted-s">${esc(h.info)}</p>` : h?.error && (h.enabled || h.inConfigFile) ? `<p class="muted-s">${esc(h.error)}</p>` : '';
+    if (hd) hd.innerHTML = h?.info ? `<p class="muted-s">${esc(h.info)}</p>` : h?.error && h.enabled ? `<p class="muted-s">${esc(h.error)}</p>` : '';
   }
 
   function bind() {
     root.querySelectorAll('[data-yn]').forEach((b) => b.addEventListener('click', () => {
       hw[b.dataset.yn].enabled = b.dataset.v === '1';
-      touch(); render();
+      io.set(hw); render();
+      // Sì e No valgono subito: accendono o spengono davvero l'apparecchio.
+      io.save();
     }));
     root.querySelectorAll('[data-jump]').forEach((b) => b.addEventListener('click', () => {
       root.querySelector(`#hw-${b.dataset.jump}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }));
     root.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => { location.hash = b.dataset.goto; }));
     root.querySelectorAll('[data-ports]').forEach((b) => b.addEventListener('click', async () => { await poll(true); render(); }));
-    root.querySelectorAll('[data-heltec-gps]').forEach((b) => b.addEventListener('click', () => { hw.heltec.gps = b.dataset.heltecGps === '1'; touch(); render(); }));
-    root.querySelectorAll('[data-gyro-kind]').forEach((b) => b.addEventListener('click', () => { hw.gyro.kind = b.dataset.gyroKind; touch(); render(); }));
+        root.querySelectorAll('[data-gyro-kind]').forEach((b) => b.addEventListener('click', () => { hw.gyro.kind = b.dataset.gyroKind; io.set(hw); render(); io.save(); }));
     root.querySelector('#hw-os')?.addEventListener('change', (e) => { hw.computer.os = e.target.value; touch(); });
     root.querySelector('#hw-copy')?.addEventListener('click', async (e) => {
       try { await navigator.clipboard.writeText(st?.computer?.code || ''); e.target.textContent = 'Copiato'; } catch { e.target.textContent = 'Non copiato'; }

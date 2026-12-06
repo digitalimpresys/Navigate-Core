@@ -363,6 +363,7 @@ const hardwarePage = initHardware({
   set: (h) => { hardware = h; },
   dirty: () => markDirty('hardware'),
   api: (method, path, body) => api(method, path, body),
+  save: async () => { await save('hardware', { hardware: clone(hardware) }); hardwarePage.saved(); },
 });
 $('[data-save="hardware"]').addEventListener('click', async () => {
   await save('hardware', { hardware: clone(hardware) });

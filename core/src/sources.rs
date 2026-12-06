@@ -258,6 +258,10 @@ impl Input {
                     if crate::imupair::hold() {
                         return;
                     }
+                    // Setup → Configurazione → Giroscopio "No": i suoi dati non si usano.
+                    if !crate::hardware::gyro_allowed() {
+                        return;
+                    }
                 }
                 self.stats.sentences.fetch_add(1, Ordering::Relaxed);
                 self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
