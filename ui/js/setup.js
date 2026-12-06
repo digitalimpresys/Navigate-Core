@@ -237,7 +237,7 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---------- Pagine ----------
-const PAGES = ['hardware', 'boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'status', 'system', 'licenza', 'account'];
+const PAGES = ['status', 'hardware', 'boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'system', 'licenza', 'account'];
 function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
@@ -245,7 +245,7 @@ function showMain() {
   hardwarePage.render(); fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render(); polarPage.render(); fillPilot(); fillSelector();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
-  showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'hardware');
+  showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'status');
 }
 function showPage(p) {
   $$('#su-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.page === p));
@@ -265,7 +265,7 @@ function showPage(p) {
   if (p === 'hardware') hardwarePage.refresh();
 }
 $$('#su-tabs button').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
-window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'boat'); });
+window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'status'); });
 
 function msg(key, text, kind = '') {
   const el = $(`[data-msg="${key}"]`);
