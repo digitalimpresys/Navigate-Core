@@ -423,9 +423,13 @@ Aggiornato il 2 dicembre 2026. A bordo ci sono due schede, entrambe ESP32 con Et
 | **Waveshare Modbus POE ETH Relay 16CH** ("modbus16relays") | estensione servizi: gli interruttori A1…A16 del pannello. Sorgente `servizi`, `kind = "modbus"` | 16 relè 10 A (NA e NC), nessun ingresso, 2 porte LAN, PoE o 7…36 V | `io.servizi.do1…16` |
 | KinCony KC868-A16 | estensione alternativa, non collegata al core (le sue uscite restano simulate) | 16 uscite, 16 ingressi | — |
 
-La modbus16relays parla Modbus TCP (porta 502, unità 1): il core legge le 16 bobine ogni mezzo
-secondo (funzione 01) e scrive una bobina quando si comanda un relè (funzione 05). Sulla scheda va
-scelto il protocollo "Modbus TCP" nelle impostazioni avanzate. Le uscite A1…A16 nel pannello
+La modbus16relays parla Modbus TCP (porta 502, unità 1): il core legge le 16 bobine ogni
+secondo (funzione 01) e scrive una bobina quando si comanda un relè (funzione 05). Di fabbrica la
+scheda sta a 192.168.1.200, porta 4196, protocollo "None" (pagina web, password vuota). Sulla
+scheda di Gianni (firmware V1.523): IP 192.168.50.11/24, gateway 192.168.50.1, porta 502,
+protocollo "Modbus TCP to RTU", multi-host sì, "Instruction Time out" 256 ms (a 0 la scheda
+trattiene le risposte per secondi). Il core scarta le risposte arrivate in ritardo e considera la
+scheda scollegata solo dopo 20 s senza risposte. Le uscite A1…A16 nel pannello
 diventano vere solo quando il core ha la sorgente `servizi` nel core.toml; prima restano simulate.
 Da verificare sulla scheda vera: se dopo un'interruzione di corrente i relè tornano allo stato di prima.
 
