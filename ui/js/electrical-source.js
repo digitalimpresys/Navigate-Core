@@ -35,7 +35,10 @@ export function savedLights() {
 }
 
 // `isReal(id)`: uscite comandate davvero da una scheda (lo stato arriva dal core, non da qui).
-export function startElectricalMock(onMessage, isReal = () => false) {
+// `realOn(id)`: se l'uscita vera è accesa; `setReal(id, on)`: la comanda. Con questi le luci di
+// navigazione seguono le uscite vere anche fuori dalla dimostrazione, e le combinazioni della Home
+// (setRoles) comandano i fanali veri.
+export function startElectricalMock(onMessage, isReal = () => false, { realOn = () => false, setReal = null } = {}) {
   let state = load();
   let circuits = loadCircuits();
   let t = 0;
@@ -51,6 +54,8 @@ export function startElectricalMock(onMessage, isReal = () => false) {
         v[`elec.circuit.${c.id}.powered`] = false;
         v[`elec.circuit.${c.id}.offline`] = true;
       }
+      const lit = new Set(circuits.filter((c) => c.role && isReal(c.id) && realOn(c.id)).flatMap((c) => ROLES[c.role]?.lights ?? []));
+      for (const id of LIGHT_IDS) v[`lights.nav.${id}`] = lit.has(id);
       return v;
     }
     const live = state.selector !== 'off';
@@ -69,7 +74,7 @@ export function startElectricalMock(onMessage, isReal = () => false) {
       v[`elec.circuit.${c.id}.powered`] = powered;
       v[`elec.circuit.${c.id}.current`] = +amps.toFixed(2);
     }
-    const lit = new Set(circuits.filter((c) => !isReal(c.id) && c.role && state.on[c.id] && live).flatMap((c) => ROLES[c.role]?.lights ?? []));
+    const lit = new Set(circuits.filter((c) => c.role && (isReal(c.id) ? realOn(c.id) : state.on[c.id] && live)).flatMap((c) => ROLES[c.role]?.lights ?? []));
     for (const id of LIGHT_IDS) v[`lights.nav.${id}`] = lit.has(id);
     const sag = total * 0.018;
     v['elec.selector'] = state.selector;
@@ -105,9 +110,12 @@ export function startElectricalMock(onMessage, isReal = () => false) {
     setSelector(sel) { if (!isDemo()) return; state.selector = sel; save(); },
     // Accende/spegne i circuiti che hanno un certo ruolo (es. { nav: true, anchor: false }).
     setRoles(map) {
-      if (!isDemo()) return;
-      for (const c of circuits) if (c.role in map) state.on[c.id] = !!map[c.role];
-      save();
+      for (const c of circuits) {
+        if (!(c.role in map)) continue;
+        if (isReal(c.id)) { if (setReal && realOn(c.id) !== !!map[c.role]) setReal(c.id, !!map[c.role]); }
+        else if (isDemo()) state.on[c.id] = !!map[c.role];
+      }
+      if (isDemo()) save();
     },
   };
 }

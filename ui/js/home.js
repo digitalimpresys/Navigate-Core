@@ -7,6 +7,7 @@ import { initSafety } from './safety.js';
 import { initTheme, onTheme } from './theme.js';
 import { createBoat3D, LIGHTS, MODES } from './boat3d.js';
 import { startElectricalMock } from './electrical-source.js';
+import { createRealIo } from './realio.js';
 import { initDemo } from './demo.js';
 import { startDataSource } from './source.js';
 
@@ -110,7 +111,9 @@ $('#lp-list').innerHTML = LIGHTS.map((l) => `
   </div>`).join('');
 
 // Lo stato delle luci arriva dal quadro elettrico (simulato solo in dimostrazione).
-const panel = startElectricalMock(store.apply);
+// Fanali sulle uscite vere (8DI8DO): le combinazioni li comandano davvero, anche fuori demo.
+const io = createRealIo((v) => store.apply({ type: 'delta', ts: Date.now(), values: v }), () => panel.reload());
+const panel = startElectricalMock(store.apply, io.isReal, { realOn: io.realOn, setReal: io.set });
 // Combinazioni rapide: agiscono sui circuiti del quadro, come gli interruttori.
 const MODE_CIRCUITS = {
   sail: { nav: true, steaming: false, anchor: false },

@@ -66,7 +66,7 @@ let coreSources = new Set(['master']);
 const sourceOf = (id) => boardOfOutput(id, cachedSetup()?.arch || DEFAULT_ARCH)?.source ?? null;
 const isReal = (id) => LIVE && coreSources.has(sourceOf(id));
 let selCore = null, selBusy = false, selErr = null; // selettore batterie vero (sotto)
-const panel = startElectricalMock(store.apply, isReal);
+const panel = startElectricalMock(store.apply, isReal, { realOn: (id) => g(`elec.circuit.${id}.on`) === true, setReal });
 const outErr = new Map(); // uscita → [messaggio, scadenza]
 
 // Stato vero delle schede, letto ogni secondo.
