@@ -83,6 +83,11 @@ pub fn io_board(name: &str) -> Option<Arc<Input>> {
         .cloned()
 }
 
+/// Scheda I/O comandata dal Setup (hardware.rs): la si registra una volta, anche spenta.
+pub(crate) fn register_io_board(input: Arc<Input>) {
+    IO_BOARDS.lock().unwrap().push(input);
+}
+
 pub fn io_boards() -> Vec<Arc<Input>> {
     IO_BOARDS.lock().unwrap().clone()
 }
@@ -357,7 +362,13 @@ impl Input {
 
     /// Messaggio NMEA 2000 completo: decodifica e pubblicazione sul bus.
     pub fn n2k_message(&self, pgn: u32, data: &[u8]) {
+        crate::hardware::n2k_seen();
         if self.demo_muted() {
+            self.count_only();
+            return;
+        }
+        // Setup → Configurazione → NMEA 2000 "No": la rete della barca non si usa.
+        if !crate::hardware::n2k_allowed() {
             self.count_only();
             return;
         }
@@ -851,7 +862,7 @@ async fn run_tcp(input: Arc<Input>, addr: String) {
 }
 
 /// Scheda I/O via TCP. Per ora solo lettura: il core non comanda ancora le uscite.
-async fn run_io(input: Arc<Input>, addr: String) {
+pub(crate) async fn run_io(input: Arc<Input>, addr: String) {
     loop {
         match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&addr)).await {
             Ok(Ok(stream)) => {

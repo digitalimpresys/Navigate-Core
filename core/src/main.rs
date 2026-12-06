@@ -217,6 +217,7 @@ async fn main() {
         .sources
         .iter()
         .filter(|s| !matches!(s.kind, config::SourceKind::Modem { .. }))
+        .filter(|s| !hardware::is_setup_board(s))
     {
         info!(
             "sorgente {}: {} (priorità {})",
@@ -229,6 +230,7 @@ async fn main() {
     // GPS USB scelto dal Setup (livello 1 delle configurazioni): lavora solo se acceso lì.
     inputs.push(hardware::spawn(bus.clone(), &cfg));
     inputs.push(hardware::spawn_heltec(bus.clone(), &node, &cfg));
+    inputs.extend(hardware::spawn_boards(bus.clone(), &cfg));
     // Barca simulata: sempre pronta, si muove solo in modalità dimostrazione.
     // Senza codice di attivazione valido si parte (e si resta) in dimostrazione.
     demo::init(

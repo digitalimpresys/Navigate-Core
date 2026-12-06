@@ -141,6 +141,202 @@ pub fn is_setup_heltec(i: &Arc<Input>) -> bool {
         .is_some_and(|h| Arc::ptr_eq(h, i))
 }
 
+// ---------- Schede via cavo di rete: 8DI8DO (master) e modbus16relays (servizi) ----------
+
+/// Una scheda via Ethernet comandata dal Setup. Il nome è quello che pannello e uscite cercano.
+struct Board {
+    key: &'static str,
+    name: &'static str,
+    modbus: bool,
+    port: u16,
+    ip: &'static str,
+}
+
+const BOARDS: [Board; 2] = [
+    Board {
+        key: "board8",
+        name: "master",
+        modbus: false,
+        port: 4210,
+        ip: "192.168.50.10",
+    },
+    Board {
+        key: "relays16",
+        name: "servizi",
+        modbus: true,
+        port: 502,
+        ip: "192.168.50.11",
+    },
+];
+
+/// Schede scritte in core.toml (indirizzo completo): valgono finché il Setup non sceglie.
+static BOARDS_TOML: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new());
+static BOARD_INPUTS: Mutex<Vec<(&'static str, Arc<Input>)>> = Mutex::new(Vec::new());
+
+#[derive(Clone, Debug, PartialEq)]
+struct BWant {
+    enabled: bool,
+    addr: String,
+}
+
+fn board_want(hw: &Value, b: &Board, toml: Option<&str>) -> BWant {
+    let h = &hw[b.key];
+    if h["enabled"].is_null()
+        && let Some(a) = toml
+    {
+        return BWant {
+            enabled: true,
+            addr: a.to_string(),
+        };
+    }
+    let ip = h["ip"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(b.ip);
+    let addr = if ip.contains(':') {
+        ip.to_string()
+    } else {
+        format!("{ip}:{}", b.port)
+    };
+    BWant {
+        enabled: h["enabled"].as_bool() == Some(true),
+        addr,
+    }
+}
+
+fn board_now(b: &Board) -> BWant {
+    let toml = BOARDS_TOML
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(k, _)| *k == b.key)
+        .map(|(_, a)| a.clone());
+    board_want(&crate::setup::section("hardware"), b, toml.as_deref())
+}
+
+/// La sorgente di core.toml è una delle schede che guida il Setup (allora non parte da sé).
+pub fn is_setup_board(s: &crate::config::SourceCfg) -> bool {
+    BOARDS.iter().any(|b| {
+        b.name == s.name
+            && match &s.kind {
+                SourceKind::Io { .. } => !b.modbus,
+                SourceKind::Modbus { .. } => b.modbus,
+                _ => false,
+            }
+    })
+}
+
+pub fn spawn_boards(bus: Arc<Bus>, cfg: &Config) -> Vec<Arc<Input>> {
+    let mut out = Vec::new();
+    for b in BOARDS.iter() {
+        let mut priority = 3;
+        if let Some(s) = cfg
+            .sources
+            .iter()
+            .find(|s| s.name == b.name && is_setup_board(s))
+        {
+            if let SourceKind::Io { connect } | SourceKind::Modbus { connect } = &s.kind {
+                BOARDS_TOML.lock().unwrap().push((b.key, connect.clone()));
+            }
+            priority = s.priority.max(1);
+        }
+        let label = if b.modbus {
+            "scheda I/O Modbus"
+        } else {
+            "scheda I/O"
+        };
+        let input = Input::new(bus.clone(), Source::new(b.name, priority), label.into());
+        crate::sources::register_io_board(input.clone());
+        BOARD_INPUTS.lock().unwrap().push((b.key, input.clone()));
+        let task = input.clone();
+        let (key, modbus) = (b.key, b.modbus);
+        tokio::spawn(async move {
+            let b = BOARDS.iter().find(|x| x.key == key).unwrap();
+            loop {
+                let want = board_now(b);
+                let changed = async {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        if board_now(b) != want {
+                            return;
+                        }
+                    }
+                };
+                if !want.enabled {
+                    task.set_connected(false, None);
+                    changed.await;
+                    continue;
+                }
+                task.set_device_info(Some(want.addr.clone()));
+                if modbus {
+                    tokio::select! {
+                        _ = crate::modbus::run(task.clone(), want.addr.clone()) => {}
+                        _ = changed => {}
+                    }
+                } else {
+                    tokio::select! {
+                        _ = crate::sources::run_io(task.clone(), want.addr.clone()) => {}
+                        _ = changed => {}
+                    }
+                }
+                task.set_connected(false, None);
+            }
+        });
+        out.push(input);
+    }
+    out
+}
+
+/// Nell'elenco delle sorgenti una scheda del Setup compare solo se c'è a bordo.
+pub fn board_shown(i: &Arc<Input>) -> bool {
+    let key = BOARD_INPUTS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, x)| Arc::ptr_eq(x, i))
+        .map(|(k, _)| *k);
+    match key {
+        Some(k) => BOARDS
+            .iter()
+            .find(|b| b.key == k)
+            .is_some_and(|b| board_now(b).enabled),
+        None => true,
+    }
+}
+
+fn board_status(b: &Board) -> Value {
+    let w = board_now(b);
+    let mut v = json!({ "enabled": w.enabled, "addr": w.addr, "ip": w.addr.split(':').next() });
+    let input = BOARD_INPUTS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(k, _)| *k == b.key)
+        .map(|(_, i)| i.clone());
+    if let Some(i) = input {
+        let s = i.view();
+        v["connected"] = s.connected.into();
+        v["lastAgeMs"] = json!(s.last_age_ms);
+        v["error"] = json!(s.last_error);
+    }
+    v
+}
+
+// ---------- NMEA 2000 ----------
+
+static N2K_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Un messaggio NMEA 2000 è arrivato (anche se poi non si usa).
+pub fn n2k_seen() {
+    N2K_LAST.store(crate::bus::now_ms(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// La rete NMEA 2000 si usa, salvo un "No" esplicito nel Setup.
+pub fn n2k_allowed() -> bool {
+    crate::setup::section("hardware")["n2k"]["enabled"].as_bool() != Some(false)
+}
+
 pub fn heltec_enabled() -> bool {
     HWant::now().enabled
 }
@@ -468,7 +664,20 @@ async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
         heltec["error"] = json!(v.last_error);
         heltec["info"] = json!(v.device_info);
     }
-    let mut out = json!({ "gps": gps, "heltec": heltec, "demo": crate::demo::active(), "computer": computer() });
+    let n2k_last = N2K_LAST.load(std::sync::atomic::Ordering::Relaxed);
+    let n2k = json!({
+        "allowed": n2k_allowed(),
+        "lastAgeMs": (n2k_last > 0).then(|| crate::bus::now_ms().saturating_sub(n2k_last)),
+    });
+    let mut out = json!({
+        "board8": board_status(&BOARDS[0]),
+        "relays16": board_status(&BOARDS[1]),
+        "n2k": n2k,
+        "gps": gps,
+        "heltec": heltec,
+        "demo": crate::demo::active(),
+        "computer": computer(),
+    });
     if q.ports == Some(1) {
         out["ports"] = list_ports()
             .into_iter()
@@ -579,6 +788,34 @@ mod tests {
         // Heltec in core.toml: accesa finché il Setup non sceglie, poi decide il Setup
         assert!(HWant::from(&json!({}), Some("auto")).enabled);
         assert!(!HWant::from(&json!({ "heltec": { "enabled": false } }), Some("auto")).enabled);
+    }
+
+    #[test]
+    fn boards() {
+        let b = &BOARDS[0];
+        assert_eq!(
+            board_want(&json!({}), b, None),
+            BWant {
+                enabled: false,
+                addr: "192.168.50.10:4210".into()
+            }
+        );
+        let t = board_want(&json!({}), b, Some("10.0.0.5:4210"));
+        assert!(t.enabled && t.addr == "10.0.0.5:4210");
+        let s = board_want(
+            &json!({ "board8": { "enabled": true, "ip": "192.168.50.20" } }),
+            b,
+            Some("x"),
+        );
+        assert_eq!(s.addr, "192.168.50.20:4210");
+        assert!(
+            !board_want(
+                &json!({ "relays16": { "enabled": false } }),
+                &BOARDS[1],
+                Some("x")
+            )
+            .enabled
+        );
     }
 
     #[test]

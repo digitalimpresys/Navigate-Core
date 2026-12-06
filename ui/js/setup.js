@@ -96,7 +96,8 @@ async function mockApi(method, path, body) {
     const gps = g.enabled ? { ...g, state: 'connected', port: '/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00', portBaud: 9600, sentences: 1234, errors: 0, lastAgeMs: 400 } : { ...g, state: 'off' };
     const hh = fake.data.hardware?.heltec || {};
     const heltec = { enabled: !!hh.enabled, device: hh.device || 'auto', inConfigFile: false, ...(hh.enabled ? { connected: true, lastAgeMs: 800, info: 'V4 fw 0.3.2 id NAV-5746 radio ok' } : {}) };
-    return { ok: true, status: 200, json: { gps, heltec, demo: !!fake.demo, computer: { kind: 'raspberry', model: 'Raspberry Pi 5 Model B Rev 1.0', code: 'M83D-SXZ7' }, ports: [{ path: '/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00', name: 'u-blox AG - www.u-blox.com u-blox 7 - GPS GNSS Receiver', used: false }, { path: '/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit-if00', name: 'Espressif USB JTAG serial debug unit', used: true }] } };
+    const bd = (k, ip) => { const b = fake.data.hardware?.[k] || {}; return { enabled: !!b.enabled, ip: b.ip || ip, connected: !!b.enabled }; };
+    return { ok: true, status: 200, json: { gps, heltec, board8: bd('board8', '192.168.50.10'), relays16: bd('relays16', '192.168.50.11'), n2k: { allowed: true, lastAgeMs: fake.data.hardware?.board8?.enabled ? 300 : null }, demo: !!fake.demo, computer: { kind: 'raspberry', model: 'Raspberry Pi 5 Model B Rev 1.0', code: 'M83D-SXZ7' }, ports: [{ path: '/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00', name: 'u-blox AG - www.u-blox.com u-blox 7 - GPS GNSS Receiver', used: false }, { path: '/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit-if00', name: 'Espressif USB JTAG serial debug unit', used: true }] } };
   }
   if (path === '/api/v1/info') {
     const on = !!fake.data.hardware?.gps?.enabled;
@@ -363,12 +364,21 @@ const hardwarePage = initHardware({
   set: (h) => { hardware = h; },
   dirty: () => markDirty('hardware'),
   api: (method, path, body) => api(method, path, body),
-  save: async () => { await save('hardware', { hardware: clone(hardware) }); hardwarePage.saved(); },
+  save: () => saveHardware(),
 });
-$('[data-save="hardware"]').addEventListener('click', async () => {
-  await save('hardware', { hardware: clone(hardware) });
+// Il Modbus 16 relè della Configurazione è l'estensione dell'Architettura: si tengono insieme.
+async function saveHardware() {
+  const body = { hardware: clone(hardware) };
+  const r16 = hardware.relays16?.enabled;
+  if (typeof r16 === 'boolean' && r16 !== (arch.extension === 'modbus16relays')) {
+    arch.extension = r16 ? 'modbus16relays' : null;
+    body.arch = { master: '8di8do', extension: arch.extension };
+    renderArch(); renderIo(); renderInputs();
+  }
+  await save('hardware', body);
   hardwarePage.saved();
-});
+}
+$('[data-save="hardware"]').addEventListener('click', () => saveHardware());
 const licenzaPage = initLicenza({ api: (method, path, body) => api(method, path, body) });
 const statusPage = initStatus({ api: (method, path, body) => api(method, path, body) });
 const mapsPage = initMaps({

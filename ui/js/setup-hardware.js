@@ -14,6 +14,9 @@ export function defaultHardware() {
     gps: { enabled: false, device: 'auto', baud: 0 },
     heltec: { device: 'auto' },
     gyro: { kind: 'wireless' },
+    board8: { ip: '192.168.50.10' },
+    relays16: { ip: '192.168.50.11' },
+    n2k: {},
   };
 }
 
@@ -26,6 +29,8 @@ const ICON = {
   n2k: '<path d="M3 12h18"/><circle cx="7" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="17" cy="12" r="2"/><path d="M7 10V6M12 10V6M17 10V6"/>',
   ais: '<path d="M12 3l7 18-7-4-7 4z"/>',
   io: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/>',
+  board8: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="11" r="1.5"/>',
+  relays16: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10v4M10 10v4M14 10v4M18 10v4"/>',
   bt: '<path d="M7 7l10 10-5 4V3l5 4L7 17"/>',
   cam: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/>',
   pilot: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M12 3v7M12 14v7M3 12h7M14 12h7"/>',
@@ -34,14 +39,12 @@ const ic = (k) => `<svg viewBox="0 0 24 24" class="ic">${ICON[k]}</svg>`;
 
 // Le voci che verranno, nell'ordine scelto con Gianni.
 const NEXT = [
-  ['n2k', 'Strumenti NMEA 2000', 'vento, profondità, motore attraverso la 8DI8DO'],
   ['ais', 'AIS', 'le navi intorno'],
-  ['io', 'Schede di ingressi e uscite', '8DI8DO, modbus16relays e pannello elettrico'],
   ['bt', 'Batterie e caricabatterie Bluetooth', 'Victron, BM6, LiTime'],
   ['cam', 'Telecamere e riconoscimento', 'telecamere IP e Hailo'],
   ['pilot', 'Pilota automatico', 'SeaTalk 1'],
 ];
-const SHORT = { n2k: 'NMEA 2000', ais: 'AIS', io: 'Ingressi e uscite', bt: 'Batterie', cam: 'Telecamere', pilot: 'Pilota' };
+const SHORT = { ais: 'AIS', bt: 'Batterie', cam: 'Telecamere', pilot: 'Pilota' };
 
 const fmtPos = (p) => {
   if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return '';
@@ -90,6 +93,8 @@ export function initHardware(io) {
     if (typeof hw[k].enabled === 'boolean') return hw[k].enabled;
     if (k === 'heltec') return !!st?.heltec?.enabled;
     if (k === 'gyro') return !!vals['sys.imu.calibration']?.fresh;
+    if (k === 'board8' || k === 'relays16') return !!st?.[k]?.enabled;
+    if (k === 'n2k') return st?.n2k?.lastAgeMs != null && st.n2k.lastAgeMs < 60000;
     return false;
   };
   const heltecGps = () => on('heltec');
@@ -130,7 +135,22 @@ export function initHardware(io) {
     if (v?.fresh) return ['good', `funziona · taratura ${v.value}/3`];
     return ['warn', 'nessun dato dal giroscopio'];
   }
-  const STATES = { computer: computerState, gps: gpsState, heltec: heltecState, gyro: gyroState };
+  function boardState(k) {
+    if (!on(k)) return ['off', 'non c\'è'];
+    const b = st?.[k];
+    if (!b) return ['warn', 'il core non risponde'];
+    if (!b.enabled) return ['warn', 'salvataggio…'];
+    if (b.connected) return ['good', 'funziona'];
+    return ['bad', 'non risponde'];
+  }
+  function n2kState() {
+    if (!on('n2k')) return ['off', 'non c\'è'];
+    if (!on('board8')) return ['bad', 'serve la 8DI8DO'];
+    const a = st?.n2k?.lastAgeMs;
+    if (a != null && a < 10000) return ['good', 'riceve dati'];
+    return ['warn', 'nessun dato dalla rete'];
+  }
+  const STATES = { computer: computerState, gps: gpsState, heltec: heltecState, gyro: gyroState, board8: () => boardState('board8'), relays16: () => boardState('relays16'), n2k: n2kState };
 
   const MARK = { good: '✓', warn: '●', bad: '✕', info: '…', off: '–' };
   const pill = ([lvl, txt]) => `<span class="hw-pill ${lvl}">${MARK[lvl]} ${esc(txt)}</span>`;
@@ -212,8 +232,25 @@ export function initHardware(io) {
       <div class="hw-row"><button class="set-btn" data-goto="gyro">Impostazioni giroscopio</button></div>`;
   }
 
+  function boardBody(k, port, note) {
+    return `<div class="hw-row">
+        <label class="su-field"><span>Indirizzo IP della scheda</span><input type="text" inputmode="decimal" data-ip="${k}" value="${esc(hw[k].ip || '')}" placeholder="${k === 'board8' ? '192.168.50.10' : '192.168.50.11'}" maxlength="40"></label>
+        <div class="hw-code"><span>Porta</span><b style="font-size:18px">${port}</b></div>
+      </div>
+      <p class="muted-s">${note}</p>
+      <div data-detail="${k}"></div>
+      <div class="hw-row"><button class="set-btn" data-goto="arch">Architettura</button><button class="set-btn" data-goto="io">Ingressi e uscite</button></div>`;
+  }
+
+  function n2kBody() {
+    return `<div class="hw-row">
+        <div class="su-field"><span>Arriva al Raspberry</span><div class="hw-seg"><button class="on">Dalla 8DI8DO (cavo di rete)</button></div></div>
+      </div>
+      <p class="muted-s">La 8DI8DO si collega alla rete NMEA 2000 della barca con il suo ingresso CAN (solo lettura: Navigate non scrive mai sulla rete) e passa i messaggi al Raspberry sul cavo di rete. Arrivano vento, profondità, velocità, motore e quello che gli strumenti mettono in rete.</p>`;
+  }
+
   function strip() {
-    const items = [['computer', 'Computer'], ['gps', 'GPS USB'], ['internet', 'Internet'], ['heltec', 'Heltec'], ['gyro', 'Giroscopio']];
+    const items = [['computer', 'Computer'], ['gps', 'GPS USB'], ['internet', 'Internet'], ['heltec', 'Heltec'], ['gyro', 'Giroscopio'], ['board8', '8DI8DO'], ['relays16', 'Relè 16'], ['n2k', 'NMEA 2000']];
     return `<nav class="hw-strip">${items.map(([k, l]) => `<button class="hw-chip" data-jump="${k}">${ic(k)}<span>${l}</span><i data-dot="${k}" class="hw-dot"></i></button>`).join('')}${NEXT.map(([k]) => `<span class="hw-chip later">${ic(k)}<span>${SHORT[k]}</span></span>`).join('')}</nav>`;
   }
 
@@ -239,9 +276,21 @@ export function initHardware(io) {
     toggle: { on: on('gyro') },
     body: gyroBody(),
   })}
+      ${card('board8', 5, 'Scheda 8DI8DO', 'La scheda base via cavo di rete (Waveshare ESP32-S3-POE-ETH-8DI-8DO): 8 ingressi per allarmi e contatti, 8 uscite e l\'ingresso NMEA 2000 della barca.', {
+    toggle: { on: on('board8') },
+    body: boardBody('board8', 4210, 'Collegala alla presa di rete del Raspberry (direttamente o con uno switch). Sulla presa di rete il Raspberry deve avere l\'indirizzo 192.168.50.1.'),
+  })}
+      ${card('relays16', 6, 'Modbus 16 relè', 'In aggiunta alla 8DI8DO: 16 relè da 10 A per i servizi, gli interruttori A1…A16 del pannello elettrico (Waveshare Modbus POE ETH Relay 16CH).', {
+    toggle: { on: on('relays16') },
+    body: boardBody('relays16', 502, 'Ha due prese di rete: una verso il Raspberry, l\'altra può andare alla 8DI8DO. Nelle sue impostazioni va scelto Modbus TCP, porta 502.'),
+  })}
+      ${card('n2k', 7, 'NMEA 2000', 'La rete degli strumenti della barca: vento, profondità, velocità, motore, AIS se c\'è sulla rete.', {
+    toggle: { on: on('n2k') },
+    body: n2kBody(),
+  })}
       <section class="su-card hw-later">
         <b>In arrivo, in quest'ordine</b>
-        <ol start="5">${NEXT.map(([k, l, d]) => `<li>${ic(k)}<b>${l}</b><span class="muted-s">${d}</span></li>`).join('')}</ol>
+        <ol start="8">${NEXT.map(([k, l, d]) => `<li>${ic(k)}<b>${l}</b><span class="muted-s">${d}</span></li>`).join('')}</ol>
       </section>`;
     bind();
     renderLive();
@@ -268,6 +317,10 @@ export function initHardware(io) {
           : p?.fresh && p.src === 'gps-usb' ? `<p class="hw-pos">📍 ${esc(fmtPos(p.value))}</p>` : '<p class="muted-s">Ancora senza posizione: all\'aperto, o vicino a una finestra, il GPS trova i satelliti in qualche minuto.</p>'}`
           : g.state === 'notfound' ? '<p class="muted-s">Controlla che sia collegato; se l\'hai appena attaccato aspetta qualche secondo.</p>' : '';
     }
+    for (const k of ['board8', 'relays16']) {
+      const el = root.querySelector(`[data-detail="${k}"]`), b = st?.[k];
+      if (el) el.innerHTML = b?.enabled && !b.connected && b.error ? `<p class="muted-s">${esc(b.error)}</p>` : '';
+    }
     const h = st?.heltec, hd = root.querySelector('[data-detail="heltec"]');
     if (hd) hd.innerHTML = h?.info ? `<p class="muted-s">${esc(h.info)}</p>` : h?.error && h.enabled ? `<p class="muted-s">${esc(h.error)}</p>` : '';
   }
@@ -291,6 +344,7 @@ export function initHardware(io) {
     });
     root.querySelector('#hw-gps-dev')?.addEventListener('change', (e) => { hw.gps.device = e.target.value; touch(); });
     root.querySelector('#hw-gps-baud')?.addEventListener('change', (e) => { hw.gps.baud = +e.target.value; touch(); });
+    root.querySelectorAll('[data-ip]').forEach((i) => i.addEventListener('input', () => { hw[i.dataset.ip].ip = i.value.trim(); touch(); }));
     root.querySelector('#hw-heltec-dev')?.addEventListener('change', (e) => { hw.heltec.device = e.target.value; touch(); });
   }
 
