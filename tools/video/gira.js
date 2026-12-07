@@ -9,8 +9,8 @@ const BASE = process.env.BASE || 'http://localhost:8080';
 const OUT = process.env.OUT || 'video';
 const W = +(process.env.W || 1920), H = +(process.env.H || 1080);
 // Pagina più piccola del video (verticale: 720×1280 in un video 1080×1920): impaginazione da
-// schermo stretto, disegnata nitida a 1,5×.
-const VW = +(process.env.VW || W), VH = +(process.env.VH || H), DSF = W / VW;
+// schermo stretto, ingrandita poi da ffmpeg.
+const VW = +(process.env.VW || W), VH = +(process.env.VH || H);
 const LINK = process.env.LINK || 'github.com/digitalimpresys/navigate-core-demo';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -85,10 +85,11 @@ async function open(p, url, ms = 2500, ready = null, until = 0) {
   // un po' di strada fatta prima di girare: la barca è già in giro tra le navi
   await api('PUT', '/api/v1/demo', { timeScale: 30 }, token);
   await sleep(+(process.env.ATTESA || 75) * 1000);
-  await api('PUT', '/api/v1/demo', { timeScale: 5, cams: { bow: true, stern: true } }, token);
+  await api('PUT', '/api/v1/demo', { timeScale: 5, cams: { bow: false, stern: false } }, token);
 
   const b = await chromium.launch();
-  const ctx = await b.newContext({ viewport: { width: VW, height: VH }, deviceScaleFactor: DSF, recordVideo: { dir: OUT, size: { width: W, height: H } } });
+  const ctx = await b.newContext({ viewport: { width: VW, height: VH }, recordVideo: { dir: OUT, size: { width: VW, height: VH } } });
+  // (Playwright registra alla misura della pagina: il verticale 720×1280 si porta a 1080×1920 con ffmpeg)
   await ctx.addInitScript(([tok, title]) => {
     try { localStorage.setItem('nc.lang', 'en'); localStorage.setItem('nc.theme', 'night'); localStorage.setItem('nc.mapUp', 'north'); sessionStorage.setItem('nc.setup.token', tok); } catch {}
     // Velo scuro all'apertura di ogni pagina: copre il primo istante (testi non ancora tradotti,
@@ -160,9 +161,14 @@ async function open(p, url, ms = 2500, ready = null, until = 0) {
   await click(p, '.bt-row >> nth=0');
   await caption(p, 'Every ship nearby, with collision alarms');
   await sleep(3500);
+  // telecamere demo accese solo qui: altrove la finestrella coprirebbe le pagine
+  await api('PUT', '/api/v1/demo', { cams: { bow: true, stern: true } }, token);
   await caption(p, 'Tap a ship: the camera turns to it');
   await click(p, '[data-look]');
   await sleep(6000);
+  await click(p, '[data-pip="close"]');
+  await api('PUT', '/api/v1/demo', { cams: { bow: false, stern: false } }, token);
+  await sleep(800);
 
   // 6. Pannello elettrico
   await open(p, '/panel.html', 2000);

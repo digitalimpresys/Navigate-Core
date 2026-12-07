@@ -38,7 +38,8 @@ jobs:
         run: |
           sudo apt-get install -y -qq ffmpeg >/dev/null
           for f in 16x9 9x16; do
-            ffmpeg -loglevel error -y -i navigate-demo-$f.webm -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -r 30 -movflags +faststart navigate-demo-$f.mp4
+            [ $f = 16x9 ] && S=1920:1080 || S=1080:1920
+            ffmpeg -loglevel error -y -i navigate-demo-$f.webm -vf scale=$S:flags=lanczos -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -r 30 -movflags +faststart navigate-demo-$f.mp4
           done
           ls -la
       - uses: actions/upload-artifact@v4
