@@ -31,6 +31,7 @@ const card = (title, sub, extra = '') => `<!doctype html><html><head><meta chars
     font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:grid;place-items:center;text-align:center}
   .w{animation:in .9s ease-out both} h1{font-size:84px;margin:28px 0 10px;letter-spacing:.01em}
   p{font-size:40px;margin:0 auto;max-width:1400px;color:#a9bfd6;line-height:1.3} .x{margin-top:36px;font-size:34px;color:#3fb8ff;font-weight:700}
+  @media (max-width:900px){h1{font-size:72px} .x{font-size:30px}}
   @keyframes in{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
 </style></head><body><div class="w">${ICON}<h1>${title}</h1><p>${sub}</p>${extra}</div></body></html>`;
 
@@ -176,7 +177,7 @@ async function open(p, url, ms = 2500, ready = null, until = 0) {
   await sleep(1500);
 
   // 8. Chiusura
-  await p.setContent(card('Try the demo', 'On your computer or on a Raspberry Pi 5', `<div class="x">${LINK}</div>`));
+  await p.setContent(card('Try the demo', 'On your computer or on a Raspberry&nbsp;Pi&nbsp;5', `<div class="x">${LINK.replace(/\/([^/]+)$/, '/<wbr><span style="white-space:nowrap">$1</span>')}</div>`));
   await sleep(5000);
 
   const v = await p.video().path();
