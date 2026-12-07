@@ -68,10 +68,12 @@ async function click(p, sel) {
 
 // Apre una pagina dietro il velo, aspetta che sia pronta e tradotta, poi la mostra.
 async function open(p, url, ms = 2500, ready = null, until = 0) {
+  const path = new URL(BASE + url).pathname;
+  await p.evaluate((u) => sessionStorage.setItem('__veilFor', u), path).catch(() => {});
   await p.goto(BASE + url, { waitUntil: 'load' });
   if (ready) await p.waitForFunction(ready, null, { timeout: 20000 }).catch(() => console.log('non pronta', url));
   await sleep(Math.max(ms, until - Date.now()));
-  await p.evaluate(() => { sessionStorage.setItem('__titled', 'done'); const v = document.getElementById('__veil'); if (v) { v.style.opacity = 0; setTimeout(() => v.remove(), 700); } });
+  await p.evaluate(() => { sessionStorage.setItem('__titled', 'done'); sessionStorage.removeItem('__veilFor'); const v = document.getElementById('__veil'); if (v) { v.style.opacity = 0; setTimeout(() => v.remove(), 700); } });
   await sleep(600);
 }
 
@@ -91,14 +93,17 @@ async function open(p, url, ms = 2500, ready = null, until = 0) {
     try { localStorage.setItem('nc.lang', 'en'); localStorage.setItem('nc.theme', 'night'); localStorage.setItem('nc.mapUp', 'north'); sessionStorage.setItem('nc.setup.token', tok); } catch {}
     // Velo scuro all'apertura di ogni pagina: copre il primo istante (testi non ancora tradotti,
     // scena 3D non ancora disegnata); lo toglie il copione con unveil().
-    if (location.protocol.startsWith('http')) {
+    // Solo per le pagine aperte dal copione (open()): se una pagina si ricarica da sola dopo che
+    // il copione l'ha mostrata, niente velo (resterebbe scuro).
+    const home = /index\.html$/.test(location.pathname) && sessionStorage.getItem('__titled') !== 'done';
+    if (location.protocol.startsWith('http') && (home || sessionStorage.getItem('__veilFor') === location.pathname)) {
       const v = document.createElement('div');
       v.id = '__veil';
       v.style.cssText = 'position:fixed;inset:0;z-index:999999;background:#0a1626;transition:opacity .6s;pointer-events:none';
       // sulla Home (la prima pagina) il velo è il cartello d'apertura, mentre la barca 3D si prepara
       // (la pagina può ricaricarsi da sola all'avvio della demo: il cartello resta finché il copione
       // non lo toglie)
-      if (/index\.html$/.test(location.pathname) && sessionStorage.getItem('__titled') !== 'done') {
+      if (home) {
         v.attachShadow({ mode: 'open' }).innerHTML = title; // al riparo dai fogli di stile della pagina
       }
       // appena c'è il body (prima che la pagina si disegni), non solo a DOMContentLoaded
