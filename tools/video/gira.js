@@ -9,8 +9,8 @@ const BASE = process.env.BASE || 'http://localhost:8080';
 const OUT = process.env.OUT || 'video';
 const W = +(process.env.W || 1920), H = +(process.env.H || 1080);
 // Pagina più piccola del video (verticale: 720×1280 in un video 1080×1920): impaginazione da
-// schermo stretto, disegnata nitida a 1,5×.
-const VW = +(process.env.VW || W), VH = +(process.env.VH || H), DSF = W / VW;
+// schermo stretto, ingrandita poi da ffmpeg.
+const VW = +(process.env.VW || W), VH = +(process.env.VH || H);
 const LINK = process.env.LINK || 'github.com/digitalimpresys/navigate-core-demo';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -39,7 +39,7 @@ const card = (title, sub, extra = '') => `<!doctype html><html><head><meta chars
 const TITLE = `<div style="position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#eaf2fb;
   background:radial-gradient(ellipse at top,#16365a,#0a1626 70%);font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif">
   <div>${ICON}<h1 style="font-size:84px;margin:28px 0 10px">Navigate Core</h1>
-  <p style="font-size:40px;margin:0 auto;max-width:90vw;color:#a9bfd6;line-height:1.3">The all-touch onboard system for your boat</p></div></div>`;
+  <p style="font-size:40px;margin:0 auto;max-width:90vw;color:#a9bfd6;line-height:1.3">The all-touch infotainment system and on-board computer for your boat</p></div></div>`;
 
 // Didascalia in basso sopra la pagina.
 async function caption(p, text) {
@@ -85,10 +85,11 @@ async function open(p, url, ms = 2500, ready = null, until = 0) {
   // un po' di strada fatta prima di girare: la barca è già in giro tra le navi
   await api('PUT', '/api/v1/demo', { timeScale: 30 }, token);
   await sleep(+(process.env.ATTESA || 75) * 1000);
-  await api('PUT', '/api/v1/demo', { timeScale: 5, cams: { bow: true, stern: true } }, token);
+  await api('PUT', '/api/v1/demo', { timeScale: 5, cams: { bow: false, stern: false } }, token);
 
   const b = await chromium.launch();
-  const ctx = await b.newContext({ viewport: { width: VW, height: VH }, deviceScaleFactor: DSF, recordVideo: { dir: OUT, size: { width: W, height: H } } });
+  const ctx = await b.newContext({ viewport: { width: VW, height: VH }, recordVideo: { dir: OUT, size: { width: VW, height: VH } } });
+  // (Playwright registra alla misura della pagina: il verticale 720×1280 si porta a 1080×1920 con ffmpeg)
   await ctx.addInitScript(([tok, title]) => {
     try { localStorage.setItem('nc.lang', 'en'); localStorage.setItem('nc.theme', 'night'); localStorage.setItem('nc.mapUp', 'north'); sessionStorage.setItem('nc.setup.token', tok); } catch {}
     // Velo scuro all'apertura di ogni pagina: copre il primo istante (testi non ancora tradotti,
@@ -160,9 +161,14 @@ async function open(p, url, ms = 2500, ready = null, until = 0) {
   await click(p, '.bt-row >> nth=0');
   await caption(p, 'Every ship nearby, with collision alarms');
   await sleep(3500);
+  // telecamere demo accese solo qui: altrove la finestrella coprirebbe le pagine
+  await api('PUT', '/api/v1/demo', { cams: { bow: true, stern: true } }, token);
   await caption(p, 'Tap a ship: the camera turns to it');
   await click(p, '[data-look]');
   await sleep(6000);
+  await click(p, '[data-pip="close"]');
+  await api('PUT', '/api/v1/demo', { cams: { bow: false, stern: false } }, token);
+  await sleep(800);
 
   // 6. Pannello elettrico
   await open(p, '/panel.html', 2000);
