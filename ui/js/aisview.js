@@ -2,7 +2,8 @@
 // diportisti): per parlarci si usa il VHF di bordo, con l'MMSI per una chiamata DSC.
 
 import * as store from './store.js';
-import { keep, LOCALE } from './i18n.js';
+import { keep, LOCALE, t as tr, lang } from './i18n.js';
+const L = (it, en) => (lang === 'en' ? en : it);
 import { lookAt } from './map.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -45,17 +46,17 @@ export function createAisView(root, { onCount } = {}) {
     const { t, d } = cur;
     const rows = [['MMSI', t.mmsi]];
     if (t.callsign) rows.push(['Nominativo', t.callsign]);
-    if (t.kind) rows.push(['Tipo', `${t.kind}${t.cls ? ` · classe ${t.cls}` : ''}`]);
+    if (t.kind) rows.push(['Tipo', `${tr(t.kind)}${t.cls ? ` · ${L('classe', 'class')} ${t.cls}` : ''}`]);
     else if (t.cls) rows.push(['Classe', t.cls]);
     if (Number.isFinite(t.sog)) rows.push(['Velocità', `${nf(t.sog * 1.943844, 1)} kn`]);
     if (Number.isFinite(t.cog) && t.sog > MOVING_MS) rows.push(['Rotta', deg(t.cog)]);
     if (Number.isFinite(t.heading)) rows.push(['Prua', deg(t.heading)]);
-    if (d) rows.push(['Distanza', `${nf(d.nm, 2)} NM · rilevamento ${deg(d.brg)}`]);
+    if (d) rows.push(['Distanza', `${nf(d.nm, 2)} NM · ${L('rilevamento', 'bearing')} ${deg(d.brg)}`]);
     if (t.cpaValid && t.tcpa > 0) {
       rows.push(['CPA', `${nf(t.cpa, 2)} NM (${Math.round(t.cpa * 1852)} m)`]);
       rows.push(['TCPA', t.tcpa < 60 ? `${Math.round(t.tcpa)} s` : `${Math.round(t.tcpa / 60)} min`]);
-    } else rows.push(['CPA', 'si allontana o è ferma']);
-    if (Number.isFinite(t.ageS)) rows.push(['Ultimo dato', t.ageS < 60 ? `${t.ageS} s fa` : `${Math.round(t.ageS / 60)} min fa`]);
+    } else rows.push(['CPA', L('si allontana o è ferma', 'moving away or stopped')]);
+    if (Number.isFinite(t.ageS)) rows.push(['Ultimo dato', t.ageS < 60 ? `${t.ageS} ${L('s fa', 's ago')}` : `${Math.round(t.ageS / 60)} ${L('min fa', 'min ago')}`]);
     detail.innerHTML = `<div class="bt-head">${keep(nameOf(t))}${t.sim ? ' <span class="muted-s">(simulata)</span>' : ''}</div>
       ${t.alarm ? '<p class="tc-alarm"><b>RISCHIO COLLISIONE</b></p>' : ''}
       <table class="tc-table">${rows.map(([k, v]) => `<tr><td>${k}</td><td><b>${keep(String(v))}</b></td></tr>`).join('')}</table>

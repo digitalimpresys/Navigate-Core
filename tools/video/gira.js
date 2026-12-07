@@ -8,6 +8,9 @@ const path = require('path');
 const BASE = process.env.BASE || 'http://localhost:8080';
 const OUT = process.env.OUT || 'video';
 const W = +(process.env.W || 1920), H = +(process.env.H || 1080);
+// Pagina più piccola del video (verticale: 720×1280 in un video 1080×1920): impaginazione da
+// schermo stretto, disegnata nitida a 1,5×.
+const VW = +(process.env.VW || W), VH = +(process.env.VH || H), DSF = W / VW;
 const LINK = process.env.LINK || 'github.com/digitalimpresys/navigate-core-demo';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -38,8 +41,8 @@ async function caption(p, text) {
     if (!el) {
       el = document.createElement('div');
       el.id = '__cap';
-      el.style.cssText = 'position:fixed;left:50%;bottom:120px;transform:translateX(-50%);z-index:99999;max-width:80vw;'
-        + 'padding:18px 34px;border-radius:22px;background:rgba(8,18,32,.86);color:#fff;font:700 40px/1.25 system-ui,sans-serif;'
+      el.style.cssText = 'position:fixed;left:50%;bottom:' + (innerWidth < innerHeight ? 90 : 120) + 'px;transform:translateX(-50%);z-index:99999;max-width:80vw;'
+        + 'padding:18px 34px;border-radius:22px;background:rgba(8,18,32,.86);color:#fff;font:700 ' + (innerWidth < innerHeight ? 32 : 40) + 'px/1.25 system-ui,sans-serif;'
         + 'text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.45);transition:opacity .35s;pointer-events:none';
       document.body.appendChild(el);
     }
@@ -60,10 +63,10 @@ async function click(p, sel) {
   // un po' di strada fatta prima di girare: la barca è già in giro tra le navi
   await api('PUT', '/api/v1/demo', { timeScale: 30 }, token);
   await sleep(+(process.env.ATTESA || 75) * 1000);
-  await api('PUT', '/api/v1/demo', { timeScale: 5 }, token);
+  await api('PUT', '/api/v1/demo', { timeScale: 5, cams: { bow: true, stern: true } }, token);
 
   const b = await chromium.launch();
-  const ctx = await b.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1, recordVideo: { dir: OUT, size: { width: W, height: H } } });
+  const ctx = await b.newContext({ viewport: { width: VW, height: VH }, deviceScaleFactor: DSF, recordVideo: { dir: OUT, size: { width: W, height: H } } });
   await ctx.addInitScript(([tok]) => {
     try { localStorage.setItem('nc.lang', 'en'); localStorage.setItem('nc.theme', 'night'); localStorage.setItem('nc.mapUp', 'north'); sessionStorage.setItem('nc.setup.token', tok); } catch {}
   }, [token]);
@@ -73,20 +76,14 @@ async function click(p, sel) {
   await p.setContent(card('Navigate Core', 'The all-touch onboard system for your boat'));
   await sleep(4000);
 
-  // 2. Home: barca 3D e luci di navigazione
+  // 2. Home: barca 3D e luci di navigazione (fanali come li vedono le altre barche)
   await p.goto(BASE + '/index.html', { waitUntil: 'load' });
-  await sleep(1500);
+  await sleep(3500);
   await caption(p, 'Your boat in 3D, with real navigation lights');
-  await sleep(2500);
-  await click(p, '#mode-seg button[data-mode="sail"]');
-  await sleep(2500);
-  await caption(p, 'Under sail, motoring, at anchor: one tap');
-  await click(p, '#mode-seg button[data-mode="motor"]');
-  await sleep(2500);
-  await click(p, '#mode-seg button[data-mode="anchor"]');
-  await sleep(2500);
-  await click(p, '#mode-seg button[data-mode="sail"]');
-  await sleep(1500);
+  await sleep(3000);
+  await caption(p, 'Seen from every side, as other boats see you');
+  for (const v of ['0', '90', '180', '270']) { await click(p, `.view-btns button[data-view="${v}"]`); await sleep(2000); }
+  await sleep(500);
 
   // 3. Plancia: carta, rotta, AIS
   await p.goto(BASE + '/nav.html', { waitUntil: 'load' });
@@ -139,7 +136,7 @@ async function click(p, sel) {
   await sleep(1500);
   await caption(p, 'Set it up for your own boat and hardware');
   await sleep(2500);
-  await p.mouse.move(W / 2, H / 2);
+  await p.mouse.move(VW / 2, VH / 2);
   for (let i = 0; i < 6; i++) { await p.mouse.wheel(0, 220); await sleep(450); }
   await sleep(1500);
 
@@ -150,6 +147,7 @@ async function click(p, sel) {
   const v = await p.video().path();
   await ctx.close();
   await b.close();
-  fs.renameSync(v, path.join(OUT, 'navigate-demo.webm'));
-  console.log('video', path.join(OUT, 'navigate-demo.webm'));
+  const name = W > H ? 'navigate-demo-16x9.webm' : 'navigate-demo-9x16.webm';
+  fs.renameSync(v, path.join(OUT, name));
+  console.log('video', path.join(OUT, name));
 })();

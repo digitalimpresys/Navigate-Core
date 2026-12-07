@@ -1,7 +1,7 @@
 name: Video della demo
 
 # Gira il video della demo per i social (in inglese) con l'immagine Docker in dimostrazione.
-# Esce in due formati: orizzontale 1920×1080 e verticale 1080×1920 (Reel, TikTok, Storie).
+# Esce in due formati, girati due volte: orizzontale 1920×1080 e verticale 1080×1920 (Reel, TikTok, Storie).
 # I video restano 7 giorni come artifact "video-demo" e vanno anche sul ramo claude/video-demo.
 on:
   workflow_dispatch:
@@ -32,14 +32,14 @@ jobs:
           npm i playwright@1 >/dev/null
           npx playwright install --with-deps chromium >/dev/null
           BASE=http://localhost:8080 OUT=out node gira.js
+          BASE=http://localhost:8080 OUT=out W=1080 H=1920 VW=720 VH=1280 ATTESA=0 node gira.js
       - name: MP4 orizzontale e verticale
         working-directory: tools/video/out
         run: |
           sudo apt-get install -y -qq ffmpeg >/dev/null
-          ffmpeg -loglevel error -y -i navigate-demo.webm -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -r 30 -movflags +faststart navigate-demo-16x9.mp4
-          ffmpeg -loglevel error -y -i navigate-demo.webm -filter_complex \
-            "[0]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30:3,eq=brightness=-0.15[bg];[0]scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2" \
-            -c:v libx264 -preset slow -crf 19 -pix_fmt yuv420p -r 30 -movflags +faststart navigate-demo-9x16.mp4
+          for f in 16x9 9x16; do
+            ffmpeg -loglevel error -y -i navigate-demo-$f.webm -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -r 30 -movflags +faststart navigate-demo-$f.mp4
+          done
           ls -la
       - uses: actions/upload-artifact@v4
         with:
