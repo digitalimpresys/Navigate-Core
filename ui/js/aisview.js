@@ -61,7 +61,7 @@ export function createAisView(root, { onCount } = {}) {
       ${t.alarm ? '<p class="tc-alarm"><b>RISCHIO COLLISIONE</b></p>' : ''}
       <table class="tc-table">${rows.map(([k, v]) => `<tr><td>${k}</td><td><b>${keep(String(v))}</b></td></tr>`).join('')}</table>
       <div class="ais-vhf"><b>Per chiamarla usa il VHF di bordo</b>: canale 16${t.callsign ? `, nominativo ${keep(t.callsign)}` : ''}, oppure chiamata DSC individuale all'MMSI <b>${t.mmsi}</b>.${t.lora ? ' Questa barca ha anche LoRa: puoi scriverle dalla chat LoRa.' : ''}</div>
-      <div class="sp-btns"><button class="set-btn" data-look="${keep(String(t.mmsi))}">📷 Guarda con la telecamera</button></div>`;
+      <div class="sp-btns"><button class="set-btn" data-look="${t.mmsi}">📷 Guarda con la telecamera</button></div>`;
   }
 
   function render() {

@@ -34,6 +34,12 @@ const card = (title, sub, extra = '') => `<!doctype html><html><head><meta chars
   @keyframes in{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
 </style></head><body><div class="w">${ICON}<h1>${title}</h1><p>${sub}</p>${extra}</div></body></html>`;
 
+// Cartello d'apertura dentro il velo della Home (stesse forme del cartello a tutto schermo).
+const TITLE = `<div style="position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#eaf2fb;
+  background:radial-gradient(ellipse at top,#16365a,#0a1626 70%);font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif">
+  <div>${ICON}<h1 style="font-size:84px;margin:28px 0 10px">Navigate Core</h1>
+  <p style="font-size:40px;margin:0 auto;max-width:90vw;color:#a9bfd6;line-height:1.3">The all-touch onboard system for your boat</p></div></div>`;
+
 // Didascalia in basso sopra la pagina.
 async function caption(p, text) {
   await p.evaluate((t) => {
@@ -52,7 +58,20 @@ async function caption(p, text) {
 }
 
 async function click(p, sel) {
-  try { await p.click(sel, { timeout: 3000 }); } catch (e) { console.log('niente', sel); }
+  try { await p.click(sel, { timeout: 3000 }); } catch (e) {
+    // coperto da una finestrella (telecamera, avvisi): il tocco va comunque al tasto
+    const ok = await p.$eval(sel, (el) => { el.click(); return true; }).catch(() => false);
+    if (!ok) console.log('niente', sel);
+  }
+}
+
+// Apre una pagina dietro il velo, aspetta che sia pronta e tradotta, poi la mostra.
+async function open(p, url, ms = 2500, ready = null, until = 0) {
+  await p.goto(BASE + url, { waitUntil: 'load' });
+  if (ready) await p.waitForFunction(ready, null, { timeout: 20000 }).catch(() => console.log('non pronta', url));
+  await sleep(Math.max(ms, until - Date.now()));
+  await p.evaluate(() => { sessionStorage.setItem('__titled', 'done'); const v = document.getElementById('__veil'); if (v) { v.style.opacity = 0; setTimeout(() => v.remove(), 700); } });
+  await sleep(600);
 }
 
 (async () => {
@@ -67,27 +86,48 @@ async function click(p, sel) {
 
   const b = await chromium.launch();
   const ctx = await b.newContext({ viewport: { width: VW, height: VH }, deviceScaleFactor: DSF, recordVideo: { dir: OUT, size: { width: W, height: H } } });
-  await ctx.addInitScript(([tok]) => {
+  await ctx.addInitScript(([tok, title]) => {
     try { localStorage.setItem('nc.lang', 'en'); localStorage.setItem('nc.theme', 'night'); localStorage.setItem('nc.mapUp', 'north'); sessionStorage.setItem('nc.setup.token', tok); } catch {}
-  }, [token]);
+    // Velo scuro all'apertura di ogni pagina: copre il primo istante (testi non ancora tradotti,
+    // scena 3D non ancora disegnata); lo toglie il copione con unveil().
+    if (location.protocol.startsWith('http')) {
+      const v = document.createElement('div');
+      v.id = '__veil';
+      v.style.cssText = 'position:fixed;inset:0;z-index:999999;background:#0a1626;transition:opacity .6s;pointer-events:none';
+      // sulla Home (la prima pagina) il velo è il cartello d'apertura, mentre la barca 3D si prepara
+      // (la pagina può ricaricarsi da sola all'avvio della demo: il cartello resta finché il copione
+      // non lo toglie)
+      if (/index\.html$/.test(location.pathname) && sessionStorage.getItem('__titled') !== 'done') {
+        v.attachShadow({ mode: 'open' }).innerHTML = title; // al riparo dai fogli di stile della pagina
+      }
+      // appena c'è il body (prima che la pagina si disegni), non solo a DOMContentLoaded
+      const mo = new MutationObserver(() => { if (document.body && !v.isConnected) { document.body.appendChild(v); mo.disconnect(); } });
+      mo.observe(document, { childList: true, subtree: true });
+    }
+  }, [token, TITLE]);
   const p = await ctx.newPage();
 
-  // 1. Apertura
-  await p.setContent(card('Navigate Core', 'The all-touch onboard system for your boat'));
-  await sleep(4000);
-
+  // 1. Apertura: il cartello è il velo della Home (vedi sopra), resta almeno 4 secondi
+  const t0 = Date.now();
   // 2. Home: barca 3D e luci di navigazione (fanali come li vedono le altre barche)
-  await p.goto(BASE + '/index.html', { waitUntil: 'load' });
-  await sleep(3500);
+  // pronta quando il saluto è tradotto e la barca 3D è disegnata
+  await open(p, '/index.html', 0, () => /Good|Hello|Welcome/.test(document.getElementById('g-hello')?.textContent || '') && document.querySelector('#boat3d canvas'), t0 + 4500);
   await caption(p, 'Your boat in 3D, with real navigation lights');
-  await sleep(3000);
+  await click(p, '#mode-seg button[data-mode="sail"]');
+  await sleep(3500);
   await caption(p, 'Seen from every side, as other boats see you');
-  for (const v of ['0', '90', '180', '270']) { await click(p, `.view-btns button[data-view="${v}"]`); await sleep(2000); }
+  for (const v of ['90', '180', '-90']) { await click(p, `.view-btns button[data-view="${v}"]`); await sleep(2000); }
+  await caption(p, 'Under engine or at anchor: one tap');
+  await click(p, '.view-btns button[data-view="0"]');
+  await click(p, '#mode-seg button[data-mode="motor"]');
+  await sleep(2500);
+  await click(p, '#mode-seg button[data-mode="anchor"]');
+  await sleep(2500);
+  await click(p, '#mode-seg button[data-mode="sail"]');
   await sleep(500);
 
   // 3. Plancia: carta, rotta, AIS
-  await p.goto(BASE + '/nav.html', { waitUntil: 'load' });
-  await sleep(2500);
+  await open(p, '/nav.html');
   await caption(p, 'Chart, route and AIS traffic, live');
   await sleep(4500);
   await caption(p, 'North up or head up');
@@ -107,23 +147,19 @@ async function click(p, sel) {
   await sleep(4000);
   await click(p, '.lp-dots button[data-p="0"]');
 
-  // 4. Telecamere e collisione
-  await caption(p, '');
-  await click(p, '.dock-btn[data-app="cameras"]');
-  await sleep(1500);
-  await caption(p, 'Cameras point at danger by themselves');
-  await sleep(4500);
-
-  // 5. AIS
+  // 4. AIS e telecamera che si gira verso la nave scelta
   await caption(p, '');
   await click(p, '.dock-btn[data-app="ais"]');
-  await sleep(1500);
+  await sleep(1200);
+  await click(p, '.bt-row >> nth=0');
   await caption(p, 'Every ship nearby, with collision alarms');
-  await sleep(4000);
+  await sleep(3500);
+  await caption(p, 'Tap a ship: the camera turns to it');
+  await click(p, '[data-look]');
+  await sleep(6000);
 
   // 6. Pannello elettrico
-  await p.goto(BASE + '/panel.html', { waitUntil: 'load' });
-  await sleep(1500);
+  await open(p, '/panel.html', 2000);
   await caption(p, 'Your electrical panel on the screen');
   const sw = await p.$$('.circuit[data-id]:not(.free)');
   for (const s of sw.slice(0, 4)) { await s.click().catch(() => {}); await sleep(700); }
@@ -132,8 +168,7 @@ async function click(p, sel) {
   // 7. Setup: configurazione dell'hardware (uscendo dal Setup la sessione si chiude: si rientra)
   const again = await api('POST', '/api/v1/setup/login', { email: 'demo@example.com', password: 'demo1234' });
   await ctx.addInitScript(([tok]) => { try { sessionStorage.setItem('nc.setup.token', tok); } catch {} }, [again.token]);
-  await p.goto(BASE + '/setup.html#hardware', { waitUntil: 'load' });
-  await sleep(1500);
+  await open(p, '/setup.html#hardware', 2500);
   await caption(p, 'Set it up for your own boat and hardware');
   await sleep(2500);
   await p.mouse.move(VW / 2, VH / 2);
