@@ -242,7 +242,7 @@ pub fn spawn_boards(bus: Arc<Bus>, cfg: &Config) -> Vec<Arc<Input>> {
             .iter()
             .find(|s| s.name == b.name && is_setup_board(s))
         {
-            if let SourceKind::Io { connect } | SourceKind::Modbus { connect } = &s.kind {
+            if let SourceKind::Io { connect } | SourceKind::Modbus { connect, .. } = &s.kind {
                 BOARDS_TOML.lock().unwrap().push((b.key, connect.clone()));
             }
             priority = s.priority.max(1);
@@ -277,7 +277,7 @@ pub fn spawn_boards(bus: Arc<Bus>, cfg: &Config) -> Vec<Arc<Input>> {
                 task.set_device_info(Some(want.addr.clone()));
                 if modbus {
                     tokio::select! {
-                        _ = crate::modbus::run(task.clone(), want.addr.clone()) => {}
+                        _ = crate::modbus::run(task.clone(), want.addr.clone(), false) => {}
                         _ = changed => {}
                     }
                 } else {
