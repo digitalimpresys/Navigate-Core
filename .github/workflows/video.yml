@@ -1,0 +1,57 @@
+name: Video della demo
+
+# Gira il video della demo per i social (in inglese) con l'immagine Docker in dimostrazione.
+# Esce in due formati, girati due volte: orizzontale 1920×1080 e verticale 1080×1920 (Reel, TikTok, Storie).
+# I video restano 7 giorni come artifact "video-demo" e vanno anche sul ramo claude/video-demo.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["tools/video/**", ".github/workflows/video.yml"]
+
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compila la demo
+        run: docker build -f deploy/docker/Dockerfile -t navigate-demo .
+      - name: Avvia la demo
+        run: |
+          docker run -d --name navigate -p 8080:8080 navigate-demo
+          for i in $(seq 1 30); do curl -fs http://localhost:8080/api/v1/demo && break; sleep 1; done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Gira
+        working-directory: tools/video
+        run: |
+          npm init -y >/dev/null
+          npm i playwright@1 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+          BASE=http://localhost:8080 OUT=out node gira.js
+          BASE=http://localhost:8080 OUT=out W=1080 H=1920 VW=720 VH=1280 ATTESA=0 node gira.js
+      - name: MP4 orizzontale e verticale
+        working-directory: tools/video/out
+        run: |
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          for f in 16x9 9x16; do
+            ffmpeg -loglevel error -y -i navigate-demo-$f.webm -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -r 30 -movflags +faststart navigate-demo-$f.mp4
+          done
+          ls -la
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-demo
+          path: tools/video/out/*.mp4
+          retention-days: 7
+      - name: Video anche sul ramo claude/video-demo (per scaricarli con git)
+        run: |
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          mkdir -p /tmp/v && cp tools/video/out/*.mp4 /tmp/v/
+          git checkout --orphan video-tmp
+          git rm -rq --cached . && git clean -fdq >/dev/null || true
+          rm -rf * && cp /tmp/v/*.mp4 . && git add *.mp4
+          git commit -qm "Video della demo ($GITHUB_SHA)"
+          git push -f origin HEAD:claude/video-demo

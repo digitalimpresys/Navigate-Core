@@ -4,6 +4,7 @@
 // comanda con POST /api/v1/io/out (solo le uscite messe nel pannello di guida).
 
 import { cacheSetup, cachedSetup, boardOfOutput, DEFAULT_ARCH, loadCircuits } from './circuits.js';
+import { isDemo } from './demo.js';
 
 const LIVE = location.protocol.startsWith('http') && new URLSearchParams(location.search).get('mock') !== '1';
 
@@ -12,13 +13,18 @@ export function createRealIo(onValues, onSetup) {
   let sources = new Set(['master']);
   const on = new Map();
   const sourceOf = (id) => boardOfOutput(id, cachedSetup()?.arch || DEFAULT_ARCH)?.source ?? null;
-  const isReal = (id) => LIVE && sources.has(sourceOf(id));
+  let linked = new Set();
+  // In dimostrazione una scheda scollegata non conta: i circuiti tornano quelli simulati.
+  const isReal = (id) => LIVE && sources.has(sourceOf(id)) && (!isDemo() || linked.has(sourceOf(id)));
 
   async function poll() {
     if (!LIVE || !loadCircuits().some((c) => sourceOf(c.id))) return;
     let boards = null;
     try { boards = await (await fetch('/api/v1/io', { cache: 'no-store', signal: AbortSignal.timeout(2500) })).json(); } catch { /* sotto */ }
-    if (boards && typeof boards === 'object') sources = new Set(Object.keys(boards));
+    if (boards && typeof boards === 'object') {
+      sources = new Set(Object.keys(boards));
+      linked = new Set(Object.keys(boards).filter((k) => boards[k]?.connected));
+    }
     const v = {};
     for (const id of loadCircuits().map((c) => c.id).filter(isReal)) {
       const b = boards?.[sourceOf(id)];

@@ -1,4 +1,5 @@
-import { t as tr, LOCALE } from './i18n.js';
+import { t as tr, LOCALE, lang } from './i18n.js';
+const L = (it, en) => (lang === 'en' ? en : it);
 import { notice, noticeActions } from './dialogs.js';
 import { decodeMvt, renderTile } from './vector.js';
 import { laylineInfo, laylinesFor } from './laylines.js';
@@ -139,7 +140,7 @@ export function targetCard(t, own) {
   const rows = [];
   if (t.src === 'ais' && t.mmsi) rows.push(['MMSI', t.mmsi]);
   if (t.callsign) rows.push(['Nominativo', t.callsign]);
-  if (t.kind) rows.push(['Tipo', `${t.kind}${t.cls ? ` · classe ${t.cls}` : ''}`]);
+  if (t.kind) rows.push(['Tipo', `${tr(t.kind)}${t.cls ? ` · ${L('classe', 'class')} ${t.cls}` : ''}`]);
   if (t.lora) rows.push(['LoRa', t.src === 'ais' ? 'anche col nostro sistema' : 'barca col nostro sistema']);
   if (Number.isFinite(t.sog)) rows.push(['Velocità', `${nf(t.sog * 1.943844, 1)} kn`]);
   if (Number.isFinite(t.cog) && t.sog > MOVING_MS) rows.push(['Rotta', deg(t.cog)]);
@@ -148,13 +149,13 @@ export function targetCard(t, own) {
     const R = Math.PI / 180, p1 = own.lat * R, p2 = t.lat * R, dl = (t.lon - own.lon) * R;
     const m = 2 * 6371000 * Math.asin(Math.sqrt(Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2));
     const brg = Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl));
-    rows.push(['Distanza', `${nf(m / 1852, 2)} NM · rilevamento ${deg(brg)}`]);
+    rows.push(['Distanza', `${nf(m / 1852, 2)} NM · ${L('rilevamento', 'bearing')} ${deg(brg)}`]);
   }
   if (t.cpaValid && t.tcpa > 0) {
     rows.push(['CPA', `${nf(t.cpa, 2)} NM (${Math.round(t.cpa * 1852)} m)`]);
     rows.push(['TCPA', t.tcpa < 60 ? `${Math.round(t.tcpa)} s` : `${Math.round(t.tcpa / 60)} min`]);
-  } else rows.push(['CPA', 'si allontana o è ferma']);
-  if (Number.isFinite(t.ageS)) rows.push(['Ultimo dato', t.ageS < 60 ? `${t.ageS} s fa` : `${Math.round(t.ageS / 60)} min fa`]);
+  } else rows.push(['CPA', L('si allontana o è ferma', 'moving away or stopped')]);
+  if (Number.isFinite(t.ageS)) rows.push(['Ultimo dato', t.ageS < 60 ? `${t.ageS} ${L('s fa', 's ago')}` : `${Math.round(t.ageS / 60)} ${L('min fa', 'min ago')}`]);
   const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const html = `${t.alarm ? '<p class="tc-alarm"><b>RISCHIO COLLISIONE</b></p>' : ''}${t.sim ? '<p class="muted-s">bersaglio simulato</p>' : ''}
     <table class="tc-table">${rows.map(([k, v]) => `<tr><td>${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>`;

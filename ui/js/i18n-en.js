@@ -1478,6 +1478,28 @@ export const EN = {
   "Apri la Copia di scorta": "Open the Spare copy",
   ": metti una scheda SD da almeno 16 GB in un lettore USB, collegalo al Raspberry e in Sistema → Copia di scorta premi \"Copia qui\". Se un giorno la scheda del Raspberry si rompe, basta mettere quella e riaccendere: si riparte con tutte le impostazioni.": ": put an SD card of at least 16 GB in a USB reader, connect it to the Raspberry and in System → Spare copy press \"Copy here\". If one day the Raspberry's card breaks, just put that one in and switch on again: it starts with all the settings.",
   "(più veloce e più robusto della SD): collega un SSD USB, per esempio Samsung T7, a una porta USB blu e fai la stessa copia sull'SSD. Poi spegni, togli la SD e riaccendi: il Raspberry parte dall'SSD. La SD che togli resta come riserva.": "(faster and sturdier than the SD): connect a USB SSD, for example a Samsung T7, to a blue USB port and make the same copy to the SSD. Then switch off, remove the SD and switch on again: the Raspberry starts from the SSD. The SD you remove stays as a spare.",
+  // ---------- Scheda nave AIS (7 dic 2026) ----------
+  "pesca": "fishing",
+  "rimorchio": "towing",
+  "dragaggio": "dredging",
+  "militare": "military",
+  "vela": "sailing",
+  "diporto": "pleasure craft",
+  "veloce": "high-speed craft",
+  "pilota": "pilot",
+  "soccorso": "rescue",
+  "polizia": "law enforcement",
+  "passeggeri": "passenger",
+  "carico": "cargo",
+  ": canale 16, oppure chiamata DSC individuale all'MMSI": ": channel 16, or an individual DSC call to MMSI",
+  "ultimo waypoint": "last waypoint",
+  "ora verso": "now heading to",
+  "Questa barca ha anche LoRa: puoi scriverle dalla chat LoRa.": "This boat also has LoRa: you can write to it from the LoRa chat.",
+  "(simulata)": "(simulated)",
+  "Classe": "Class",
+  "di": "of",
+  "a dritta della tratta di": "to starboard of the leg of",
+  "a sinistra della tratta di": "to port of the leg of",
 };
 
 // Testi con valori: [espressione, sostituzione]. Si provano solo se il testo esatto manca.
@@ -1661,4 +1683,6 @@ export const PATTERNS = [
   [/^Allarme ancora: la barca è a (\d+) m dall'ancora$/, 'Anchor alarm: the boat is $1 m from the anchor'],
   [/^Rischio collisione: (.+)$/, 'Collision risk: $1'],
   [/^Ingresso (\S+)$/, 'Input $1'],
+  [/^: canale 16, nominativo (.+), oppure chiamata DSC individuale all'MMSI$/, ': channel 16, call sign $1, or an individual DSC call to MMSI'],
+  [/^\(soglia (\d+) m\)(.*)$/, '(threshold $1 m)$2'],
 ];
