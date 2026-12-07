@@ -21,6 +21,7 @@ mod copia;
 mod demo;
 mod derived;
 mod grib;
+mod hardware;
 mod imu;
 mod imupair;
 mod io;
@@ -211,7 +212,13 @@ async fn main() {
     routesim::spawn(onboard_app.clone());
 
     let mut inputs = Vec::new();
-    for s in &cfg.sources {
+    // La Heltec (modem) la guida il Setup → Configurazione (hardware::spawn_heltec).
+    for s in cfg
+        .sources
+        .iter()
+        .filter(|s| !matches!(s.kind, config::SourceKind::Modem { .. }))
+        .filter(|s| !hardware::is_setup_board(s))
+    {
         info!(
             "sorgente {}: {} (priorità {})",
             s.name,
@@ -220,6 +227,10 @@ async fn main() {
         );
         inputs.push(sources::spawn(bus.clone(), s, &node));
     }
+    // GPS USB scelto dal Setup (livello 1 delle configurazioni): lavora solo se acceso lì.
+    inputs.push(hardware::spawn(bus.clone(), &cfg));
+    inputs.push(hardware::spawn_heltec(bus.clone(), &node, &cfg));
+    inputs.extend(hardware::spawn_boards(bus.clone(), &cfg));
     // Barca simulata: sempre pronta, si muove solo in modalità dimostrazione.
     // Senza codice di attivazione valido si parte (e si resta) in dimostrazione.
     demo::init(
@@ -229,7 +240,7 @@ async fn main() {
     );
     licenza::spawn();
     inputs.push(sim::spawn(bus.clone(), node.clone(), userdata.clone()));
-    if inputs.len() == 1 {
+    if cfg.sources.is_empty() && !hardware::enabled() && !hardware::heltec_enabled() {
         info!(
             "nessuna sorgente configurata: aggiungi un [[source]] in {}",
             path.display()
@@ -285,6 +296,7 @@ async fn main() {
         .merge(routesim::router(onboard_app.clone()))
         .merge(demo::router())
         .merge(licenza::router())
+        .merge(hardware::router())
         .merge(selector::router())
         .merge(imu::router())
         .merge(io::router())

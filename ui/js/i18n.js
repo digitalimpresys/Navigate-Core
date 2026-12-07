@@ -36,7 +36,7 @@ function lookup(s) {
 function piece(p) {
   const x = lookup(p);
   if (x !== undefined) return x;
-  const m = p.match(/^([\s·:;,(—-]*)(.*?)([\s:.,;!?)]*)$/s);
+  const m = p.match(/^([\s·:;,(—✓●✕•!-]*)(.*?)([\s:.,;!?)]*)$/s);
   if (m && m[2] && (m[1] || m[3]) && LETTERS.test(m[2])) {
     const y = lookup(m[2]);
     if (y !== undefined) return m[1] + y + m[3];
@@ -49,6 +49,8 @@ export function t(s) {
   if (lang !== 'en' || s == null) return s;
   const str = String(s);
   const core = str.trim();
+  // "e" e "o" da sole tra due parti in grassetto o codice
+  if (core === 'e' || core === 'o') return str.replace(core, core === 'e' ? 'and' : 'or');
   if (!core || !LETTERS.test(core)) return str;
   let out = piece(core);
   if (out === undefined && core.includes('·')) {
@@ -77,7 +79,7 @@ function trText(n) {
   const p = n.parentNode;
   if (!p || SKIP.has(p.nodeName) || p.closest?.('[data-i18n-skip]')) return;
   const d = n.data;
-  if (done.get(n) === d || !LETTERS.test(d)) return;
+  if (done.get(n) === d || (!LETTERS.test(d) && !/^\s*[eo]\s*$/.test(d))) return;
   const x = t(d);
   done.set(n, x);
   if (x !== d) n.data = x;

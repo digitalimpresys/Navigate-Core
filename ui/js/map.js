@@ -179,6 +179,11 @@ export function createMap(container, opts = {}) {
   const c = cv.getContext('2d');
 
   const view = { lat: 43.7, lon: 10.3, z: 13, follow: true, crosshair: false };
+  // Orientamento: 'north' nord in alto, 'head' prua in alto (la carta gira con la barca).
+  let upMode = 'north';
+  try { if (localStorage.getItem('nc.mapUp') === 'head') upMode = 'head'; } catch { /* ignorato */ }
+  let rot = 0; // radianti: di quanto è girata la carta (la prua della barca con 'head')
+  let lastDir = 0;
   const data = {
     own: null,          // { lat, lon, heading rad, cog rad, sog m/s, stale }
     targets: [],        // barche LoRa e navi AIS (ais.targets): { name, lat, lon, cog rad, sog m/s, alarm, src }
@@ -263,14 +268,28 @@ export function createMap(container, opts = {}) {
   }
 
   // Coordinate schermo di un punto, rispetto al centro della vista.
+  // Con la prua in alto la carta gira attorno al centro dello schermo.
   function proj(lat, lon) {
-    const cx = lonToX(view.lon, view.z), cy = latToY(view.lat, view.z);
-    return [cv.clientWidth / 2 + lonToX(lon, view.z) - cx, cv.clientHeight / 2 + latToY(lat, view.z) - cy];
+    const dx = lonToX(lon, view.z) - lonToX(view.lon, view.z), dy = latToY(lat, view.z) - latToY(view.lat, view.z);
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    return [cv.clientWidth / 2 + dx * cr + dy * sr, cv.clientHeight / 2 - dx * sr + dy * cr];
+  }
+  // Spostamento sullo schermo → spostamento sulla carta (in pixel del livello di zoom).
+  function toWorld(sx, sy) {
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    return [sx * cr - sy * sr, sx * sr + sy * cr];
   }
   function unproj(px, py) {
-    const cx = lonToX(view.lon, view.z) + px - cv.clientWidth / 2;
-    const cy = latToY(view.lat, view.z) + py - cv.clientHeight / 2;
-    return { lat: yToLat(cy, view.z), lon: xToLon(cx, view.z) };
+    const [dx, dy] = toWorld(px - cv.clientWidth / 2, py - cv.clientHeight / 2);
+    return { lat: yToLat(latToY(view.lat, view.z) + dy, view.z), lon: xToLon(lonToX(view.lon, view.z) + dx, view.z) };
+  }
+  // Direzione della barca da usare per la prua in alto: prua, altrimenti COG in movimento,
+  // altrimenti l'ultima conosciuta.
+  function ownDir() {
+    const o = data.own;
+    if (o && Number.isFinite(o.heading)) lastDir = o.heading;
+    else if (o && Number.isFinite(o.cog) && Number.isFinite(o.sog) && o.sog >= MOVING_MS) lastDir = o.cog;
+    return lastDir;
   }
 
   function fit() {
@@ -305,13 +324,19 @@ export function createMap(container, opts = {}) {
     c.fillRect(0, 0, w, h);
     missing = 0;
     waiting = 0;
+    rot = upMode === 'head' ? ownDir() : 0;
+    // Carta girata: si disegna un quadrato che copre anche gli angoli dello schermo.
+    const R = rot ? Math.ceil(Math.hypot(w, h) / 2) : 0;
+    const hw = rot ? R : w / 2, hh = rot ? R : h / 2;
+    c.save();
+    if (rot) { c.translate(w / 2, h / 2); c.rotate(-rot); c.translate(-w / 2, -h / 2); }
 
     // Tasselli
     if (src !== 'none') {
       const z = view.z;
       const cx = lonToX(view.lon, z) - w / 2, cy = latToY(view.lat, z) - h / 2;
-      for (let tx = Math.floor(cx / TILE); tx * TILE < cx + w; tx++) {
-        for (let ty = Math.floor(cy / TILE); ty * TILE < cy + h; ty++) {
+      for (let tx = Math.floor((cx + w / 2 - hw) / TILE); tx * TILE < cx + w / 2 + hw; tx++) {
+        for (let ty = Math.floor((cy + h / 2 - hh) / TILE); ty * TILE < cy + h / 2 + hh; ty++) {
           const img = getTile(z, tx, ty);
           if (img) c.drawImage(img, tx * TILE - cx, ty * TILE - cy, TILE, TILE);
           else if (src === 'offline' && isBad(z, tx, ty)) fillFromParent(z, tx, ty, tx * TILE - cx, ty * TILE - cy);
@@ -327,8 +352,8 @@ export function createMap(container, opts = {}) {
         c.globalAlpha = l.alpha;
         // oltre il suo dettaglio massimo il livello si ingrandisce (i dati non hanno più dettaglio)
         const zz = Math.min(z, l.maxZ), T = TILE * 2 ** (z - zz);
-        for (let tx = Math.floor(cx / T); tx * T < cx + w; tx++) {
-          for (let ty = Math.floor(cy / T); ty * T < cy + h; ty++) {
+        for (let tx = Math.floor((cx + w / 2 - hw) / T); tx * T < cx + w / 2 + hw; tx++) {
+          for (let ty = Math.floor((cy + h / 2 - hh) / T); ty * T < cy + h / 2 + hh; ty++) {
             const img = getTile(zz, tx, ty, l);
             if (img) c.drawImage(img, tx * T - cx, ty * T - cy, T, T);
           }
@@ -336,6 +361,7 @@ export function createMap(container, opts = {}) {
         c.globalAlpha = 1;
       }
     }
+    c.restore();
 
     const line = (pts, color, width, dash) => {
       if (pts.length < 2) return;
@@ -420,7 +446,7 @@ export function createMap(container, opts = {}) {
       const color = t.alarm ? '#ff4d4d' : t.src === 'ais' ? '#4fc3f7' : '#3fd07f';
       c.save(); c.translate(x, y);
       if (Number.isFinite(t.cog) && t.sog > MOVING_MS) {   // cog in radianti, sog in m/s
-        c.rotate(t.cog);
+        c.rotate(t.cog - rot);
         c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -Math.min(120, t.sog * 1.943844 * 10));
         c.strokeStyle = color; c.lineWidth = 2; c.stroke();
         c.beginPath(); c.moveTo(0, -11); c.lineTo(7, 8); c.lineTo(-7, 8); c.closePath();
@@ -441,7 +467,7 @@ export function createMap(container, opts = {}) {
       const fill = o.stale ? '#8a8f98' : accent;
       if (moving && !o.stale) {
         const len = Math.min(200, o.sog * 1.943844 * 10);
-        c.save(); c.translate(x, y); c.rotate(o.cog);
+        c.save(); c.translate(x, y); c.rotate(o.cog - rot);
         c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -len); c.strokeStyle = fill; c.lineWidth = 2; c.setLineDash([4, 4]); c.stroke();
         c.restore(); c.setLineDash([]);
       }
@@ -450,7 +476,7 @@ export function createMap(container, opts = {}) {
       if (dir === null) {
         c.beginPath(); c.arc(0, 0, 8, 0, Math.PI * 2);
       } else {
-        c.rotate(dir); boatPath(1.1);
+        c.rotate(dir - rot); boatPath(1.1);
       }
       c.fillStyle = fill; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
       c.restore();
@@ -465,6 +491,15 @@ export function createMap(container, opts = {}) {
     if (view.crosshair) {
       c.strokeStyle = '#ff8a00'; c.lineWidth = 2;
       c.beginPath(); c.moveTo(w / 2 - 16, h / 2); c.lineTo(w / 2 + 16, h / 2); c.moveTo(w / 2, h / 2 - 16); c.lineTo(w / 2, h / 2 + 16); c.stroke();
+    }
+
+    // Con la prua in alto una freccia indica dov'è il nord.
+    if (rot) {
+      c.save(); c.translate(w - 100, 44); c.rotate(-rot);
+      c.beginPath(); c.moveTo(0, -16); c.lineTo(7, 8); c.lineTo(0, 3); c.lineTo(-7, 8); c.closePath();
+      c.fillStyle = '#ff4d4d'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
+      c.rotate(rot); label('N', -5, 30, '#fff');
+      c.restore();
     }
 
     // Scala
@@ -598,7 +633,8 @@ export function createMap(container, opts = {}) {
       if (!moved && Math.hypot(dx, dy) < 6) return;
       moved = true;
       if (view.follow) setFollow(false);
-      const cx = lonToX(view.lon, view.z) - dx, cy = latToY(view.lat, view.z) - dy;
+      const [wx, wy] = toWorld(dx, dy);
+      const cx = lonToX(view.lon, view.z) - wx, cy = latToY(view.lat, view.z) - wy;
       view.lon = xToLon(cx, view.z); view.lat = yToLat(cy, view.z);
       p.x = e.offsetX; p.y = e.offsetY;
       dirty = true;
@@ -685,6 +721,9 @@ export function createMap(container, opts = {}) {
     destroy: () => { instances.delete(api); cv.remove(); alive = false; },
     zoom: (d) => setZoom(view.z + d),
     recenter: () => setFollow(true),
+    /** Nord in alto ('north') o prua in alto ('head'), ricordato sullo schermo. */
+    setUp: (u) => { upMode = u === 'head' ? 'head' : 'north'; try { localStorage.setItem('nc.mapUp', upMode); } catch { /* ignorato */ } dirty = true; },
+    up: () => upMode,
     setFollow,
     center: (lat, lon) => { setFollow(false); view.lat = lat; view.lon = lon; dirty = true; },
     /** Zoom che fa stare un cerchio di raggio `m` metri (l'ancora) in metà carta. */

@@ -83,6 +83,11 @@ pub fn io_board(name: &str) -> Option<Arc<Input>> {
         .cloned()
 }
 
+/// Scheda I/O comandata dal Setup (hardware.rs): la si registra una volta, anche spenta.
+pub(crate) fn register_io_board(input: Arc<Input>) {
+    IO_BOARDS.lock().unwrap().push(input);
+}
+
 pub fn io_boards() -> Vec<Arc<Input>> {
     IO_BOARDS.lock().unwrap().clone()
 }
@@ -242,6 +247,14 @@ impl Input {
             self.count_only();
             return;
         }
+        // Setup → Configurazione → AIS "No": le navi vere non si usano (la demo sì).
+        if text.starts_with('!')
+            && !crate::hardware::ais_allowed()
+            && &*self.source.name != crate::sim::SOURCE_NAME
+        {
+            self.count_only();
+            return;
+        }
         if text.starts_with('!') && crate::ais::feed_0183(text) {
             self.stats.sentences.fetch_add(1, Ordering::Relaxed);
             self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
@@ -256,6 +269,10 @@ impl Input {
                     }
                     // Durante il cambio di giroscopio i suoi dati non vanno sugli schermi.
                     if crate::imupair::hold() {
+                        return;
+                    }
+                    // Setup → Configurazione → Giroscopio "No": i suoi dati non si usano.
+                    if !crate::hardware::gyro_allowed() {
                         return;
                     }
                 }
@@ -353,7 +370,13 @@ impl Input {
 
     /// Messaggio NMEA 2000 completo: decodifica e pubblicazione sul bus.
     pub fn n2k_message(&self, pgn: u32, data: &[u8]) {
+        crate::hardware::n2k_seen();
         if self.demo_muted() {
+            self.count_only();
+            return;
+        }
+        // Setup → Configurazione → NMEA 2000 "No": la rete della barca non si usa.
+        if !crate::hardware::n2k_allowed() {
             self.count_only();
             return;
         }
@@ -363,6 +386,10 @@ impl Input {
                 &self.source,
                 [("sys.n2k.simulator", serde_json::json!(now_ms()))],
             );
+            return;
+        }
+        if !crate::hardware::ais_allowed() && crate::ais::is_ais_pgn(pgn) {
+            self.count_only();
             return;
         }
         if crate::ais::feed_n2k(pgn, data) {
@@ -382,6 +409,10 @@ impl Input {
                 self.stats.unsupported.fetch_add(1, Ordering::Relaxed);
             }
         }
+    }
+
+    pub(crate) fn set_device_info(&self, info: Option<String>) {
+        *self.stats.device_info.lock().unwrap() = info;
     }
 
     pub(crate) fn set_connected(&self, on: bool, error: Option<String>) {
@@ -440,7 +471,12 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
             io_tx: Mutex::default(),
             io_bits: Mutex::default(),
         });
-        tokio::spawn(run_modem(input.clone(), device.clone(), tx_queue));
+        let task = input.clone();
+        let device = device.clone();
+        tokio::spawn(async move {
+            let mut q = tx_queue;
+            run_modem(task, device, &mut q).await
+        });
         return input;
     }
     let input = Input::new(bus, source, cfg.kind.label());
@@ -533,7 +569,7 @@ async fn run_seatalk(input: Arc<Input>, device: String, baud: u32) {
 }
 
 /// Schede Heltec viste da Linux: V4 (USB dell'ESP32-S3) e V2 (CP2102).
-const MODEM_IDS: [&str; 2] = ["Espressif", "CP210"];
+pub(crate) const MODEM_IDS: [&str; 2] = ["Espressif", "CP210"];
 
 fn find_modem() -> Option<String> {
     let mut found: Vec<String> = std::fs::read_dir("/dev/serial/by-id")
@@ -546,10 +582,10 @@ fn find_modem() -> Option<String> {
     found.into_iter().next()
 }
 
-async fn run_modem(
+pub(crate) async fn run_modem(
     input: Arc<Input>,
     device: String,
-    mut tx_queue: mpsc::UnboundedReceiver<Vec<u8>>,
+    tx_queue: &mut mpsc::UnboundedReceiver<Vec<u8>>,
 ) {
     use tokio_serial::{SerialPort, SerialPortBuilderExt};
     let link = input
@@ -644,6 +680,44 @@ async fn run_modem(
             Err(e) => input.set_connected(false, Some(format!("{path}: {e}"))),
         }
         tokio::time::sleep(RETRY).await;
+    }
+}
+
+/// Heltec accesa dal Setup (Setup → Configurazione), quando core.toml non ne ha una: la
+/// sorgente esiste sempre, ma apre la porta e guida la radio del nodo solo se accesa.
+pub(crate) fn modem_input(
+    bus: Arc<Bus>,
+    node: &Arc<Mutex<Node>>,
+    name: &str,
+    priority: u8,
+) -> (Arc<Input>, mpsc::UnboundedReceiver<Vec<u8>>) {
+    let (link, tx_queue) = ModemLink::new();
+    let input = Arc::new(Input {
+        source: Source::new(name, priority),
+        label: "Heltec (modem)".into(),
+        stats: Arc::default(),
+        bus,
+        lora: Some((node.clone(), link)),
+        n2k_asm: Mutex::default(),
+        io_tx: Mutex::default(),
+        io_bits: Mutex::default(),
+    });
+    (input, tx_queue)
+}
+
+/// Collega o stacca la radio del nodo dalla Heltec di questa sorgente (Heltec dal Setup).
+pub(crate) fn modem_attach(input: &Input, on: bool) {
+    let Some((node, link)) = input.lora.as_ref() else {
+        return;
+    };
+    if on {
+        node.lock().unwrap().modem = Some(link.clone());
+    } else {
+        node.lock().unwrap().modem = None;
+        crate::imupair::set_link(None);
+        link.ready.store(false, Ordering::Relaxed);
+        link.tx_waiting_ms.store(0, Ordering::Relaxed);
+        node.lock().unwrap().on_tx_done(false);
     }
 }
 
@@ -800,7 +874,7 @@ async fn run_tcp(input: Arc<Input>, addr: String) {
 }
 
 /// Scheda I/O via TCP. Per ora solo lettura: il core non comanda ancora le uscite.
-async fn run_io(input: Arc<Input>, addr: String) {
+pub(crate) async fn run_io(input: Arc<Input>, addr: String) {
     loop {
         match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&addr)).await {
             Ok(Ok(stream)) => {
@@ -860,7 +934,11 @@ async fn run_udp(input: Arc<Input>, addr: String) {
 }
 
 /// Legge righe terminate da `\n` (o `\r`) finché lo stream non si chiude o va in errore.
-async fn read_lines<R: AsyncRead + Unpin>(r: R, input: &Input, idle: Option<Duration>) -> String {
+pub(crate) async fn read_lines<R: AsyncRead + Unpin>(
+    r: R,
+    input: &Input,
+    idle: Option<Duration>,
+) -> String {
     read_lines_with(r, idle, |l| input.line(l)).await
 }
 

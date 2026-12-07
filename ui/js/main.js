@@ -149,6 +149,30 @@ function useRealMap(on) {
 $('#zoom-in').addEventListener('click', () => (realOn ? realMap.zoom(1) : chart.zoom(1.4)));
 $('#zoom-out').addEventListener('click', () => (realOn ? realMap.zoom(-1) : chart.zoom(1 / 1.4)));
 $('#recenter').addEventListener('click', () => (realOn ? realMap.recenter() : chart.recenter()));
+// Nord in alto o prua in alto (solo la carta vera gira; si ricorda sullo schermo).
+function showUp() {
+  const head = (() => { try { return localStorage.getItem('nc.mapUp') === 'head'; } catch { return false; } })();
+  $('#map-up-l').textContent = head ? (lang === 'en' ? 'HDG' : 'Prua') : 'N'; // corto: deve stare nel cerchio
+  $('#map-up').classList.toggle('on', head);
+  $('#map-up').title = head ? t('Prua in alto: tocca per il nord in alto') : t('Nord in alto: tocca per la prua in alto');
+}
+$('#map-up').addEventListener('click', () => {
+  let head = false;
+  try { head = localStorage.getItem('nc.mapUp') !== 'head'; localStorage.setItem('nc.mapUp', head ? 'head' : 'north'); } catch { /* ignorato */ }
+  realMap?.setUp(head ? 'head' : 'north');
+  showUp();
+});
+showUp();
+// Carta a tutto schermo e ritorno: la carta prende anche il posto della colonna di sinistra
+// (barra di stato, allarmi e menu restano).
+$('#map-full').addEventListener('click', () => {
+  const full = !$('.view-nav').classList.contains('map-full');
+  $('.view-nav').classList.toggle('map-full', full);
+  $('#map-full').classList.toggle('on', full);
+  $('#map-full').title = full ? t('Torna alla plancia') : t('Carta a tutto schermo');
+  $('#map-full-ic').innerHTML = full ? '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>' : '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>';
+  realMap?.redraw(); chart.redraw?.();
+});
 
 // ---------- Collegamento dati ----------
 const bindings = {

@@ -118,6 +118,11 @@ pub fn set_counts(ais: usize, lora: usize) {
     *COUNTS.lock().unwrap_or_else(|e| e.into_inner()) = (ais, lora);
 }
 
+/// Navi AIS sulla carta adesso.
+pub fn targets() -> usize {
+    COUNTS.lock().unwrap_or_else(|e| e.into_inner()).0
+}
+
 /// Stato per il Setup → Traffico.
 async fn status() -> axum::Json<serde_json::Value> {
     let (messages, own, last) = stats();
@@ -417,6 +422,10 @@ fn n2k_decode(pgn: u32, d: &[u8]) -> Decoded {
 }
 
 /// Un messaggio NMEA 2000 completo: se è AIS lo legge e risponde true.
+pub fn is_ais_pgn(pgn: u32) -> bool {
+    N2K_PGNS.contains(&pgn)
+}
+
 pub fn feed_n2k(pgn: u32, d: &[u8]) -> bool {
     if !N2K_PGNS.contains(&pgn) {
         return false;

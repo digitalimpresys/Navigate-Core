@@ -258,7 +258,7 @@ Type=Application
 Name=Navigate Core
 Comment=Apre l'infotainment di bordo a schermo intero
 Exec=$LAUNCH
-Icon=applications-internet
+Icon=$PREFIX/ui/img/icona-512.png
 Categories=Utility;
 Terminal=false
 DESKTOP
