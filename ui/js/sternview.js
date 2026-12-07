@@ -1,7 +1,8 @@
 // La nostra barca vista da poppa per la schermata Strada: lo stesso modello 3D della Home,
 // disegnato solo quando cambia qualcosa (sbandamento, vele, dimensioni), non a ogni fotogramma.
 import * as THREE from 'three';
-import { buildSailboat } from './boat3d.js';
+import { buildSailboat, buildMotorboat } from './boat3d.js';
+import { watchBoatKind } from './boatkind.js';
 
 export function createSternView(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -19,14 +20,22 @@ export function createSternView(canvas) {
   sun.position.set(-10, 26, 18);
   scene.add(sun);
 
-  const m = buildSailboat();
-  m.cover.visible = m.furled.visible = false; // vele alzate: niente copriranda né fiocco avvolto
-  m.rig.scale.y = 0.8; // albero un po' più corto: più spazio per la strada e le barche
-  scene.add(m.boat);
   // Da dietro e un po' dall'alto: specchio di poppa in primo piano, prua lontana.
   const camera = new THREE.PerspectiveCamera(30, 1, 0.5, 200);
   camera.position.set(0, 5.6, 37);
-  camera.lookAt(0, 7.2, -3);
+  let m = null, kind = '';
+  // Vela o motore (Setup → Barca): per ora cambia solo il disegno.
+  function setKind(k) {
+    if (k === kind) return;
+    kind = k;
+    if (m) scene.remove(m.boat);
+    m = k === 'motor' ? buildMotorboat() : buildSailboat();
+    m.cover.visible = m.furled.visible = false; // vele alzate: niente copriranda né fiocco avvolto
+    m.rig.scale.y = 0.8; // albero un po' più corto: più spazio per la strada e le barche
+    scene.add(m.boat);
+    camera.lookAt(0, k === 'motor' ? 4.2 : 7.2, -3);
+    last = '';
+  }
 
   let roll = 0, boom = 0, jib = 0, belly = 0.15, up = true, theme = '', w = 0, h = 0, last = '', lost = false;
   // La GPU può perdere il contesto: intanto si usa il disegno 2D, poi si ridisegna.
@@ -35,7 +44,7 @@ export function createSternView(canvas) {
   function render() {
     const r = canvas.getBoundingClientRect();
     if (lost || r.width < 10 || r.height < 10) return;
-    const key = `${r.width}x${r.height} ${roll.toFixed(3)} ${boom.toFixed(3)} ${jib.toFixed(3)} ${belly} ${up} ${theme}`;
+    const key = `${kind} ${r.width}x${r.height} ${roll.toFixed(3)} ${boom.toFixed(3)} ${jib.toFixed(3)} ${belly} ${up} ${theme}`;
     if (key === last) return; // niente di nuovo da disegnare
     last = key;
     if (r.width !== w || r.height !== h) {
@@ -55,6 +64,8 @@ export function createSternView(canvas) {
     m.cover.visible = m.furled.visible = !up;
     renderer.render(scene, camera);
   }
+
+  watchBoatKind((k) => { setKind(k); render(); });
 
   return {
     /** rollRad: null se non si deve inclinare; awaRad: null se il vento non c'è (vele al centro). */

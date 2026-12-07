@@ -25,6 +25,21 @@ const halfBeam = (s) => {
 };
 const deckY = (s) => 1.0 + 0.28 * s * s;
 const bottomY = (s) => 0.15 - 0.75 * Math.pow(Math.sin(Math.PI * (s * 0.9 + 0.06)), 0.6);
+const SAIL = { halfBeam, deckY, bottomY, zAt, Z_STERN };
+
+// Barca a motore di ~12 m (Setup → Barca): più larga, specchio di poppa largo e dritto,
+// prua alta, carena a V senza deriva.
+const MB = 2.1;
+const MOTOR = {
+  zAt, Z_STERN,
+  halfBeam: (s) => {
+    if (s < 0.5) return MB * (0.93 + 0.07 * Math.sin((s / 0.5) * Math.PI / 2));
+    const t = (s - 0.5) / 0.5;
+    return MB * Math.pow(Math.max(0, 1 - t * t), 0.55);
+  },
+  deckY: (s) => 1.35 + 0.55 * s * s,
+  bottomY: (s) => 0.05 - 0.55 * Math.pow(Math.sin(Math.PI * Math.min(1, s * 0.75 + 0.2)), 0.8),
+};
 
 // ---------- Definizione delle luci (COLREG, regole 21 e 25) ----------
 // Settori espressi come rilevamento dell'osservatore rispetto alla prua,
@@ -54,7 +69,8 @@ const inSector = (bearing, l) => {
 };
 
 // ---------- Geometrie ----------
-function hullGeometry() {
+function hullGeometry(H = SAIL) {
+  const { halfBeam, deckY, bottomY, zAt, Z_STERN } = H;
   const N = 64, M = 14;
   const pos = [], col = [], idx = [];
   const white = new THREE.Color(0xf4f7fa), stripe = new THREE.Color(0x163a5c), anti = new THREE.Color(0x1c2733);
@@ -89,7 +105,8 @@ function hullGeometry() {
   return g;
 }
 
-function deckGeometry(inset = 0.93, lift = 0.012) {
+function deckGeometry(inset = 0.93, lift = 0.012, H = SAIL) {
+  const { halfBeam, deckY, zAt } = H;
   const N = 64, pos = [], uv = [], idx = [];
   for (let i = 0; i <= N; i++) {
     const s = i / N, b = halfBeam(s) * inset, y = deckY(s) + lift, z = zAt(s);
@@ -306,6 +323,97 @@ export function buildSailboat() {
   return { boat, rig, boomPivot, jibPivot, main, jib, cover, furled };
 }
 
+/** Barca a motore (Setup → Barca): stesso stile della barca a vela. Restituisce gli stessi
+ *  pezzi di buildSailboat (armo e vele vuoti), così Home e Strada la usano allo stesso modo. */
+export function buildMotorboat() {
+  const H = MOTOR, { halfBeam, deckY, zAt } = H;
+  const boat = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.05, side: THREE.DoubleSide });
+  boat.add(new THREE.Mesh(hullGeometry(H), hullMat));
+  const teak = teakTexture();
+  const deckMat = new THREE.MeshStandardMaterial({ map: teak, roughness: 0.8 });
+  boat.add(new THREE.Mesh(deckGeometry(0.93, 0.012, H), deckMat));
+
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.35 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x0c1621, roughness: 0.1, metalness: 0.6 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xc9d2db, metalness: 0.8, roughness: 0.25 });
+
+  // Falchetta e battagliola inox lungo i lati.
+  const rail = [], top = [];
+  for (let i = 0; i <= 64; i++) { const s = i / 64; rail.push(new THREE.Vector3(halfBeam(s) * 0.985, deckY(s) + 0.05, zAt(s))); }
+  for (let i = 64; i >= 0; i--) { const s = i / 64; rail.push(new THREE.Vector3(-halfBeam(s) * 0.985, deckY(s) + 0.05, zAt(s))); }
+  boat.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rail, true), 200, 0.05, 6, true), white));
+  for (let i = 10; i <= 62; i++) { const s = i / 64; top.push(new THREE.Vector3(halfBeam(s) * 0.93, deckY(s) + 0.62, zAt(s))); }
+  for (const sx of [1, -1]) {
+    const pts = top.map((p) => new THREE.Vector3(p.x * sx, p.y, p.z));
+    boat.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, 0.025, 6), steel));
+  }
+  const pul = [[0.55, deckY(0.93) + 0.6, zAt(0.93)], [0.3, deckY(0.99) + 0.62, -6.05], [-0.3, deckY(0.99) + 0.62, -6.05], [-0.55, deckY(0.93) + 0.6, zAt(0.93)]];
+  boat.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pul.map((p) => new THREE.Vector3(...p))), 30, 0.025, 6), steel));
+
+  // Plancetta di poppa in teak.
+  const plat = slab(3.7, 0.8, 0.12, 0.08, deckMat, 0.32, Z_STERN + 0.42);
+  boat.add(plat);
+
+  // Cabina: base bianca, parabrezza scuro inclinato, finestrature laterali, tetto rigido che
+  // copre anche la plancia di guida.
+  const yc = deckY(0.5);
+  boat.add(slab(3.2, 4.6, 0.7, 0.55, white, yc, -0.9));
+  boat.add(slab(3.05, 4.1, 0.62, 0.5, glass, yc + 0.55, -0.55));
+  const ws = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.9, 0.06), glass);
+  ws.position.set(0, yc + 0.85, -2.75); ws.rotation.x = -0.6;
+  boat.add(ws);
+  boat.add(slab(3.3, 4.9, 0.6, 0.1, white, yc + 1.05, -0.2));
+  // Montanti del tetto verso poppa.
+  for (const sx of [1, -1]) {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.05, 8), white);
+    p.position.set(sx * 1.5, yc + 0.55, 2.15);
+    boat.add(p);
+  }
+  // Prendisole a prua, oblò e verricello.
+  const hatchMat = new THREE.MeshStandardMaterial({ color: 0xa9b6c3, roughness: 0.2, metalness: 0.3 });
+  boat.add(slab(1.9, 1.4, 0.3, 0.12, new THREE.MeshStandardMaterial({ color: 0xe6e1d4, roughness: 0.9 }), deckY(0.68), -3.6));
+  boat.add(slab(0.7, 0.6, 0.1, 0.05, hatchMat, deckY(0.8) + 0.02, -4.75));
+
+  // Pozzetto con divanetto di poppa.
+  const cockMat = new THREE.MeshStandardMaterial({ color: 0x8a6240, roughness: 0.85 });
+  boat.add(slab(3.4, 3.2, 0.4, 0.01, cockMat, deckY(0.15) + 0.02, 3.6));
+  boat.add(slab(3.2, 0.55, 0.2, 0.42, new THREE.MeshStandardMaterial({ color: 0xe6e1d4, roughness: 0.9 }), deckY(0.05), 4.95));
+
+  // Alberetto delle luci con radar sul tetto.
+  const mastMat = new THREE.MeshStandardMaterial({ color: 0xc3ccd6, metalness: 0.7, roughness: 0.3 });
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.6, 10), mastMat);
+  mast.position.set(0, yc + 1.15 + 0.8, -0.9);
+  boat.add(mast);
+  const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 20), white);
+  dome.position.set(0, yc + 1.3, 0.3);
+  boat.add(dome);
+
+  // Timone e linea d'asse sotto la carena.
+  const keelMat = new THREE.MeshStandardMaterial({ color: 0x1c2733, roughness: 0.6 });
+  for (const sx of [0.55, -0.55]) {
+    const r = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.5, 0.4), keelMat);
+    r.position.set(sx, -0.45, 4.6);
+    const prop = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.06, 14), steel);
+    prop.rotation.x = Math.PI / 2; prop.position.set(sx, -0.5, 4.1);
+    boat.add(r, prop);
+  }
+
+  const none = () => new THREE.Group();
+  return { boat, rig: none(), boomPivot: none(), jibPivot: none(), main: none(), jib: none(), cover: none(), furled: none() };
+}
+
+/** Luci della barca a motore: fanali sulla prua più alta, fanale di via e fonda sull'alberetto. */
+const MOTOR_LIGHTS = {
+  starboard: { pos: [0.5, 2.05, -5.45] },
+  port: { pos: [-0.5, 2.05, -5.45] },
+  stern: { pos: [0, 1.55, 5.78] },
+  steaming: { pos: [0, 3.75, -1.05], where: 'Alberetto sul tetto, verso prua' },
+  anchor: { pos: [0, 4.35, -0.9], where: 'Testa dell’alberetto' },
+};
+/** Le luci per il tipo di barca ('sail' o 'motor'). */
+export const lightsFor = (kind) => (kind === 'motor' ? LIGHTS.map((l) => ({ ...l, ...MOTOR_LIGHTS[l.id] })) : LIGHTS);
+
 export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
@@ -339,8 +447,12 @@ export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky
   sun.position.set(-12, 30, 14);
   scene.add(hemi, sun);
 
-  const { boat, main, jib, cover, furled } = buildSailboat();
+  // La barca (vela o motore) e le sue luci stanno in un contenitore che rolla e beccheggia.
+  const boat = new THREE.Group();
   scene.add(boat);
+  let kind = 'sail';
+  let model = buildSailboat();
+  boat.add(model.boat);
 
   // ---------- Acqua e settori luci ----------
   const water = new THREE.Mesh(
@@ -382,7 +494,32 @@ export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky
     sector.position.set(x, 0.06, z);
     sector.renderOrder = 1;
     boat.add(lens, housing, glow, point, sector);
-    lights.set(l.id, { def: l, lens, glow, point, sector, on: false, level: 0, visible: false });
+    lights.set(l.id, { def: l, lens, housing, glow, point, sector, on: false, level: 0, visible: false });
+  }
+
+  /** Vela o motore: cambia il modello e sposta le luci dove stanno su quella barca. */
+  function setKind(k) {
+    k = k === 'motor' ? 'motor' : 'sail';
+    if (k === kind) return;
+    kind = k;
+    boat.remove(model.boat);
+    model = k === 'motor' ? buildMotorboat() : buildSailboat();
+    boat.add(model.boat);
+    for (const l of lightsFor(k)) {
+      const s = lights.get(l.id); if (!s) continue;
+      const [x, y, z] = l.pos;
+      s.def = l;
+      s.lens.position.set(x, y, z); s.housing.position.set(x, y - 0.14, z);
+      s.glow.position.set(x, y, z); s.point.position.set(x, y, z);
+      s.sector.position.set(x, 0.06, z);
+    }
+    controls.target.y = k === 'motor' ? 2.8 : 6.4;
+    if (k === 'sail') setSailsUp(sailsUp);
+  }
+  function setSailsUp(up) {
+    sailsUp = up;
+    model.main.visible = model.jib.visible = up;
+    model.cover.visible = model.furled.visible = !up;
   }
 
   let showSectors = true;
@@ -559,11 +696,9 @@ export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky
     setLights(state) {
       for (const [id, on] of Object.entries(state)) { const s = lights.get(id); if (s) s.on = !!on; }
     },
-    setSailsUp(up) {
-      sailsUp = up;
-      main.visible = jib.visible = up;
-      cover.visible = furled.visible = !up;
-    },
+    setSailsUp,
+    setKind,
+    get kind() { return kind; },
     setSectors(on) { showSectors = on; },
     setTheme,
     /** Posizione (gradi), prua vera (radianti) e ora per il cielo. */

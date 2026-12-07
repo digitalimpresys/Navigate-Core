@@ -1,0 +1,47 @@
+name: Foto della demo
+
+# Fa le foto della demo (immagine Docker in dimostrazione) per la pagina "Prova Navigate Core".
+# Le foto restano 7 giorni come artifact "foto-demo".
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["tools/anteprime/**", ".github/workflows/anteprime.yml"]
+
+jobs:
+  foto:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compila la demo
+        run: docker build -f deploy/docker/Dockerfile -t navigate-demo .
+      - name: Avvia la demo
+        run: |
+          docker run -d --name navigate -p 8080:8080 navigate-demo
+          for i in $(seq 1 30); do curl -fs http://localhost:8080/api/v1/demo && break; sleep 1; done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Foto
+        working-directory: tools/anteprime
+        run: |
+          npm init -y >/dev/null
+          npm i playwright@1 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+          BASE=http://localhost:8080 OUT=foto node scatta.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foto-demo
+          path: tools/anteprime/foto/*.png
+          retention-days: 7
+      - name: Foto anche sul ramo claude/foto-demo (per scaricarle con git)
+        run: |
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan foto-tmp
+          git rm -rq --cached . && mkdir -p /tmp/f && cp tools/anteprime/foto/*.png /tmp/f/
+          git clean -fdq -e tools/anteprime/node_modules >/dev/null || true
+          rm -rf * && cp /tmp/f/*.png . && git add *.png
+          git commit -qm "Foto della demo ($GITHUB_SHA)"
+          git push -f origin HEAD:claude/foto-demo

@@ -58,10 +58,15 @@ async fn info(State(app): State<App>) -> Json<Value> {
         "simulator": crate::demo::active(),
         "demo": crate::demo::active(),
         "routeSim": crate::routesim::active(),
+        // Tipo di barca scelto in Setup → Barca: per ora cambia solo il disegno (vela o motore).
+        "boatKind": if crate::setup::section("boat")["kind"].as_str() == Some("motor") { "motor" } else { "sail" },
         "sources": app
             .inputs
             .iter()
             .filter(|i| crate::demo::active() || &*i.source.name != crate::sim::SOURCE_NAME)
+            .filter(|i| &*i.source.name != crate::hardware::NAME || crate::hardware::enabled())
+            .filter(|i| !crate::hardware::is_setup_heltec(i) || crate::hardware::heltec_enabled())
+            .filter(|i| crate::hardware::board_shown(i))
             .map(|i| i.view())
             .collect::<Vec<_>>(),
     }))

@@ -1,0 +1,71 @@
+name: Demo per computer
+
+# Immagine Docker "Navigate Core in dimostrazione" per Mac, Windows e Linux (amd64 + arm64).
+#   - pull request: si compila solo amd64 e si prova che parta in dimostrazione (niente pubblicazione)
+#   - main o avvio a mano: si compilano le due architetture e si pubblicano su
+#     ghcr.io/<proprietario>/navigate-core-demo:latest
+# Chi la prova:  docker run -d --name navigate -p 8080:8080 -v navigate-dati:/var/lib/navigate ghcr.io/digitalimpresys/navigate-core-demo
+# (il pacchetto va reso pubblico una volta dalle impostazioni del pacchetto su GitHub)
+
+on:
+  pull_request:
+    paths: ["core/**", "ui/**", "deploy/**", ".github/workflows/demo.yml", ".dockerignore"]
+  push:
+    branches: [main]
+    paths: ["core/**", "ui/**", "deploy/**", ".github/workflows/demo.yml", ".dockerignore"]
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/navigate-core-demo
+
+jobs:
+  prova:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compila (amd64)
+        run: docker build -f deploy/docker/Dockerfile -t navigate-demo .
+      - name: Parte in dimostrazione
+        run: |
+          docker run -d --name navigate -p 8080:8080 navigate-demo
+          for i in $(seq 1 30); do curl -fs http://localhost:8080/api/v1/demo && break; sleep 1; done
+          curl -fs http://localhost:8080/api/v1/demo | tee /tmp/demo.json
+          grep -q '"on":true' /tmp/demo.json
+          curl -fs http://localhost:8080/api/v1/setup | grep -q '"La mia barca"'
+          curl -fs -o /dev/null http://localhost:8080/setup.html
+          docker exec navigate ls -la /var/lib/navigate /opt/navigate-core/mappe
+          docker logs navigate 2>&1 | tail -20
+
+  compila:
+    if: github.event_name != 'pull_request'
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Accesso a ghcr.io
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Compila e pubblica ${{ matrix.arch }}
+        run: |
+          IMG="$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')"
+          docker build -f deploy/docker/Dockerfile -t "$IMG:${{ matrix.arch }}" .
+          docker push "$IMG:${{ matrix.arch }}"
+
+  unisci:
+    needs: compila
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Un nome solo per le due architetture
+        run: |
+          IMG="$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')"
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker buildx imagetools create -t "$IMG:latest" "$IMG:amd64" "$IMG:arm64"

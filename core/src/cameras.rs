@@ -176,6 +176,10 @@ fn deg(v: &Value, def: f64) -> f64 {
 }
 
 fn cams() -> Vec<Cam> {
+    // Setup → Configurazione → Telecamere "No": nessuna telecamera si apre.
+    if !crate::hardware::cameras_allowed() {
+        return Vec::new();
+    }
     parse(&crate::setup::section("cameras"))
 }
 

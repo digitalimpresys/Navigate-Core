@@ -159,10 +159,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sb-center { font-size: 20px; font-weight: 600; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
 
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: 0.04em; margin-right: 6px; }
+/* l'icona di Navigate (ui/img/icona.svg) */
 .brand-mark {
-  width: 18px; height: 18px; border-radius: 50%;
-  background: conic-gradient(from 200deg, var(--accent), var(--accent-2), var(--accent));
-  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 60%, transparent);
+  width: 26px; height: 26px; border-radius: 7px;
+  background: url(../img/icona.svg) center / cover no-repeat;
 }
 
 .chip {
@@ -281,6 +281,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pos { border-radius: 14px; padding: 8px 14px; font-size: 14px; color: var(--text-2); line-height: 1.45; }
 
 .map-controls { position: absolute; top: 14px; right: 14px; display: grid; gap: 10px; }
+.map-up span { font-size: 15px; font-weight: 800; letter-spacing: .02em; }
+#map-up.on, #map-full.on { color: var(--accent); box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+/* Carta a tutto schermo: la colonna di sinistra si nasconde */
+.view-nav.map-full { grid-template-columns: 1fr; }
+.view-nav.map-full .boat-panel { display: none; }
 .round {
   width: 56px; height: 56px;
   border-radius: 50%;
@@ -613,6 +618,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .scene .boom { stroke: var(--text-2); stroke-width: 3; stroke-linecap: round; }
 .scene .sail { fill: var(--sail); stroke: var(--sail-edge); stroke-width: 1; filter: url(#sailShadow); }
 .scene .sail-seam { fill: none; stroke: var(--sail-edge); stroke-width: 0.6; }
+.scene .glass { fill: #0c1621; opacity: 0.85; }
+.scene .roof { fill: var(--hull); stroke: var(--hull-2); stroke-width: 1.2; filter: url(#sailShadow); }
+.scene .radome { fill: var(--hull); stroke: var(--text-3); stroke-width: 1.2; }
+.scene .rail { fill: none; stroke: var(--text-3); stroke-width: 1.2; opacity: 0.8; }
+.scene [hidden] { display: none; }
 .scene .shadow { fill: #000; opacity: 0.35; filter: url(#blur8); }
 .scene .wind-app { fill: var(--app-wind); }
 .scene .wind-true { fill: var(--true-wind); }

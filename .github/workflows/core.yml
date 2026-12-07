@@ -29,6 +29,7 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           ./deploy/raspberry-pi/pacchetto.sh core/target/release/navigate-core dist
+          ./deploy/raspberry-pi/crea-installatore.sh core/target/release/navigate-core dist
       - uses: actions/upload-artifact@v4
         with:
           name: navigate-core-arm64
@@ -69,4 +70,5 @@ jobs:
               gh release create "$TAG" $PRE --target "$GITHUB_SHA" --title "Navigate Core ($REF)" --notes "$NOTE"
             fi
           fi
-          gh release upload "$TAG" dist/navigate-core-arm64.tar.gz dist/navigate-core-arm64.tar.gz.sha256 --clobber
+          gh release upload "$TAG" dist/navigate-core-arm64.tar.gz dist/navigate-core-arm64.tar.gz.sha256 \
+            dist/navigate-core-pi.tar.gz dist/navigate-core-pi.tar.gz.sha256 --clobber

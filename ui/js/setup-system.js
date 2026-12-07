@@ -3,6 +3,7 @@
 // l'installazione il core si riavvia: la pagina continua a chiedere finché non risponde.
 // Copia di scorta: GET/POST /api/v1/system/backup (dischi USB, copia-su-sd.sh come root).
 
+import { LOCALE } from './i18n.js';
 const $ = (s) => document.querySelector(s);
 const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -100,7 +101,7 @@ export function initSystem(io) {
     const busy = bk.pending || s.fase === 'lavoro';
     const cls = { fatto: 'good', errore: 'bad' }[s.fase] || '';
     const mark = { fatto: '✓', errore: '✕', lavoro: '…' }[s.fase] || '';
-    const when = s.quando ? new Date(s.quando).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    const when = s.quando ? new Date(s.quando).toLocaleString(LOCALE, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
     const disks = (bk.disks || []).map((d) => `
       <div class="sy-disk"><span><b>${esc(d.model || 'Disco USB')}</b> · ${gb(d.bytes)} <span class="muted">(${esc(d.name)})</span></span>
         ${d.big_enough
@@ -135,7 +136,7 @@ export function initSystem(io) {
     }
     const s = st.state || {};
     const [cls, mark] = FASI[s.fase] || ['', ''];
-    const when = s.quando ? new Date(s.quando).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    const when = s.quando ? new Date(s.quando).toLocaleString(LOCALE, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
     const busy = st.pending || ['scarico', 'prova'].includes(s.fase);
     el.innerHTML = `
       <div class="sy-row"><span>Versione in uso</span><b>${esc(st.version || '—')}</b></div>

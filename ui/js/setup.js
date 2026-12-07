@@ -22,6 +22,7 @@ import { initPolar } from './setup-polar.js';
 import { initSystem } from './setup-system.js';
 import { initLicenza } from './setup-licenza.js';
 import { initStatus, mockStatus } from './setup-status.js';
+import { initHardware, defaultHardware } from './setup-hardware.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -79,7 +80,7 @@ async function mockApi(method, path, body) {
   // Anteprima di allarmi e stato del sistema: valori inventati.
   if (path === '/api/v1/alarms/test') return fake.session ? { ok: true, status: 200, json: { ok: true } } : { ok: false, status: 401, json: {} };
   if (path === '/api/v1/io') return { ok: true, status: 200, json: { master: { connected: true, di: '10010000', do: '00000000' } } };
-  if (path === '/api/v1/state') return { ok: true, status: 200, json: { values: { 'wind.tws': { value: 7.9, src: 'n2k', fresh: true } } } };
+  if (path === '/api/v1/state') return { ok: true, status: 200, json: { values: { 'wind.tws': { value: 7.9, src: 'n2k', fresh: true }, 'nav.position': { value: { lat: 45.6496, lon: 13.7562 }, src: 'gps-usb', fresh: !!fake.data.hardware?.gps?.enabled } } } };
   if (path === '/api/v1/licenza') {
     if (method === 'POST' && body?.code) fake.lic = true;
     const lic = fake.lic ? { state: 'valid', expires: '2027-12-06', daysLeft: 365, serial: 1, accepted: { terms: 1, name: 'Anteprima', when: '2026-12-06T10:00:00Z' } } : { state: 'none', accepted: null };
@@ -89,6 +90,18 @@ async function mockApi(method, path, body) {
   if (path === '/api/v1/demo') {
     if (method === 'PUT') { if ('on' in body) fake.demo = !!body.on; if (body.timeScale) fake.scale = body.timeScale; if ('gyro' in body) fake.gyro = !!body.gyro; if (body.cams) fake.cams = { ...(fake.cams || { bow: true, stern: false }), ...body.cams }; }
     return { ok: true, status: 200, json: { ok: true, on: !!fake.demo, timeScale: fake.scale || 1, gyro: !!fake.gyro, cams: fake.cams || { bow: true, stern: false } } };
+  }
+  if (path.startsWith('/api/v1/hardware')) {
+    const g = { ...defaultHardware().gps, ...(fake.data.hardware?.gps || {}) };
+    const gps = g.enabled ? { ...g, state: 'connected', port: '/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00', portBaud: 9600, sentences: 1234, errors: 0, lastAgeMs: 400 } : { ...g, state: 'off' };
+    const hh = fake.data.hardware?.heltec || {};
+    const heltec = { enabled: !!hh.enabled, device: hh.device || 'auto', inConfigFile: false, ...(hh.enabled ? { connected: true, lastAgeMs: 800, info: 'V4 fw 0.3.2 id NAV-5746 radio ok' } : {}) };
+    const bd = (k, ip) => { const b = fake.data.hardware?.[k] || {}; return { enabled: !!b.enabled, ip: b.ip || ip, connected: !!b.enabled }; };
+    return { ok: true, status: 200, json: { gps, heltec, board8: bd('board8', '192.168.50.10'), relays16: bd('relays16', '192.168.50.11'), n2k: { allowed: true, lastAgeMs: fake.data.hardware?.board8?.enabled ? 300 : null }, ais: { allowed: true, messages: 120, lastAgeMs: 2000, targets: 7 }, pilot: { allowed: true, lastSeenMs: 800, commands: true, link: true }, power: { allowed: true, listening: true, problem: null, devices: 5, configured: 5 }, cameras: { allowed: true, configured: 1, visionAllowed: true, vision: { ageS: 3, hailo: true, model: 'navplotter-marine' } }, demo: !!fake.demo, computer: { kind: 'raspberry', model: 'Raspberry Pi 5 Model B Rev 1.0', code: 'M83D-SXZ7' }, ports: [{ path: '/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00', name: 'u-blox AG - www.u-blox.com u-blox 7 - GPS GNSS Receiver', used: false }, { path: '/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit-if00', name: 'Espressif USB JTAG serial debug unit', used: true }] } };
+  }
+  if (path === '/api/v1/info') {
+    const on = !!fake.data.hardware?.gps?.enabled;
+    return { ok: true, status: 200, json: { sources: on ? [{ name: 'gps-usb', kind: 'GPS USB', connected: true, last_age_ms: 400, device_info: '/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00 · 9600 baud' }] : [] } };
   }
   if (path === '/api/v1/system/status') return { ok: true, status: 200, json: mockStatus() };
   if (path.startsWith('/api/v1/ble') || path === '/api/v1/setup/victron-key') return mockBle(method, path, body);
@@ -137,6 +150,7 @@ let panel = defaultPanel();
 let inputNames = {};
 let dirty = { boat: false, arch: false, panel: false, power: false, maps: false, traffic: false, cameras: false, alarms: false, polar: false, autopilot: false };
 let power = null;
+let hardware = null;
 let maps = null;
 let cameras = null;
 
@@ -158,6 +172,8 @@ async function load() {
   panel.channels ??= {};
   inputNames = clone(cfg.inputs) || {};
   power = cfg.power?.batteries ? clone(cfg.power) : defaultPower();
+  hardware = { ...defaultHardware(), ...clone(cfg.hardware || {}) };
+  hardware.gps = { ...defaultHardware().gps, ...(hardware.gps || {}) };
   maps = { ...defaultMaps(), ...(clone(cfg.maps) || {}) };
   maps.layers = { ...defaultMaps().layers, ...(maps.layers || {}) };
   cameras = cfg.cameras?.list ? clone(cfg.cameras) : defaultCameras();
@@ -228,15 +244,15 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---------- Pagine ----------
-const PAGES = ['boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'status', 'system', 'licenza', 'account'];
+const PAGES = ['status', 'hardware', 'boat', 'arch', 'power', 'io', 'lora', 'gyro', 'traffic', 'alarms', 'cameras', 'maps', 'system', 'licenza', 'account'];
 function showMain() {
   $('#su-login').hidden = true; $('#su-main').hidden = false;
   $('#su-user').hidden = false; $('#su-user').innerHTML = keep(cfg.email || '');
   $('#su-logout').hidden = false;
-  fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render(); polarPage.render(); fillPilot(); fillSelector();
+  hardwarePage.render(); fillBoat(); renderArch(); renderIo(); renderInputs(); powerPage.render(); mapsPage.render(); camerasPage.render(); fillTraffic(); alarmsPage.render(); polarPage.render(); fillPilot(); fillSelector();
   $('#su-acc-email').value = cfg.email || '';
   renderMounted();
-  showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'boat');
+  showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'status');
 }
 function showPage(p) {
   $$('#su-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.page === p));
@@ -253,9 +269,10 @@ function showPage(p) {
   if (p === 'system') systemPage.refresh();
   if (p === 'status') statusPage.refresh();
   if (p === 'licenza') licenzaPage.refresh();
+  if (p === 'hardware') hardwarePage.refresh();
 }
 $$('#su-tabs button').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
-window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'boat'); });
+window.addEventListener('hashchange', () => { if (!$('#su-main').hidden) showPage(location.hash.slice(1) || 'status'); });
 
 function msg(key, text, kind = '') {
   const el = $(`[data-msg="${key}"]`);
@@ -341,6 +358,27 @@ const systemPage = initSystem({
   msg: (text, cls) => msg('system', text, cls),
   confirm: (text) => confirmBox(text, 'Conferma'),
 });
+// ---------- Configurazione (livelli dell'hardware di bordo) ----------
+const hardwarePage = initHardware({
+  get: () => hardware,
+  set: (h) => { hardware = h; },
+  dirty: () => markDirty('hardware'),
+  api: (method, path, body) => api(method, path, body),
+  save: () => saveHardware(),
+});
+// Il Modbus 16 relè della Configurazione è l'estensione dell'Architettura: si tengono insieme.
+async function saveHardware() {
+  const body = { hardware: clone(hardware) };
+  const r16 = hardware.relays16?.enabled;
+  if (typeof r16 === 'boolean' && r16 !== (arch.extension === 'modbus16relays')) {
+    arch.extension = r16 ? 'modbus16relays' : null;
+    body.arch = { master: '8di8do', extension: arch.extension };
+    renderArch(); renderIo(); renderInputs();
+  }
+  await save('hardware', body);
+  hardwarePage.saved();
+}
+$('[data-save="hardware"]').addEventListener('click', () => saveHardware());
 const licenzaPage = initLicenza({ api: (method, path, body) => api(method, path, body) });
 const statusPage = initStatus({ api: (method, path, body) => api(method, path, body) });
 const mapsPage = initMaps({
@@ -371,11 +409,19 @@ $('[data-save="cameras"]').addEventListener('click', async () => {
 });
 
 // ---------- A) Barca ----------
-const BOAT_NUM = ['loa', 'beam', 'height', 'draft'];
+const BOAT_NUM = ['loa', 'beam', 'height', 'draft', 'fuelLph'];
 function fillBoat() {
   const b = cfg.boat || {};
   $$('[data-boat]').forEach((el) => { el.value = b[el.dataset.boat] ?? ''; });
+  $('[data-boat="kind"]').value = b.kind === 'motor' ? 'motor' : 'sail';
+  boatFig();
 }
+// Disegno della barca sotto i dati: a vela o a motore, come il tipo scelto.
+function boatFig() {
+  const k = $('[data-boat="kind"]').value;
+  $$('.su-boat-fig').forEach((f) => f.toggleAttribute('hidden', f.dataset.fig !== k)); // SVG: niente proprietà .hidden
+}
+$('[data-boat="kind"]').addEventListener('change', boatFig);
 $$('[data-boat]').forEach((el) => el.addEventListener('input', () => markDirty('boat')));
 $('[data-save="boat"]').addEventListener('click', () => {
   const boat = {};

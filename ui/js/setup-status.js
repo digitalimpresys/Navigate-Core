@@ -2,12 +2,13 @@
 // Giudizio in parole semplici, i numeri di adesso, chi consuma, Hailo, le ultime 24 ore
 // (due grafici separati: processore e temperatura) e gli eventi.
 
+import { LOCALE } from './i18n.js';
 const $ = (s) => document.querySelector(s);
 const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const num = (v, d = 0) => (Number.isFinite(v) ? v.toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d }) : '—');
+const num = (v, d = 0) => (Number.isFinite(v) ? v.toLocaleString(LOCALE, { minimumFractionDigits: d, maximumFractionDigits: d }) : '—');
 const gb = (b) => (b >= 1e9 ? `${num(b / 1e9, 1)} GB` : `${num(b / 1e6)} MB`);
-const hm = (t) => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
-const dayHm = (t) => new Date(t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const hm = (t) => new Date(t).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
+const dayHm = (t) => new Date(t).toLocaleString(LOCALE, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const MARK = { good: '✓', warn: '!', bad: '✕', info: '•' };
 
 function upFor(s) {
@@ -49,9 +50,32 @@ function chart(id, pts, key, { unit, max, warn, title }) {
     </svg><div class="st-tip" hidden></div></div>`;
 }
 
+const KIND = { raspberry: 'Raspberry Pi', docker: 'Computer con Docker (Windows, macOS o Linux)', linux: 'Computer Linux' };
+const SRC_NAME = { 'gps-usb': 'GPS USB', heltec: 'Heltec LoRa + GPS', simulatore: 'Barca simulata (dimostrazione)' };
+
+// La configurazione di bordo come la vede il core adesso: il computer, il suo codice e ogni
+// sorgente (scelta nel Setup → Configurazione o in core.toml) con il suo stato.
+function board(hw, info) {
+  if (!hw && !info) return '';
+  const c = hw?.computer;
+  const rows = [];
+  if (c) rows.push(`<li><span class="su-state good">✓</span> <b>${esc(KIND[c.kind] || 'Computer')}</b>${c.model ? ` · ${esc(c.model)}` : ''} · codice <b style="font-family:ui-monospace,monospace;letter-spacing:.08em">${esc(c.code)}</b></li>`);
+  for (const s of info?.sources || []) {
+    const age = s.last_age_ms == null ? null : Math.round(s.last_age_ms / 1000);
+    const live = s.connected && age != null && age < 10;
+    const mark = live ? '<span class="su-state good">✓</span>' : s.connected ? '<span class="su-state warn">●</span>' : '<span class="su-state bad">✕</span>';
+    const what = live ? 'riceve dati' : s.connected ? 'collegato, senza dati' : (s.last_error ? esc(s.last_error) : 'non collegato');
+    rows.push(`<li>${mark} <b>${esc(SRC_NAME[s.name] || s.name)}</b>${(SRC_NAME[s.name] || s.name) === s.kind ? '' : ` · ${esc(s.kind)}`} · ${what}${s.device_info ? ` · <span class="muted-s">${esc(s.device_info)}</span>` : ''}</li>`);
+  }
+  return `<div class="su-card mp-card" style="display:flex;flex-direction:column;gap:6px">
+      <div class="st-vh"><b>Configurazione di bordo</b> <a class="muted-s" href="#hardware">cambia in Configurazione</a></div>
+      <ul style="margin:0;padding-left:4px;list-style:none;display:flex;flex-direction:column;gap:6px">${rows.join('')}</ul>
+    </div>`;
+}
+
 export function initStatus(io) {
   const root = $('#su-status');
-  let timer = null, last = null;
+  let timer = null, last = null, hw = null, info = null;
 
   async function refresh() {
     clearTimeout(timer);
@@ -59,6 +83,10 @@ export function initStatus(io) {
     let r = null;
     try { r = await io.api('GET', '/api/v1/system/status'); } catch { r = null; }
     last = r?.ok ? r.json : null;
+    let h = null, i = null;
+    try { [h, i] = await Promise.all([io.api('GET', '/api/v1/hardware'), io.api('GET', '/api/v1/info')]); } catch { /* niente */ }
+    hw = h?.ok ? h.json : null;
+    info = i?.ok ? i.json : null;
     render();
     timer = setTimeout(refresh, 5000);
   }
@@ -79,7 +107,7 @@ export function initStatus(io) {
           : svc.error ? `<b class="bad">fermo</b>: ${esc(svc.error)}${/disconnect|ioctl/i.test(svc.error) ? ' · <b>si sblocca riavviando il Raspberry</b>' : ''}`
             : svc.hailo ? `<b class="good">al lavoro</b> con ${esc(svc.model || '?')}${svc.cameras?.length ? ` su ${svc.cameras.length} telecamer${svc.cameras.length > 1 ? 'e' : 'a'}` : ', nessuna telecamera col riconoscimento acceso'}`
               : 'servizio acceso senza Hailo';
-    root.querySelector('#st-body').innerHTML = `
+    root.querySelector('#st-body').innerHTML = `${board(hw, info)}
       <div class="su-card mp-card st-verdict ${v.level || ''}">
         <div class="st-vh"><span class="st-vm">${MARK[v.level] || ''}</span><b>${v.level === 'bad' ? 'Il Raspberry è al limite' : v.level === 'warn' ? 'Il Raspberry lavora molto' : 'Il Raspberry ha margine'}</b></div>
         <ul>${(v.why || []).map((w) => `<li>${esc(w)}</li>`).join('')}</ul>

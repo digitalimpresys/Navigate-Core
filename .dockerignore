@@ -1,0 +1,7 @@
+.git
+core/target
+firmware
+training
+vision
+**/*.png
+!ui/**/*.png

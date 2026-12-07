@@ -305,6 +305,10 @@ fn publish(src: &Source, s: &Status) {
 
 /// Un datagramma arrivato dall'interfaccia SeaTalk.
 pub fn on_datagram(src: &Source, d: &[u8]) {
+    // Setup → Configurazione → Pilota "No": il pilota non si legge né si comanda.
+    if !crate::hardware::pilot_allowed() {
+        return;
+    }
     if let Some(k) = decode_86(d) {
         tracing::debug!("SeaTalk: tasto {k:?} da un altro comando");
     }
@@ -418,7 +422,14 @@ fn stop_sim() {
 // ---------------------------------------------------------------- comandi
 
 fn commands_on() -> bool {
-    crate::setup::section("autopilot")["commands"].as_bool() == Some(true)
+    crate::hardware::pilot_allowed()
+        && crate::setup::section("autopilot")["commands"].as_bool() == Some(true)
+}
+
+/// Da quanti millisecondi il pilota non si sente (None: mai sentito).
+pub fn last_seen_ms() -> Option<u64> {
+    let seen = pilot().seen;
+    (seen > 0).then(|| now_ms().saturating_sub(seen))
 }
 
 fn bad(code: StatusCode, msg: &str) -> Response {
