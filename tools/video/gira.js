@@ -39,7 +39,7 @@ const card = (title, sub, extra = '') => `<!doctype html><html><head><meta chars
 const TITLE = `<div style="position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#eaf2fb;
   background:radial-gradient(ellipse at top,#16365a,#0a1626 70%);font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif">
   <div>${ICON}<h1 style="font-size:84px;margin:28px 0 10px">Navigate Core</h1>
-  <p style="font-size:40px;margin:0 auto;max-width:90vw;color:#a9bfd6;line-height:1.3">The all-touch onboard system for your boat</p></div></div>`;
+  <p style="font-size:40px;margin:0 auto;max-width:90vw;color:#a9bfd6;line-height:1.3">The all-touch infotainment system and on-board computer for your boat</p></div></div>`;
 
 // Didascalia in basso sopra la pagina.
 async function caption(p, text) {
