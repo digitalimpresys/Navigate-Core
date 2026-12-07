@@ -17,6 +17,9 @@ export function defaultHardware() {
     board8: { ip: '192.168.50.10' },
     relays16: { ip: '192.168.50.11' },
     n2k: {},
+    power: {},
+    cameras: {},
+    vision: {},
   };
 }
 
@@ -32,6 +35,8 @@ const ICON = {
   board8: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8v3M8 15v1M16 8v1M16 13v3"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="11" r="1.5"/>',
   relays16: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10v4M10 10v4M14 10v4M18 10v4"/>',
   bt: '<path d="M7 7l10 10-5 4V3l5 4L7 17"/>',
+  power: '<rect x="3" y="7" width="16" height="12" rx="2"/><path d="M19 11h2v4h-2M7 4v3M15 4v3M8 13h3M9.5 11.5v3M13 13h3"/>',
+  cameras: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/>',
   cam: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/>',
   pilot: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M12 3v7M12 14v7M3 12h7M14 12h7"/>',
 };
@@ -40,11 +45,9 @@ const ic = (k) => `<svg viewBox="0 0 24 24" class="ic">${ICON[k]}</svg>`;
 // Le voci che verranno, nell'ordine scelto con Gianni.
 const NEXT = [
   ['ais', 'AIS', 'le navi intorno'],
-  ['bt', 'Batterie e caricabatterie Bluetooth', 'Victron, BM6, LiTime'],
-  ['cam', 'Telecamere e riconoscimento', 'telecamere IP e Hailo'],
   ['pilot', 'Pilota automatico', 'SeaTalk 1'],
 ];
-const SHORT = { ais: 'AIS', bt: 'Batterie', cam: 'Telecamere', pilot: 'Pilota' };
+const SHORT = { ais: 'AIS', pilot: 'Pilota' };
 
 const fmtPos = (p) => {
   if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return '';
@@ -95,6 +98,9 @@ export function initHardware(io) {
     if (k === 'gyro') return !!vals['sys.imu.calibration']?.fresh;
     if (k === 'board8' || k === 'relays16') return !!st?.[k]?.enabled;
     if (k === 'n2k') return st?.n2k?.lastAgeMs != null && st.n2k.lastAgeMs < 60000;
+    if (k === 'power') return (st?.power?.configured || 0) > 0;
+    if (k === 'cameras') return (st?.cameras?.configured || 0) > 0;
+    if (k === 'vision') return on('cameras') && !!st?.cameras?.vision;
     return false;
   };
   const heltecGps = () => on('heltec');
@@ -150,15 +156,42 @@ export function initHardware(io) {
     if (a != null && a < 10000) return ['good', 'riceve dati'];
     return ['warn', 'nessun dato dalla rete'];
   }
-  const STATES = { computer: computerState, gps: gpsState, heltec: heltecState, gyro: gyroState, board8: () => boardState('board8'), relays16: () => boardState('relays16'), n2k: n2kState };
+  function powerState() {
+    if (!on('power')) return ['off', 'non c\'è'];
+    const p = st?.power;
+    if (!p) return ['warn', 'il core non risponde'];
+    if (!p.allowed) return ['warn', 'salvataggio…'];
+    if (p.problem) return ['bad', 'Bluetooth: problema'];
+    if (!p.configured) return ['warn', 'nessun apparecchio impostato'];
+    if (p.devices > 0) return ['good', p.devices === 1 ? '1 apparecchio letto' : `${p.devices} apparecchi letti`];
+    return p.listening ? ['info', 'in ascolto…'] : ['warn', 'nessun apparecchio letto'];
+  }
+  function camerasState() {
+    if (!on('cameras')) return ['off', 'non c\'è'];
+    const c = st?.cameras;
+    if (!c) return ['warn', 'il core non risponde'];
+    if (!c.allowed) return ['warn', 'salvataggio…'];
+    if (!c.configured) return ['warn', 'nessuna telecamera impostata'];
+    return ['good', c.configured === 1 ? '1 telecamera' : `${c.configured} telecamere`];
+  }
+  function visionState() {
+    if (!on('vision')) return ['off', 'spento'];
+    const c = st?.cameras, v = c?.vision;
+    if (c && !c.visionAllowed) return ['warn', 'salvataggio…'];
+    if (!v || v.ageS > 20) return ['bad', 'il servizio non risponde'];
+    if (v.error) return ['bad', 'fermo'];
+    return v.hailo ? ['good', `al lavoro${v.model ? ` · ${v.model}` : ''}`] : ['warn', 'senza Hailo'];
+  }
+  const STATES = {
+    power: powerState, cameras: camerasState, vision: visionState, computer: computerState, gps: gpsState, heltec: heltecState, gyro: gyroState, board8: () => boardState('board8'), relays16: () => boardState('relays16'), n2k: n2kState };
 
   const MARK = { good: '✓', warn: '●', bad: '✕', info: '…', off: '–' };
   const pill = ([lvl, txt]) => `<span class="hw-pill ${lvl}">${MARK[lvl]} ${esc(txt)}</span>`;
 
   // ---------- Pezzi della pagina ----------
-  function yesNo(key, on, disabled) {
+  function yesNo(key, on, disabled, q = 'C\'è a bordo?') {
     return `<div class="hw-yn">
-      <span class="hw-yn-q">C'è a bordo?</span>
+      <span class="hw-yn-q">${q}</span>
       <div class="hw-seg"><button class="${on ? 'on' : ''}" data-yn="${key}" data-v="1" ${disabled ? 'disabled' : ''}>Sì</button><button class="${on ? '' : 'on'}" data-yn="${key}" data-v="0" ${disabled ? 'disabled' : ''}>No</button></div>
     </div>`;
   }
@@ -249,8 +282,25 @@ export function initHardware(io) {
       <p class="muted-s">La 8DI8DO si collega alla rete NMEA 2000 della barca con il suo ingresso CAN (solo lettura: Navigate non scrive mai sulla rete) e passa i messaggi al Raspberry sul cavo di rete. Arrivano vento, profondità, velocità, motore e quello che gli strumenti mettono in rete.</p>`;
   }
 
+  function powerBody() {
+    return `<p class="muted-s">Si leggono via Bluetooth, senza fili: caricabatterie e regolatori Victron (Blue Smart, SmartSolar, Orion Smart) con la loro chiave da VictronConnect, tester BM6 sulle batterie al piombo, BMS delle batterie al litio LiTime. Batterie, caricabatterie e schema dell'impianto si impostano nella pagina Impianto elettrico.</p>
+      <div class="hw-row"><button class="set-btn" data-goto="power">Impianto elettrico</button></div>`;
+  }
+
+  function camerasBody() {
+    const v = on('vision');
+    return `<p class="muted-s">Telecamere IP via rete (ONVIF e RTSP), anche brandeggiabili: si vedono sugli schermi e si girano da sole verso i pericoli. Indirizzi, utenti e brandeggio si impostano nella pagina Telecamere.</p>
+      <div class="hw-row"><button class="set-btn" data-goto="cameras">Telecamere</button></div>
+      <div class="hw-sub">
+        <div class="hw-top" style="grid-template-columns:1fr auto">
+          <div class="hw-tt"><b>Riconoscimento oggetti (Hailo)</b><span class="muted-s">Con la scheda Hailo-8 sul Raspberry: barche, persone e boe riquadrate nelle immagini delle telecamere.</span></div>
+          <div class="hw-side">${yesNo('vision', v, false, 'Lo uso?')}<div data-live="vision"></div></div>
+        </div>
+      </div>`;
+  }
+
   function strip() {
-    const items = [['computer', 'Computer'], ['gps', 'GPS USB'], ['internet', 'Internet'], ['heltec', 'Heltec'], ['gyro', 'Giroscopio'], ['board8', '8DI8DO'], ['relays16', 'Relè 16'], ['n2k', 'NMEA 2000']];
+    const items = [['computer', 'Computer'], ['gps', 'GPS USB'], ['internet', 'Internet'], ['heltec', 'Heltec'], ['gyro', 'Giroscopio'], ['board8', '8DI8DO'], ['relays16', 'Relè 16'], ['n2k', 'NMEA 2000'], ['power', 'Batterie'], ['cameras', 'Telecamere']];
     return `<nav class="hw-strip">${items.map(([k, l]) => `<button class="hw-chip" data-jump="${k}">${ic(k)}<span>${l}</span><i data-dot="${k}" class="hw-dot"></i></button>`).join('')}${NEXT.map(([k]) => `<span class="hw-chip later">${ic(k)}<span>${SHORT[k]}</span></span>`).join('')}</nav>`;
   }
 
@@ -288,9 +338,17 @@ export function initHardware(io) {
     toggle: { on: on('n2k') },
     body: n2kBody(),
   })}
+      ${card('power', 8, 'Batterie e caricabatterie', 'Tensione, corrente e carica di batterie, caricabatterie, pannelli solari e alternatore, letti via Bluetooth.', {
+    toggle: { on: on('power') },
+    body: powerBody(),
+  })}
+      ${card('cameras', 9, 'Telecamere e riconoscimento', 'Le telecamere di bordo e il riconoscimento di barche e persone nelle immagini.', {
+    toggle: { on: on('cameras') },
+    body: camerasBody(),
+  })}
       <section class="su-card hw-later">
         <b>In arrivo, in quest'ordine</b>
-        <ol start="8">${NEXT.map(([k, l, d]) => `<li>${ic(k)}<b>${l}</b><span class="muted-s">${d}</span></li>`).join('')}</ol>
+        <ol start="10">${NEXT.map(([k, l, d]) => `<li>${ic(k)}<b>${l}</b><span class="muted-s">${d}</span></li>`).join('')}</ol>
       </section>`;
     bind();
     renderLive();

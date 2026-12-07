@@ -337,6 +337,24 @@ pub fn n2k_allowed() -> bool {
     crate::setup::section("hardware")["n2k"]["enabled"].as_bool() != Some(false)
 }
 
+// ---------- Batterie, telecamere, riconoscimento: si usano salvo un "No" nel Setup ----------
+
+fn allowed(key: &str) -> bool {
+    crate::setup::section("hardware")[key]["enabled"].as_bool() != Some(false)
+}
+
+pub fn power_allowed() -> bool {
+    allowed("power")
+}
+
+pub fn cameras_allowed() -> bool {
+    allowed("cameras")
+}
+
+pub fn vision_allowed() -> bool {
+    cameras_allowed() && allowed("vision")
+}
+
 pub fn heltec_enabled() -> bool {
     HWant::now().enabled
 }
@@ -673,6 +691,8 @@ async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
         "board8": board_status(&BOARDS[0]),
         "relays16": board_status(&BOARDS[1]),
         "n2k": n2k,
+        "power": power_status(),
+        "cameras": cameras_status(),
         "gps": gps,
         "heltec": heltec,
         "demo": crate::demo::active(),
@@ -709,6 +729,29 @@ fn computer_kind(model: Option<&str>, docker: bool) -> &'static str {
     } else {
         "linux"
     }
+}
+
+fn power_status() -> Value {
+    let b = crate::ble::status();
+    let devices = b["devices"].as_array().map_or(0, Vec::len);
+    json!({
+        "allowed": power_allowed(),
+        "listening": b["listening"],
+        "problem": b["problem"],
+        "devices": devices,
+        "configured": crate::setup::ble_targets().len() + crate::setup::victron_keys().len(),
+    })
+}
+
+fn cameras_status() -> Value {
+    let n = crate::cameras::parse(&crate::setup::section("cameras")).len();
+    let v = crate::camvision::vision_report();
+    json!({
+        "allowed": cameras_allowed(),
+        "configured": n,
+        "visionAllowed": vision_allowed(),
+        "vision": v.map(|(age, r)| json!({ "ageS": age, "hailo": r["hailo"], "model": r["model"], "error": r["error"] })),
+    })
 }
 
 pub fn router() -> Router {

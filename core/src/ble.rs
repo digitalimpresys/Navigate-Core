@@ -241,9 +241,10 @@ fn with<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
 }
 
 fn wanted() -> bool {
-    !crate::setup::victron_keys().is_empty()
-        || !crate::setup::ble_targets().is_empty()
-        || with(|s| s.search_until.is_some_and(|t| t > Instant::now()))
+    crate::hardware::power_allowed()
+        && (!crate::setup::victron_keys().is_empty()
+            || !crate::setup::ble_targets().is_empty()
+            || with(|s| s.search_until.is_some_and(|t| t > Instant::now())))
 }
 
 /// Un annuncio Victron ricevuto: decifra, pubblica sul bus e aggiorna l'elenco.
@@ -719,7 +720,7 @@ pub fn spawn_poller(bus: Arc<Bus>) {
         let src = Source::new("ble", 5);
         loop {
             let targets = crate::setup::ble_targets();
-            if targets.is_empty() {
+            if targets.is_empty() || !crate::hardware::power_allowed() {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 continue;
             }

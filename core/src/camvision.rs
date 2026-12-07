@@ -104,7 +104,9 @@ pub fn router() -> Router {
 /// Telecamere da guardare: con il riconoscimento acceso e, se non va "anche a finestra
 /// chiusa", solo se una pagina le sta mostrando.
 fn wanted(c: &Cam, viewed: &HashMap<String, Instant>) -> bool {
-    c.detect && (c.detect_always || viewed.get(&c.id).is_some_and(|t| t.elapsed() < VIEW_HOLD))
+    crate::hardware::vision_allowed()
+        && c.detect
+        && (c.detect_always || viewed.get(&c.id).is_some_and(|t| t.elapsed() < VIEW_HOLD))
 }
 
 async fn vision_cameras() -> Json<Value> {
