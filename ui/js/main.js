@@ -152,7 +152,7 @@ $('#recenter').addEventListener('click', () => (realOn ? realMap.recenter() : ch
 // Nord in alto o prua in alto (solo la carta vera gira; si ricorda sullo schermo).
 function showUp() {
   const head = (() => { try { return localStorage.getItem('nc.mapUp') === 'head'; } catch { return false; } })();
-  $('#map-up-l').textContent = head ? t('Prua') : 'N';
+  $('#map-up-l').textContent = head ? (lang === 'en' ? 'HDG' : 'Prua') : 'N'; // corto: deve stare nel cerchio
   $('#map-up').classList.toggle('on', head);
   $('#map-up').title = head ? t('Prua in alto: tocca per il nord in alto') : t('Nord in alto: tocca per la prua in alto');
 }
