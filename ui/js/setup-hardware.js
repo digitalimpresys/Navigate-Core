@@ -244,7 +244,13 @@ export function initHardware(io) {
         <div class="hw-code"><span>Codice identificativo</span><b>${esc(c?.code || '—')}</b></div>
         <button class="set-btn" id="hw-copy" ${c?.code ? '' : 'disabled'}>Copia</button>
       </div>
-      <p class="muted-s">Il codice serve per avere il codice di attivazione (Setup → Attivazione): mandalo a chi ti ha dato Navigate Core.${c?.kind === 'docker' ? ' Con Docker il codice e le impostazioni restano nei dati di Navigate (il volume navigate-dati): finché non lo cancelli, restano anche dopo un aggiornamento o un riavvio.' : ''}</p>`;
+      <p class="muted-s">Il codice serve per avere il codice di attivazione (Setup → Attivazione): mandalo a chi ti ha dato Navigate Core.${c?.kind === 'docker' ? ' Con Docker il codice e le impostazioni restano nei dati di Navigate (il volume navigate-dati): finché non lo cancelli, restano anche dopo un aggiornamento o un riavvio.' : ''}</p>
+      ${os === 'raspberry' ? `<div class="hw-sub">
+        <b>Scheda SD di riserva o passaggio a SSD</b>
+        <p class="muted-s"><b>SD di riserva</b>: metti una scheda SD da almeno 16 GB in un lettore USB, collegalo al Raspberry e in Sistema → Copia di scorta premi "Copia qui". Se un giorno la scheda del Raspberry si rompe, basta mettere quella e riaccendere: si riparte con tutte le impostazioni.</p>
+        <p class="muted-s"><b>Passare a un SSD</b> (più veloce e più robusto della SD): collega un SSD USB, per esempio Samsung T7, a una porta USB blu e fai la stessa copia sull'SSD. Poi spegni, togli la SD e riaccendi: il Raspberry parte dall'SSD. La SD che togli resta come riserva.</p>
+        <a class="set-btn" href="#system">Apri la Copia di scorta</a>
+      </div>` : ''}`;
   }
 
   function gpsBody() {
@@ -429,7 +435,7 @@ export function initHardware(io) {
     root.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => { location.hash = b.dataset.goto; }));
     root.querySelectorAll('[data-ports]').forEach((b) => b.addEventListener('click', async () => { await poll(true); render(); }));
         root.querySelectorAll('[data-gyro-kind]').forEach((b) => b.addEventListener('click', () => { hw.gyro.kind = b.dataset.gyroKind; io.set(hw); render(); io.save(); }));
-    root.querySelector('#hw-os')?.addEventListener('change', (e) => { hw.computer.os = e.target.value; touch(); });
+    root.querySelector('#hw-os')?.addEventListener('change', (e) => { hw.computer.os = e.target.value; touch(); render(); });
     root.querySelector('#hw-copy')?.addEventListener('click', async (e) => {
       try { await navigator.clipboard.writeText(st?.computer?.code || ''); e.target.textContent = 'Copiato'; } catch { e.target.textContent = 'Non copiato'; }
     });

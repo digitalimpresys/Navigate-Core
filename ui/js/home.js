@@ -5,7 +5,8 @@ import * as store from './store.js';
 import { initKioskExit } from './kiosk.js';
 import { initSafety } from './safety.js';
 import { initTheme, onTheme } from './theme.js';
-import { createBoat3D, LIGHTS, MODES } from './boat3d.js';
+import { createBoat3D, LIGHTS, MODES, lightsFor } from './boat3d.js';
+import { watchBoatKind } from './boatkind.js';
 import { startElectricalMock } from './electrical-source.js';
 import { createRealIo } from './realio.js';
 import { initDemo } from './demo.js';
@@ -103,12 +104,15 @@ onTheme((t) => boat.setTheme(t));
 boat.setTheme(document.documentElement.dataset.theme);
 
 // ---------- Pannello luci ----------
-$('#lp-list').innerHTML = LIGHTS.map((l) => `
+function lightList(kind) {
+  $('#lp-list').innerHTML = lightsFor(kind).map((l) => `
   <div class="light-row" data-id="${l.id}" style="--lamp:${l.css}">
     <span class="lamp"></span>
     <span><div class="l-name">${l.name}</div><div class="l-sub">${l.where} · ${l.arc}</div></span>
     <span class="l-state">Spenta</span>
   </div>`).join('');
+}
+lightList('sail');
 
 // Lo stato delle luci arriva dal quadro elettrico (simulato solo in dimostrazione).
 // Fanali sulle uscite vere (8DI8DO): le combinazioni li comandano davvero, anche fuori demo.
@@ -151,6 +155,15 @@ renderStates();
 
 document.querySelectorAll('#mode-seg button').forEach((b) => b.addEventListener('click', () => panel.setRoles(MODE_CIRCUITS[b.dataset.mode])));
 if (MODE_CIRCUITS[params.get('mode')]) panel.setRoles(MODE_CIRCUITS[params.get("mode")]);
+
+// Barca a vela o a motore (Setup → Barca): modello, posto delle luci e niente "A vela" a motore.
+watchBoatKind((k) => {
+  boat.setKind(k);
+  lightList(k);
+  const sailBtn = document.querySelector('#mode-seg button[data-mode="sail"]');
+  if (sailBtn) sailBtn.hidden = k === 'motor';
+  renderStates();
+});
 
 // ---------- Viste rapide ----------
 document.querySelectorAll('.view-btns button[data-view]').forEach((b) => b.addEventListener('click', () => boat.viewFrom(+b.dataset.view)));

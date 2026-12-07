@@ -409,11 +409,19 @@ $('[data-save="cameras"]').addEventListener('click', async () => {
 });
 
 // ---------- A) Barca ----------
-const BOAT_NUM = ['loa', 'beam', 'height', 'draft'];
+const BOAT_NUM = ['loa', 'beam', 'height', 'draft', 'fuelLph'];
 function fillBoat() {
   const b = cfg.boat || {};
   $$('[data-boat]').forEach((el) => { el.value = b[el.dataset.boat] ?? ''; });
+  $('[data-boat="kind"]').value = b.kind === 'motor' ? 'motor' : 'sail';
+  boatFig();
 }
+// Disegno della barca sotto i dati: a vela o a motore, come il tipo scelto.
+function boatFig() {
+  const k = $('[data-boat="kind"]').value;
+  $$('.su-boat-fig').forEach((f) => f.toggleAttribute('hidden', f.dataset.fig !== k)); // SVG: niente proprietà .hidden
+}
+$('[data-boat="kind"]').addEventListener('change', boatFig);
 $$('[data-boat]').forEach((el) => el.addEventListener('input', () => markDirty('boat')));
 $('[data-save="boat"]').addEventListener('click', () => {
   const boat = {};

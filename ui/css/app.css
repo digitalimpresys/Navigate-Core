@@ -281,6 +281,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pos { border-radius: 14px; padding: 8px 14px; font-size: 14px; color: var(--text-2); line-height: 1.45; }
 
 .map-controls { position: absolute; top: 14px; right: 14px; display: grid; gap: 10px; }
+.map-up span { font-size: 15px; font-weight: 800; letter-spacing: .02em; }
+#map-up.on, #map-full.on { color: var(--accent); box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+/* Carta a tutto schermo: la colonna di sinistra si nasconde */
+.view-nav.map-full { grid-template-columns: 1fr; }
+.view-nav.map-full .boat-panel { display: none; }
 .round {
   width: 56px; height: 56px;
   border-radius: 50%;
@@ -613,6 +618,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .scene .boom { stroke: var(--text-2); stroke-width: 3; stroke-linecap: round; }
 .scene .sail { fill: var(--sail); stroke: var(--sail-edge); stroke-width: 1; filter: url(#sailShadow); }
 .scene .sail-seam { fill: none; stroke: var(--sail-edge); stroke-width: 0.6; }
+.scene .glass { fill: #0c1621; opacity: 0.85; }
+.scene .roof { fill: var(--hull); stroke: var(--hull-2); stroke-width: 1.2; filter: url(#sailShadow); }
+.scene .radome { fill: var(--hull); stroke: var(--text-3); stroke-width: 1.2; }
+.scene .rail { fill: none; stroke: var(--text-3); stroke-width: 1.2; opacity: 0.8; }
+.scene [hidden] { display: none; }
 .scene .shadow { fill: #000; opacity: 0.35; filter: url(#blur8); }
 .scene .wind-app { fill: var(--app-wind); }
 .scene .wind-true { fill: var(--true-wind); }

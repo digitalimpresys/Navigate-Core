@@ -2,12 +2,13 @@
 // Giudizio in parole semplici, i numeri di adesso, chi consuma, Hailo, le ultime 24 ore
 // (due grafici separati: processore e temperatura) e gli eventi.
 
+import { LOCALE } from './i18n.js';
 const $ = (s) => document.querySelector(s);
 const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const num = (v, d = 0) => (Number.isFinite(v) ? v.toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d }) : '—');
+const num = (v, d = 0) => (Number.isFinite(v) ? v.toLocaleString(LOCALE, { minimumFractionDigits: d, maximumFractionDigits: d }) : '—');
 const gb = (b) => (b >= 1e9 ? `${num(b / 1e9, 1)} GB` : `${num(b / 1e6)} MB`);
-const hm = (t) => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
-const dayHm = (t) => new Date(t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const hm = (t) => new Date(t).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
+const dayHm = (t) => new Date(t).toLocaleString(LOCALE, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const MARK = { good: '✓', warn: '!', bad: '✕', info: '•' };
 
 function upFor(s) {

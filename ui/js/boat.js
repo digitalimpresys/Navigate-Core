@@ -3,10 +3,14 @@ import { lang, t } from './i18n.js';
 // prua-in-alto. Grafica originale del progetto, interamente SVG.
 
 import { deg } from './units.js';
+import { watchBoatKind } from './boatkind.js';
 
 const R = 205;          // raggio anello bussola
 const MAST = [0, -38];  // posizione albero
 const TACK = [0, -116]; // punto di mura del fiocco
+
+// Barca a motore (Setup → Barca): scafo più largo con lo specchio di poppa dritto.
+const HULL_M = 'M0,-126 C27,-100 45,-52 46,0 L46,106 Q46,113 39,113 L-39,113 Q-46,113 -46,106 L-46,0 C-45,-52 -27,-100 0,-126 Z';
 
 const HULL = 'M0,-124 C27,-94 41,-42 41,8 C41,58 37,94 31,114 Q0,121 -31,114 C-37,94 -41,58 -41,8 C-41,-42 -27,-94 0,-124 Z';
 
@@ -85,7 +89,23 @@ export function createBoat(container) {
     <g id="wind-app">${windArrow('wind-app', 'A')}</g>
 
     <g id="boat">
-      <ellipse class="shadow" cx="10" cy="12" rx="44" ry="124"/>
+      <ellipse class="shadow" cx="10" cy="12" rx="46" ry="124"/>
+      <g id="boat-motor" hidden>
+        <rect class="deck" x="-40" y="110" width="80" height="13" rx="3"/>
+        <path class="hull-shade" d="${HULL_M}"/>
+        <path class="hull" d="${scaled(HULL_M, 0.95)}"/>
+        <path class="deck" d="${scaled(HULL_M, 0.87)}"/>
+        <path class="rail" d="${scaled(HULL_M, 0.92)}"/>
+        <rect class="hatch" x="-10" y="-92" width="20" height="15" rx="3"/>
+        <path class="cabin" d="M-33,-36 Q-31,-62 0,-68 Q31,-62 33,-36 L35,44 L-35,44 Z"/>
+        <path class="glass" d="M-29,-34 Q-25,-52 0,-56 Q25,-52 29,-34 L30,-22 Q0,-34 -30,-22 Z"/>
+        <rect class="cockpit" x="-39" y="50" width="78" height="58" rx="9"/>
+        <rect class="hatch" x="-34" y="94" width="68" height="10" rx="3"/>
+        <rect class="roof" x="-31" y="-18" width="62" height="70" rx="9"/>
+        <circle class="radome" cx="0" cy="8" r="10"/>
+        <circle class="mast" cx="0" cy="-8" r="3.5"/>
+      </g>
+      <g id="boat-sail">
       <path class="hull-shade" d="${HULL}"/>
       <path class="hull" d="${scaled(HULL, 0.95)}"/>
       <path class="deck" d="${scaled(HULL, 0.86)}"/>
@@ -111,6 +131,7 @@ export function createBoat(container) {
         <line class="boom" x1="0" y1="-38" x2="0" y2="74"/>
       </g>
       <circle class="mast" cx="0" cy="-38" r="5"/>
+      </g>
     </g>
   </svg>
   <div class="cw-name" data-i18n-skip hidden></div>
@@ -209,6 +230,12 @@ export function createBoat(container) {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+
+  // Vela o motore (Setup → Barca): cambia solo il disegno.
+  watchBoatKind((k) => {
+    $('boat-sail').toggleAttribute('hidden', k === 'motor');
+    $('boat-motor').toggleAttribute('hidden', k !== 'motor');
+  });
 
   return {
     update({ heading, cog, awa, twa, sog, roll, wp }) {

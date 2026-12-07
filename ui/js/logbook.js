@@ -2,7 +2,7 @@
 // a destra le voci del giorno con i dati del momento; in alto i tasti per scrivere una voce a mano.
 // Le voci non si cancellano né si modificano: una correzione è una nuova nota, come sulla carta.
 
-import { t } from './i18n.js';
+import { t, LOCALE } from './i18n.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -36,7 +36,7 @@ function latlon(lat, lon) {
 const hhmm = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 function dayTitle(day, today) {
   const [y, m, d] = day.split('-').map(Number);
-  const s = new Date(y, m - 1, d).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const s = new Date(y, m - 1, d).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const yest = new Date(); yest.setDate(yest.getDate() - 1);
   const yd = `${yest.getFullYear()}-${pad(yest.getMonth() + 1)}-${pad(yest.getDate())}`;
   return day === today ? `${t('Oggi')} · ${s}` : day === yd ? `${t('Ieri')} · ${s}` : s.charAt(0).toUpperCase() + s.slice(1);
