@@ -20,6 +20,8 @@ export function defaultHardware() {
     power: {},
     cameras: {},
     vision: {},
+    ais: {},
+    pilot: {},
   };
 }
 
@@ -41,13 +43,6 @@ const ICON = {
   pilot: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M12 3v7M12 14v7M3 12h7M14 12h7"/>',
 };
 const ic = (k) => `<svg viewBox="0 0 24 24" class="ic">${ICON[k]}</svg>`;
-
-// Le voci che verranno, nell'ordine scelto con Gianni.
-const NEXT = [
-  ['ais', 'AIS', 'le navi intorno'],
-  ['pilot', 'Pilota automatico', 'SeaTalk 1'],
-];
-const SHORT = { ais: 'AIS', pilot: 'Pilota' };
 
 const fmtPos = (p) => {
   if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return '';
@@ -101,6 +96,8 @@ export function initHardware(io) {
     if (k === 'power') return (st?.power?.configured || 0) > 0;
     if (k === 'cameras') return (st?.cameras?.configured || 0) > 0;
     if (k === 'vision') return on('cameras') && !!st?.cameras?.vision;
+    if (k === 'ais') return (st?.ais?.messages || 0) > 0;
+    if (k === 'pilot') return st?.pilot?.lastSeenMs != null || !!st?.pilot?.commands;
     return false;
   };
   const heltecGps = () => on('heltec');
@@ -182,7 +179,25 @@ export function initHardware(io) {
     if (v.error) return ['bad', 'fermo'];
     return v.hailo ? ['good', `al lavoro${v.model ? ` · ${v.model}` : ''}`] : ['warn', 'senza Hailo'];
   }
+  function aisState() {
+    if (!on('ais')) return ['off', 'non c\'è'];
+    const a = st?.ais;
+    if (!a) return ['warn', 'il core non risponde'];
+    if (!a.allowed) return ['warn', 'salvataggio…'];
+    if (a.lastAgeMs != null && a.lastAgeMs < 120000) return ['good', a.targets === 1 ? '1 nave sulla carta' : `${a.targets} navi sulla carta`];
+    return ['warn', 'nessun messaggio AIS'];
+  }
+  function pilotState() {
+    if (!on('pilot')) return ['off', 'non c\'è'];
+    const p = st?.pilot;
+    if (!p) return ['warn', 'il core non risponde'];
+    if (!p.allowed) return ['warn', 'salvataggio…'];
+    if (p.lastSeenMs != null && p.lastSeenMs < 10000) return ['good', p.link && p.commands ? 'si sente e si comanda' : 'si sente'];
+    if (!p.link) return ['warn', 'manca l\'interfaccia SeaTalk'];
+    return ['warn', 'il pilota non si sente'];
+  }
   const STATES = {
+    ais: aisState, pilot: pilotState,
     power: powerState, cameras: camerasState, vision: visionState, computer: computerState, gps: gpsState, heltec: heltecState, gyro: gyroState, board8: () => boardState('board8'), relays16: () => boardState('relays16'), n2k: n2kState };
 
   const MARK = { good: '✓', warn: '●', bad: '✕', info: '…', off: '–' };
@@ -299,9 +314,23 @@ export function initHardware(io) {
       </div>`;
   }
 
+  function aisBody() {
+    return `<div class="hw-row">
+        <div class="su-field"><span>Arriva al Raspberry</span><div class="hw-tags"><span>Dalla rete NMEA 2000</span><span>Da un ricevitore AIS (USB o rete)</span></div></div>
+      </div>
+      <p class="muted-s">Il core prende i messaggi AIS da dove arrivano: dalla rete NMEA 2000 della barca (attraverso la 8DI8DO) o da un ricevitore AIS collegato via USB o in rete. Le navi compaiono sulla carta con i loro allarmi di collisione; distanze e allarmi si impostano nella pagina Traffico.</p>
+      <div class="hw-row"><button class="set-btn" data-goto="traffic">Traffico</button></div>`;
+  }
+
+  function pilotBody() {
+    const p = st?.pilot;
+    return `<p class="muted-s">Autohelm ST4000 (e piloti Raymarine simili) su SeaTalk 1: lo stato si legge, e con l'interfaccia SeaTalk si danno gli stessi comandi del telecomando (Auto, Standby, ±1°, ±10°, virata). ${p && !p.link ? 'Manca ancora l\'interfaccia SeaTalk: per ora il pilota si può solo leggere, se passa dalla rete NMEA 2000.' : ''}</p>
+      <div class="hw-row"><button class="set-btn" data-goto="boat">Impostazioni pilota</button></div>`;
+  }
+
   function strip() {
-    const items = [['computer', 'Computer'], ['gps', 'GPS USB'], ['internet', 'Internet'], ['heltec', 'Heltec'], ['gyro', 'Giroscopio'], ['board8', '8DI8DO'], ['relays16', 'Relè 16'], ['n2k', 'NMEA 2000'], ['power', 'Batterie'], ['cameras', 'Telecamere']];
-    return `<nav class="hw-strip">${items.map(([k, l]) => `<button class="hw-chip" data-jump="${k}">${ic(k)}<span>${l}</span><i data-dot="${k}" class="hw-dot"></i></button>`).join('')}${NEXT.map(([k]) => `<span class="hw-chip later">${ic(k)}<span>${SHORT[k]}</span></span>`).join('')}</nav>`;
+    const items = [['computer', 'Computer'], ['gps', 'GPS USB'], ['internet', 'Internet'], ['heltec', 'Heltec'], ['gyro', 'Giroscopio'], ['board8', '8DI8DO'], ['relays16', 'Relè 16'], ['n2k', 'NMEA 2000'], ['power', 'Batterie'], ['cameras', 'Telecamere'], ['ais', 'AIS'], ['pilot', 'Pilota']];
+    return `<nav class="hw-strip">${items.map(([k, l]) => `<button class="hw-chip" data-jump="${k}">${ic(k)}<span>${l}</span><i data-dot="${k}" class="hw-dot"></i></button>`).join('')}</nav>`;
   }
 
   // ---------- Disegno ----------
@@ -346,10 +375,14 @@ export function initHardware(io) {
     toggle: { on: on('cameras') },
     body: camerasBody(),
   })}
-      <section class="su-card hw-later">
-        <b>In arrivo, in quest'ordine</b>
-        <ol start="10">${NEXT.map(([k, l, d]) => `<li>${ic(k)}<b>${l}</b><span class="muted-s">${d}</span></li>`).join('')}</ol>
-      </section>`;
+      ${card('ais', 10, 'AIS', 'Le navi intorno: nome, rotta, velocità e rischio di collisione.', {
+    toggle: { on: on('ais') },
+    body: aisBody(),
+  })}
+      ${card('pilot', 11, 'Pilota automatico', 'Il pilota della barca, letto e comandato dagli schermi.', {
+    toggle: { on: on('pilot') },
+    body: pilotBody(),
+  })}`;
     bind();
     renderLive();
   }

@@ -247,6 +247,14 @@ impl Input {
             self.count_only();
             return;
         }
+        // Setup → Configurazione → AIS "No": le navi vere non si usano (la demo sì).
+        if text.starts_with('!')
+            && !crate::hardware::ais_allowed()
+            && &*self.source.name != crate::sim::SOURCE_NAME
+        {
+            self.count_only();
+            return;
+        }
         if text.starts_with('!') && crate::ais::feed_0183(text) {
             self.stats.sentences.fetch_add(1, Ordering::Relaxed);
             self.stats.last_ms.store(now_ms(), Ordering::Relaxed);
@@ -378,6 +386,10 @@ impl Input {
                 &self.source,
                 [("sys.n2k.simulator", serde_json::json!(now_ms()))],
             );
+            return;
+        }
+        if !crate::hardware::ais_allowed() && crate::ais::is_ais_pgn(pgn) {
+            self.count_only();
             return;
         }
         if crate::ais::feed_n2k(pgn, data) {

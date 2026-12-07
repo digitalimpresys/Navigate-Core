@@ -228,6 +228,12 @@ pub fn is_setup_board(s: &crate::config::SourceCfg) -> bool {
 }
 
 pub fn spawn_boards(bus: Arc<Bus>, cfg: &Config) -> Vec<Arc<Input>> {
+    SEATALK.store(
+        cfg.sources
+            .iter()
+            .any(|s| matches!(s.kind, SourceKind::Seatalk { .. })),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let mut out = Vec::new();
     for b in BOARDS.iter() {
         let mut priority = 3;
@@ -353,6 +359,14 @@ pub fn cameras_allowed() -> bool {
 
 pub fn vision_allowed() -> bool {
     cameras_allowed() && allowed("vision")
+}
+
+pub fn ais_allowed() -> bool {
+    allowed("ais")
+}
+
+pub fn pilot_allowed() -> bool {
+    allowed("pilot")
 }
 
 pub fn heltec_enabled() -> bool {
@@ -692,6 +706,13 @@ async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
         "relays16": board_status(&BOARDS[1]),
         "n2k": n2k,
         "power": power_status(),
+        "ais": ais_status(),
+        "pilot": json!({
+            "allowed": pilot_allowed(),
+            "lastSeenMs": crate::autopilot::last_seen_ms(),
+            "commands": crate::setup::section("autopilot")["commands"].as_bool() == Some(true),
+            "link": seatalk_configured(),
+        }),
         "cameras": cameras_status(),
         "gps": gps,
         "heltec": heltec,
@@ -729,6 +750,23 @@ fn computer_kind(model: Option<&str>, docker: bool) -> &'static str {
     } else {
         "linux"
     }
+}
+
+fn ais_status() -> Value {
+    let (messages, _, last) = crate::ais::stats();
+    json!({
+        "allowed": ais_allowed(),
+        "messages": messages,
+        "lastAgeMs": (last > 0).then(|| crate::bus::now_ms().saturating_sub(last)),
+        "targets": crate::ais::targets(),
+    })
+}
+
+static SEATALK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// C'è un'interfaccia SeaTalk in core.toml (per comandare il pilota).
+fn seatalk_configured() -> bool {
+    SEATALK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 fn power_status() -> Value {

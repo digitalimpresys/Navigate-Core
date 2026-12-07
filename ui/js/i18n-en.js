@@ -1203,6 +1203,18 @@ export const EN = {
   "il servizio non risponde": "the service does not answer",
   "fermo": "stopped",
   "senza Hailo": "without Hailo",
+  "Le navi intorno: nome, rotta, velocità e rischio di collisione.": "Ships around: name, course, speed and collision risk.",
+  "Dalla rete NMEA 2000": "From the NMEA 2000 network",
+  "Da un ricevitore AIS (USB o rete)": "From an AIS receiver (USB or network)",
+  "Il core prende i messaggi AIS da dove arrivano: dalla rete NMEA 2000 della barca (attraverso la 8DI8DO) o da un ricevitore AIS collegato via USB o in rete. Le navi compaiono sulla carta con i loro allarmi di collisione; distanze e allarmi si impostano nella pagina Traffico.": "The core takes AIS messages wherever they come from: the boat's NMEA 2000 network (through the 8DI8DO) or an AIS receiver connected by USB or network. Ships appear on the chart with their collision alarms; distances and alarms are set on the Traffic page.",
+  "Il pilota della barca, letto e comandato dagli schermi.": "The boat's autopilot, read and controlled from the screens.",
+  "Impostazioni pilota": "Autopilot settings",
+  "1 nave sulla carta": "1 ship on the chart",
+  "nessun messaggio AIS": "no AIS message",
+  "si sente e si comanda": "heard and controlled",
+  "si sente": "heard",
+  "manca l'interfaccia SeaTalk": "the SeaTalk interface is missing",
+  "il pilota non si sente": "the autopilot is not heard",
   "Configurazione di bordo": "On-board configuration",
   "cambia in Configurazione": "change in Configuration",
   "Computer": "Computer",
@@ -1243,6 +1255,7 @@ export const EN = {
 const tr = (s) => EN[s] ?? s;
 const SRC = { 'del core': 'from the core', 'dello schermo': 'from the screen', nota: 'known' };
 export const PATTERNS = [
+  [/^(\d+) navi sulla carta$/, '$1 ships on the chart'],
   [/^(\d+) apparecchi letti$/, '$1 devices read'],
   [/^(\d+) telecamere$/, '$1 cameras'],
   [/^al lavoro( · (.+))?$/, (m, a, mod) => `working${mod ? ` · ${mod}` : ''}`],
