@@ -80,7 +80,12 @@ servito() { curl -fs --max-time 3 "http://127.0.0.1:$PORT/version.json" 2>/dev/n
 riavvia_kiosk() {
   # Le pagine si ricaricano da sole quando cambia version.json (ui/js/version-watch.js), sul Pi
   # e sui tablet: qui non serve chiudere Chromium.
-  :
+  # La voce di menu fatta da un install.sh vecchio prende l'icona di Navigate (se c'è).
+  local f
+  for f in /home/*/.local/share/applications/navigate-core.desktop; do
+    [ -f "$f" ] && [ -f "$PREFIX/ui/img/icona-512.png" ] \
+      && sed -i "s|^Icon=applications-internet\$|Icon=$PREFIX/ui/img/icona-512.png|" "$f" 2>/dev/null || true
+  done
 }
 
 # Prova la versione $1 (già in versioni/): cambio, riavvio, attesa; se va male torna a $2.

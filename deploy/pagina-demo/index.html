@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="img/icona.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icona-192.png">
 <title>Try Navigate Core</title>
 <style>
   :root { --bg:#0b1220; --panel:#121c2e; --line:#22314a; --text:#e8eef8; --muted:#9fb0c8; --accent:#3fb6ff; --warn:#e0a100; }
@@ -36,11 +38,13 @@
   #zoom img { max-width:100%; max-height:100%; border-radius:10px; box-shadow:0 10px 40px rgba(0,0,0,.6); }
   #zoom span { position:absolute; top:14px; right:22px; font-size:34px; color:#fff; }
   @media (max-width:760px) { .shots { grid-template-columns:1fr; } header h1 { font-size:30px; } }
+header .logo { display: block; width: 96px; height: 96px; margin: 0 auto 12px; filter: drop-shadow(0 6px 14px rgba(0,0,0,.35)); }
 </style>
 </head>
 <body>
 <div class="lang" role="group" aria-label="Language"><button data-set="en">EN</button><button data-set="it">IT</button></div>
 <header>
+  <img class="logo" src="img/icona.svg" alt="Navigate Core" width="96" height="96">
   <h1><span lang="en">Try Navigate Core</span><span lang="it">Prova Navigate Core</span></h1>
   <p lang="en">The all-touch onboard system for your boat: chart, AIS, alarms, electrical system and switches, cameras. Here you try it in <span class="tag">DEMO</span>: a simulated boat sails around the Gulf of Trieste in the bora, among cargo ships, fishing boats and sailing yachts. You can also set up the Setup as if it were your own boat.</p>
   <p lang="it">Il sistema di bordo tutto touch per la tua barca: carta, AIS, allarmi, impianto elettrico e interruttori, telecamere. Qui lo provi in <span class="tag">DEMO</span>: una barca simulata fa il giro del Golfo di Trieste con la bora, tra mercantili, pescherecci e barche a vela. Puoi anche impostare il Setup come se fosse la tua barca.</p>

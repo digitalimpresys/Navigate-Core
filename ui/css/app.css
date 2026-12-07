@@ -159,10 +159,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sb-center { font-size: 20px; font-weight: 600; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
 
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: 0.04em; margin-right: 6px; }
+/* l'icona di Navigate (ui/img/icona.svg) */
 .brand-mark {
-  width: 18px; height: 18px; border-radius: 50%;
-  background: conic-gradient(from 200deg, var(--accent), var(--accent-2), var(--accent));
-  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 60%, transparent);
+  width: 26px; height: 26px; border-radius: 7px;
+  background: url(../img/icona.svg) center / cover no-repeat;
 }
 
 .chip {
