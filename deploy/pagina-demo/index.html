@@ -134,13 +134,14 @@ sudo reboot</pre>
   (async () => {
     const base = 'https://abacus.jasoncameron.dev/';
     const k = 'digitalimpresys-navigate-core-demo/visite';
+    const PRIMA = 175; // persone passate prima del contatore (Gianni: si parte da 176)
     try {
       const nuovo = !localStorage.getItem('nc-visita');
       const r = await fetch(base + (nuovo ? 'hit/' : 'get/') + k);
       if (!r.ok) return;
       const { value } = await r.json();
       if (nuovo) localStorage.setItem('nc-visita', '1');
-      document.getElementById('visite-n').textContent = Number(value).toLocaleString('it-IT');
+      document.getElementById('visite-n').textContent = (Number(value) + PRIMA).toLocaleString('it-IT');
       document.getElementById('visite').hidden = false;
     } catch { /* contatore non raggiungibile: niente riquadro */ }
   })();
