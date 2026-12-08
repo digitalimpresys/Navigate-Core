@@ -1330,6 +1330,8 @@ export const EN = {
   "Copia in corso: puoi continuare a usare Navigate. Non staccare il lettore finché non compare \"pronta\".": "Copy in progress: you can keep using Navigate. Do not unplug the reader until \"ready\" appears.",
   "Il core non risponde (forse si sta riavviando con la versione nuova)…": "The core is not answering (it may be restarting with the new version)…",
   "Gli aggiornamenti non sono installati su questo sistema: sul Raspberry lancia": "Updates are not installed on this system: on the Raspberry run",
+  "Questa copia gira in Docker: si aggiorna dal computer o server che la ospita, non da qui. Versione attuale:": "This copy runs in Docker: update it from the computer or server that hosts it, not from here. Current version:",
+  "Comandi (le impostazioni restano nel volume dei dati):": "Commands (settings stay in the data volume):",
   "Versione in uso": "Version in use",
   "Canale degli aggiornamenti": "Update channel",
   "Versione precedente": "Previous version",

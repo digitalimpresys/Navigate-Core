@@ -27,6 +27,9 @@ RUN mkdir -p /out && if [ "$MAPPA" = 1 ]; then \
 
 # --- 3. immagine finale -------------------------------------------------------------------------
 FROM debian:bookworm-slim
+# Versione scritta nella pagina Setup → Sistema (la mette il workflow demo.yml col commit di main).
+ARG COMMIT=demo
+ARG COMMIT_DATE=
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=core /src/core/target/release/navigate-core /opt/navigate-core/bin/navigate-core
@@ -36,7 +39,7 @@ COPY --from=mappa /out/ /opt/navigate-core/mappe/
 COPY deploy/docker/core.toml /etc/navigate/core.toml
 COPY deploy/docker/avvio.sh /opt/navigate-core/avvio.sh
 RUN chmod 755 /opt/navigate-core/avvio.sh && mkdir -p /var/lib/navigate \
-    && printf '{"commit":"demo","commitDate":"","installed":"","localChanges":false}\n' > /opt/navigate-core/ui/version.json
+    && printf '{"commit":"%s","commitDate":"%s","installed":"","localChanges":false,"docker":true}\n' "$COMMIT" "$COMMIT_DATE" > /opt/navigate-core/ui/version.json
 VOLUME /var/lib/navigate
 EXPOSE 8080
 ENTRYPOINT ["/opt/navigate-core/avvio.sh"]
