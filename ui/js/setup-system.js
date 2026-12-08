@@ -130,8 +130,18 @@ export function initSystem(io) {
   function render() {
     const el = root.querySelector('#sy-update');
     if (!st) { el.innerHTML = '<p class="muted">Il core non risponde (forse si sta riavviando con la versione nuova)…</p>'; return; }
+    if (!st.available && st.docker) {
+      el.innerHTML = '<p class="muted">Questa copia gira in Docker: si aggiorna dal computer o server che la ospita, non da qui. Versione attuale: <b>' + esc(st.version || '?') + '</b>. Comandi (le impostazioni restano nel volume dei dati):</p>'
+        + '<pre class="sy-cmd">docker pull ghcr.io/digitalimpresys/navigate-core-demo:latest\ndocker rm -f navigate\ndocker run -d --name navigate -p 8080:8080 -v navigate-dati:/var/lib/navigate --restart unless-stopped ghcr.io/digitalimpresys/navigate-core-demo</pre>';
+      return;
+    }
     if (!st.available) {
       el.innerHTML = '<p class="muted">Gli aggiornamenti non sono installati su questo sistema: sul Raspberry lancia <code>./deploy/raspberry-pi/install.sh</code> una volta.</p>';
+      return;
+    }
+    if (st.packages === false) {
+      el.innerHTML = '<p class="muted">Gli aggiornamenti dal Setup scaricano i pacchetti pronti per Raspberry (arm64): su questo computer non funzionano. Versione attuale: <b>' + esc(st.version || '?') + '</b>. Per aggiornare, dalla cartella di navigate-core:</p>'
+        + '<pre class="sy-cmd">git pull\n./deploy/raspberry-pi/install.sh</pre>';
       return;
     }
     const s = st.state || {};

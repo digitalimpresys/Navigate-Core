@@ -55,6 +55,10 @@ async fn status() -> Json<Value> {
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
     Json(json!({
         "available": Path::new(UPDATER).exists(),
+        // In Docker non c'è navigate-aggiorna: la pagina spiega come si aggiorna l'immagine.
+        "docker": Path::new("/.dockerenv").exists(),
+        // I pacchetti pronti sono solo arm64: su x86 il tasto Installa non può funzionare.
+        "packages": std::env::consts::ARCH == "aarch64",
         "version": version,
         "previous": previous,
         "channel": std::fs::read_to_string(Path::new(APP_DIR).join("canale"))
