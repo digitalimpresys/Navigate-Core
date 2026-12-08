@@ -40,6 +40,9 @@
   #zoom span { position:absolute; top:14px; right:22px; font-size:34px; color:#fff; }
   @media (max-width:760px) { .shots { grid-template-columns:1fr; } header h1 { font-size:30px; } }
   footer .marchi { margin:6px 0 0; font-size:13px; }
+  .visite { display:inline-flex; align-items:center; gap:10px; margin:0 0 18px; padding:8px 18px; border-radius:999px; background:var(--panel); border:1px solid var(--line); font-size:16px; color:var(--muted); }
+  .visite b { color:var(--text); font-size:22px; font-variant-numeric:tabular-nums; }
+  .visite[hidden] { display:none; }
   .online { margin:22px auto 0; }
   .btn-online { display:inline-block; padding:14px 30px; border-radius:999px; background:var(--accent); color:#00131f; font-weight:800; font-size:19px; text-decoration:none; box-shadow:0 6px 18px rgba(63,182,255,.3); }
   .btn-online:hover { filter:brightness(1.08); }
@@ -52,6 +55,7 @@ header .logo { display: block; width: 96px; height: 96px; margin: 0 auto 12px; f
 <div class="lang" role="group" aria-label="Language"><button data-set="en">EN</button><button data-set="it">IT</button></div>
 <header>
   <img class="logo" src="img/icona.svg" alt="Navigate Core" width="96" height="96">
+  <div class="visite" id="visite" hidden>👥 <b id="visite-n"></b> <span lang="en">people have visited</span><span lang="it">persone sono passate di qui</span></div>
   <h1><span lang="en">Try Navigate Core</span><span lang="it">Prova Navigate Core</span></h1>
   <p lang="en">The all-touch infotainment system and on-board computer for your boat: one screen for navigation, instruments, lights and electrical panel, alarms, cameras and logbook. It works as a true chartplotter, with offline charts, NMEA 2000 and AIS with collision alarms. And it brings something new on board: cameras that turn to danger by themselves, object recognition, and a LoRa mesh network alongside AIS to talk with other Navigate Core boats, with no phone signal.</p>
   <p lang="en">Here you try it in <span class="tag">DEMO</span>: a simulated boat sails around the Gulf of Trieste in the bora, among cargo ships, fishing boats and sailing yachts. You can also set up the Setup as if it were your own boat.</p>
@@ -126,6 +130,20 @@ sudo reboot</pre>
   const q = new URLSearchParams(location.search).get('lang');
   let saved = null; try { saved = localStorage.getItem('nc.demo.lang'); } catch {}
   setLang(q === 'it' || q === 'en' ? q : saved || 'en');
+  // Contatore delle visite (Abacus, gratuito, senza dati personali): una volta per browser.
+  (async () => {
+    const base = 'https://abacus.jasoncameron.dev/';
+    const k = 'digitalimpresys-navigate-core-demo/visite';
+    try {
+      const nuovo = !localStorage.getItem('nc-visita');
+      const r = await fetch(base + (nuovo ? 'hit/' : 'get/') + k);
+      if (!r.ok) return;
+      const { value } = await r.json();
+      if (nuovo) localStorage.setItem('nc-visita', '1');
+      document.getElementById('visite-n').textContent = Number(value).toLocaleString('it-IT');
+      document.getElementById('visite').hidden = false;
+    } catch { /* contatore non raggiungibile: niente riquadro */ }
+  })();
   // Server demo online: l'indirizzo non compare nella pagina, solo nel tasto.
   document.getElementById('online').href = 'http://' + [80, 211, 90, 24].join('.') + ':8080/';
   document.querySelectorAll('.lang button').forEach((b) => b.addEventListener('click', () => setLang(b.dataset.set)));
