@@ -39,6 +39,11 @@
   #zoom img { max-width:100%; max-height:100%; border-radius:10px; box-shadow:0 10px 40px rgba(0,0,0,.6); }
   #zoom span { position:absolute; top:14px; right:22px; font-size:34px; color:#fff; }
   @media (max-width:760px) { .shots { grid-template-columns:1fr; } header h1 { font-size:30px; } }
+  .online { margin:22px auto 0; }
+  .btn-online { display:inline-block; padding:14px 30px; border-radius:999px; background:var(--accent); color:#00131f; font-weight:800; font-size:19px; text-decoration:none; box-shadow:0 6px 18px rgba(63,182,255,.3); }
+  .btn-online:hover { filter:brightness(1.08); }
+  .online .cred { color:var(--muted); font-size:15px; margin-top:10px; }
+  .online .cred code { color:var(--text); user-select:all; }
 header .logo { display: block; width: 96px; height: 96px; margin: 0 auto 12px; filter: drop-shadow(0 6px 14px rgba(0,0,0,.35)); }
 </style>
 </head>
@@ -51,6 +56,10 @@ header .logo { display: block; width: 96px; height: 96px; margin: 0 auto 12px; f
   <p lang="en">Here you try it in <span class="tag">DEMO</span>: a simulated boat sails around the Gulf of Trieste in the bora, among cargo ships, fishing boats and sailing yachts. You can also set up the Setup as if it were your own boat.</p>
   <p lang="it">Il sistema di infotainment e computer di bordo tutto touch per la tua barca: un solo schermo per navigazione, strumenti, luci e quadro elettrico, allarmi, telecamere e giornale di bordo. Funziona come un vero chartplotter, con carte offline, NMEA 2000 e AIS con allarmi di collisione. E porta a bordo novità: telecamere che si girano da sole verso il pericolo, riconoscimento degli oggetti e una rete mesh LoRa che affianca l'AIS per dialogare con le altre barche Navigate Core, anche senza campo del telefono.</p>
   <p lang="it">Qui lo provi in <span class="tag">DEMO</span>: una barca simulata fa il giro del Golfo di Trieste con la bora, tra mercantili, pescherecci e barche a vela. Puoi anche impostare il Setup come se fosse la tua barca.</p>
+  <div class="online">
+    <a class="btn-online" id="online" href="#" target="_blank" rel="noopener"><span lang="en">Try it online now</span><span lang="it">Provala subito online</span></a>
+    <p class="cred"><span lang="en">For the Setup, log in with</span><span lang="it">Per il Setup entra con</span> <code>navigate.core.demo@gmail.com</code> · <span lang="en">password</span><span lang="it">password</span> <code>Demo£2026</code></p>
+  </div>
 </header>
 <main>
   <div class="shots">
@@ -115,6 +124,8 @@ sudo reboot</pre>
   const q = new URLSearchParams(location.search).get('lang');
   let saved = null; try { saved = localStorage.getItem('nc.demo.lang'); } catch {}
   setLang(q === 'it' || q === 'en' ? q : saved || 'en');
+  // Server demo online: l'indirizzo non compare nella pagina, solo nel tasto.
+  document.getElementById('online').href = 'http://' + [80, 211, 90, 24].join('.') + ':8080/';
   document.querySelectorAll('.lang button').forEach((b) => b.addEventListener('click', () => setLang(b.dataset.set)));
   // Foto: un tocco la ingrandisce, un altro tocco (o Esc) la chiude.
   const zoom = document.getElementById('zoom'), big = zoom.querySelector('img');
