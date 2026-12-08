@@ -9,7 +9,7 @@ import { startDataSource, fetchInfo } from './source.js';
 import { initKioskExit } from './kiosk.js';
 import { createMap, setSimulated } from './map.js';
 import { createRoutesView } from './routes.js';
-import { initOnScreenKeyboard } from './osk.js';
+import { initOnScreenKeyboard, oskEnabled, setOskEnabled } from './osk.js';
 import { initSafety } from './safety.js';
 import { initAutopilot, createPilotView } from './autopilot.js';
 import { createCamPip } from './campip.js';
@@ -32,6 +32,7 @@ function sailsUp() {
   return !litCache.set.has('steaming') && !litCache.set.has('anchor');
 }
 import { createHeel, createHighway, createRadar, createPager } from './navviews.js';
+import { getUp, setUp, nextUp, onUpChange, createDirTracker } from './orient.js';
 const hms = (t) => new Date(t).toLocaleTimeString(LOCALE);
 
 const $ = (s) => document.querySelector(s);
@@ -54,6 +55,10 @@ document.querySelectorAll('#lang-seg button').forEach((b) => {
   b.classList.toggle('on', b.dataset.lang === lang);
   b.addEventListener('click', () => { if (b.dataset.lang !== lang) changeLang(b.dataset.lang); });
 });
+// Tastiera a schermo nostra: spenta di default, si accende per questo schermo.
+function showOsk() { const on = oskEnabled(); document.querySelectorAll('#osk-seg button').forEach((b) => b.classList.toggle('on', (b.dataset.osk === 'on') === on)); }
+document.querySelectorAll('#osk-seg button').forEach((b) => b.addEventListener('click', () => { setOskEnabled(b.dataset.osk === 'on'); showOsk(); }));
+showOsk();
 // Il cambio lingua ricarica la pagina: prima si controlla che non si perda niente (MOB in invio,
 // core spento: la pagina non si riaprirebbe e sparirebbe il pulsante MOB).
 let langBusy = false;
@@ -149,20 +154,23 @@ function useRealMap(on) {
 $('#zoom-in').addEventListener('click', () => (realOn ? realMap.zoom(1) : chart.zoom(1.4)));
 $('#zoom-out').addEventListener('click', () => (realOn ? realMap.zoom(-1) : chart.zoom(1 / 1.4)));
 $('#recenter').addEventListener('click', () => (realOn ? realMap.recenter() : chart.recenter()));
-// Nord in alto o prua in alto (solo la carta vera gira; si ricorda sullo schermo).
+// Nord in alto, prua in alto o rotta in alto: il tasto li fa girare tutti e tre. Vale per la
+// carta vera e per il radar; si ricorda sullo schermo.
+const UP_TXT = {
+  north: { l: 'N', it: 'Nord in alto: tocca per la prua in alto', en: 'North up: tap for head up' },
+  head: { l: 'Prua', le: 'HDG', it: 'Prua in alto: tocca per la rotta in alto', en: 'Head up: tap for course up' },
+  course: { l: 'Rotta', le: 'COG', it: 'Rotta in alto: tocca per il nord in alto', en: 'Course up: tap for north up' },
+};
 function showUp() {
-  const head = (() => { try { return localStorage.getItem('nc.mapUp') === 'head'; } catch { return false; } })();
-  $('#map-up-l').textContent = head ? (lang === 'en' ? 'HDG' : 'Prua') : 'N'; // corto: deve stare nel cerchio
-  $('#map-up').classList.toggle('on', head);
-  $('#map-up').title = head ? t('Prua in alto: tocca per il nord in alto') : t('Nord in alto: tocca per la prua in alto');
+  const m = getUp(), u = UP_TXT[m];
+  $('#map-up-l').textContent = lang === 'en' ? u.le || u.l : u.l; // corto: deve stare nel cerchio
+  $('#map-up').classList.toggle('on', m !== 'north');
+  $('#map-up').title = lang === 'en' ? u.en : u.it;
 }
-$('#map-up').addEventListener('click', () => {
-  let head = false;
-  try { head = localStorage.getItem('nc.mapUp') !== 'head'; localStorage.setItem('nc.mapUp', head ? 'head' : 'north'); } catch { /* ignorato */ }
-  realMap?.setUp(head ? 'head' : 'north');
-  showUp();
-});
+$('#map-up').addEventListener('click', () => setUp(nextUp(getUp())));
+onUpChange(showUp);
 showUp();
+const radarDir = createDirTracker();
 // Carta a tutto schermo e ritorno: la carta prende anche il posto della colonna di sinistra
 // (barra di stato, allarmi e menu restano).
 $('#map-full').addEventListener('click', () => {
@@ -291,7 +299,7 @@ function render(msg) {
   boat.update({ heading: hdgAny, cog: g('nav.cog'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll'), wp: { btw: g('route.btw'), name: g('route.nextWp')?.name } });
   heel.update(g('nav.roll'), imuMount?.verified === true ? '' : 'montaggio da verificare', imuMount?.verified === true);
   {
-    // Direzione di riferimento per strada e radar: in prova di rotta la rotta simulata (la prua
+    // Direzione di riferimento per la strada: in prova di rotta la rotta simulata (la prua
     // del giroscopio è quella vera, ferma al tavolo); altrimenti la prua, poi il COG.
     const own = g('nav.position'), cog = g('nav.cog'), sog = g('nav.sog');
     const simOn = g('sim.route')?.active || own?.sim === true;
@@ -302,7 +310,20 @@ function render(msg) {
     else if (Number.isFinite(cog) && Number.isFinite(sog) && sog > 0.5 * 0.514444) { ref = cog; label = 'rotta (COG) in alto: manca la prua'; }
     const ok = own && Number.isFinite(own.lat);
     const targets = g('ais.targets') || [];
-    radar.update(ok && ref !== null ? { own, hdg: ref, label, targets } : null);
+    // Il radar segue l'orientamento della carta (nord, prua o rotta in alto).
+    {
+      const m = getUp();
+      const hasDir = ref !== null;
+      let up = null, rlabel = label;
+      if (m === 'north') { up = 0; rlabel = 'nord in alto'; }
+      else if (m === 'course') {
+        const moving = Number.isFinite(cog) && Number.isFinite(sog) && sog > 0.5 * 0.514444;
+        if (simOn && Number.isFinite(cog)) up = cog;
+        else if (moving || hasDir) up = radarDir.course({ heading: ref, cog, sog });
+        rlabel = simOn ? label : moving ? 'rotta in alto' : 'rotta in alto (barca ferma: ultima rotta)';
+      } else if (hasDir) { up = ref; rlabel = label || 'prua in alto'; }
+      radar.update(ok && up !== null ? { own, hdg: up, boatDir: ref, label: rlabel, targets } : null);
+    }
     // La strada va dove va la barca: in moto il COG, da ferma la stessa direzione del radar.
     const moving = Number.isFinite(cog) && Number.isFinite(sog) && sog > 0.5 * 0.514444;
     const road = simOn || !moving ? ref : cog;
