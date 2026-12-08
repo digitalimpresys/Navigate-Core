@@ -1,7 +1,7 @@
 import { t as tr, lang, keep } from './i18n.js';
 import { targetCard } from './map.js';
 // Pannello sinistro della Navigazione: indicatore di sbandamento e tre schermate da scorrere
-// (bussola con la barca, "strada" in prospettiva con le barche davanti, radar prua in alto).
+// (bussola con la barca, "strada" in prospettiva con le barche davanti, radar orientato come la carta).
 // Le barche sono quelle sentite via LoRa e le navi AIS (`ais.targets`). Grafica originale del progetto.
 
 const tname = (t) => t.name || (t.src === 'ais' ? `MMSI ${t.mmsi}` : '?');
@@ -407,7 +407,8 @@ export function createHighway(el) {
   };
 }
 
-// ---------- Radar (prua in alto) ----------
+// ---------- Radar (nord, prua o rotta in alto, come la carta) ----------
+// data.hdg è la direzione messa in alto (0 = nord), data.boatDir dove punta la barca.
 export function createRadar(el) {
   const RANGES = [0.25, 0.5, 1, 2, 4, 8];
   let mode = 'auto', range = 1;
@@ -469,7 +470,7 @@ export function createRadar(el) {
       if (i % 2 === 0) c.fillText(`${+(range * i / 4).toFixed(3)} NM`, cx + 3, cy - (R * i) / 4 + 12);
     }
     c.beginPath(); c.moveTo(cx, cy - R); c.lineTo(cx, cy + R); c.moveTo(cx - R, cy); c.lineTo(cx + R, cy); c.stroke();
-    // nord sul bordo (prua in alto)
+    // nord sul bordo
     if (data) {
       const a = -data.hdg;
       const nx = cx + Math.sin(a) * (R + 9), ny = cy - Math.cos(a) * (R + 9);
@@ -527,7 +528,11 @@ export function createRadar(el) {
     }
     // noi
     c.fillStyle = css('--accent', '#3ea6ff');
-    c.beginPath(); c.moveTo(cx, cy - 12); c.lineTo(cx + 7, cy + 9); c.lineTo(cx, cy + 5); c.lineTo(cx - 7, cy + 9); c.closePath(); c.fill();
+    const own = !data ? 0 : Number.isFinite(data.boatDir) ? data.boatDir - data.hdg : null; // null: direzione ignota
+    c.save(); c.translate(cx, cy);
+    if (own === null) { c.beginPath(); c.arc(0, 0, 7, 0, Math.PI * 2); c.fill(); }
+    else { c.rotate(own); c.beginPath(); c.moveTo(0, -12); c.lineTo(7, 9); c.lineTo(0, 5); c.lineTo(-7, 9); c.closePath(); c.fill(); }
+    c.restore();
     const info = !data ? 'nessuna posizione o direzione della barca' : [rel.length ? '' : 'nessuna barca sentita via LoRa', out ? `${out} fuori portata` : ''].filter(Boolean).join(' · ');
     const html = noteHtml(data ? data.label || 'prua in alto' : '', info);
     const full = (alarmsOut.length ? `<div class="lp-alarm">${tr('ALLARME fuori portata:')} ${keep(alarmsOut.join(', '))}</div>` : '') + html;

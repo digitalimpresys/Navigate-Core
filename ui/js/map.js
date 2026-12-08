@@ -3,6 +3,7 @@ const L = (it, en) => (lang === 'en' ? en : it);
 import { notice, noticeActions } from './dialogs.js';
 import { decodeMvt, renderTile } from './vector.js';
 import { laylineInfo, laylinesFor } from './laylines.js';
+import { getUp, setUp, onUpChange, createDirTracker } from './orient.js';
 // Carta vera: mappe a tasselli (Web Mercator) su canvas, con barca, traccia, waypoint, rotta e
 // barche LoRa vicine. Mappe: "online" (OpenStreetMap, serve internet), "offline" (tasselli
 // z/x/y.jpg serviti dal core in /tiles, dalla cartella dati) o "nessuna" (sfondo semplice).
@@ -180,11 +181,11 @@ export function createMap(container, opts = {}) {
   const c = cv.getContext('2d');
 
   const view = { lat: 43.7, lon: 10.3, z: 13, follow: true, crosshair: false };
-  // Orientamento: 'north' nord in alto, 'head' prua in alto (la carta gira con la barca).
-  let upMode = 'north';
-  try { if (localStorage.getItem('nc.mapUp') === 'head') upMode = 'head'; } catch { /* ignorato */ }
-  let rot = 0; // radianti: di quanto è girata la carta (la prua della barca con 'head')
-  let lastDir = 0;
+  // Orientamento (orient.js): nord, prua o rotta in alto, lo stesso del radar.
+  let upMode = getUp();
+  const upDir = createDirTracker();
+  const offUp = onUpChange((m) => { upMode = m; dirty = true; });
+  let rot = 0; // radianti: di quanto è girata la carta (la direzione in alto)
   const data = {
     own: null,          // { lat, lon, heading rad, cog rad, sog m/s, stale }
     targets: [],        // barche LoRa e navi AIS (ais.targets): { name, lat, lon, cog rad, sog m/s, alarm, src }
@@ -284,15 +285,6 @@ export function createMap(container, opts = {}) {
     const [dx, dy] = toWorld(px - cv.clientWidth / 2, py - cv.clientHeight / 2);
     return { lat: yToLat(latToY(view.lat, view.z) + dy, view.z), lon: xToLon(lonToX(view.lon, view.z) + dx, view.z) };
   }
-  // Direzione della barca da usare per la prua in alto: prua, altrimenti COG in movimento,
-  // altrimenti l'ultima conosciuta.
-  function ownDir() {
-    const o = data.own;
-    if (o && Number.isFinite(o.heading)) lastDir = o.heading;
-    else if (o && Number.isFinite(o.cog) && Number.isFinite(o.sog) && o.sog >= MOVING_MS) lastDir = o.cog;
-    return lastDir;
-  }
-
   function fit() {
     const dpr = window.devicePixelRatio || 1;
     const w = container.clientWidth, h = container.clientHeight;
@@ -325,7 +317,7 @@ export function createMap(container, opts = {}) {
     c.fillRect(0, 0, w, h);
     missing = 0;
     waiting = 0;
-    rot = upMode === 'head' ? ownDir() : 0;
+    rot = upDir.up(upMode, data.own);
     // Carta girata: si disegna un quadrato che copre anche gli angoli dello schermo.
     const R = rot ? Math.ceil(Math.hypot(w, h) / 2) : 0;
     const hw = rot ? R : w / 2, hh = rot ? R : h / 2;
@@ -494,7 +486,7 @@ export function createMap(container, opts = {}) {
       c.beginPath(); c.moveTo(w / 2 - 16, h / 2); c.lineTo(w / 2 + 16, h / 2); c.moveTo(w / 2, h / 2 - 16); c.lineTo(w / 2, h / 2 + 16); c.stroke();
     }
 
-    // Con la prua in alto una freccia indica dov'è il nord.
+    // Con la carta girata una freccia indica dov'è il nord.
     if (rot) {
       c.save(); c.translate(w - 100, 44); c.rotate(-rot);
       c.beginPath(); c.moveTo(0, -16); c.lineTo(7, 8); c.lineTo(0, 3); c.lineTo(-7, 8); c.closePath();
@@ -719,11 +711,11 @@ export function createMap(container, opts = {}) {
 
   const api = {
     sourceChanged: () => { tiles.clear(); vecTiles.clear(); dirty = true; },
-    destroy: () => { instances.delete(api); cv.remove(); alive = false; },
+    destroy: () => { instances.delete(api); offUp(); cv.remove(); alive = false; },
     zoom: (d) => setZoom(view.z + d),
     recenter: () => setFollow(true),
-    /** Nord in alto ('north') o prua in alto ('head'), ricordato sullo schermo. */
-    setUp: (u) => { upMode = u === 'head' ? 'head' : 'north'; try { localStorage.setItem('nc.mapUp', upMode); } catch { /* ignorato */ } dirty = true; },
+    /** Nord ('north'), prua ('head') o rotta ('course') in alto: vale anche per il radar. */
+    setUp: (u) => setUp(u),
     up: () => upMode,
     setFollow,
     center: (lat, lon) => { setFollow(false); view.lat = lat; view.lon = lon; dirty = true; },
