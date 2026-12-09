@@ -421,6 +421,7 @@ Aggiornato il 2 dicembre 2026. A bordo ci sono due schede, entrambe ESP32 con Et
 |---|---|---|---|
 | **Waveshare ESP32-S3-POE-ETH-8DI-8DO** ("8DI8DO") | master, sempre presente: le sue uscite M1…M8 le comanda l'amministratore dal Setup e può metterle nel pannello di guida | 8 uscite Darlington (assorbono fino a 500 mA), 8 ingressi optoisolati, CAN, RS485 | `io.master.do1…8`, `io.master.di1…8` |
 | **Waveshare Modbus POE ETH Relay 16CH** ("modbus16relays") | estensione servizi: gli interruttori A1…A16 del pannello. Sorgente `servizi`, `kind = "modbus"` | 16 relè 10 A (NA e NC), nessun ingresso, 2 porte LAN, PoE o 7…36 V | `io.servizi.do1…16` |
+| **Waveshare ESP32-S3-ETH** + BNO08x (giroscopio via cavo, `firmware/gyro-eth`) | alternativa al giroscopio Esp-Now, scelta in Setup → Configurazione → Giroscopio; IP predefinito 192.168.50.12, sorgente `giroscopio` | frasi HDM/XDR/ROT/PNVIMU su TCP 10110, corrette col montaggio come quelle della Heltec | `nav.headingMagnetic`, `nav.pitch`, `nav.roll`, `nav.rateOfTurn` |
 | KinCony KC868-A16 | estensione alternativa, non collegata al core (le sue uscite restano simulate) | 16 uscite, 16 ingressi | — |
 
 La modbus16relays parla Modbus TCP (porta 502, unità 1): il core legge le 16 bobine ogni mezzo

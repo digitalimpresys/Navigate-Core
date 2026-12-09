@@ -788,6 +788,12 @@ function renderMounted() {
   const on = cfg.sensors?.gyroMounted !== false;
   $$('#su-gyro-mounted button').forEach((b) => b.classList.toggle('on', (b.dataset.v === '1') === on));
   $('#su-gyro-body').hidden = !on;
+  // Giroscopio via cavo (ESP32-S3-ETH): niente Heltec, quindi niente associazione.
+  const eth = cfg.hardware?.gyro?.kind === 'ethernet';
+  $('#gp-row').hidden = eth;
+  $('#su-gyro-sub').textContent = (eth
+    ? 'BNO08x su ESP32-S3-ETH, via cavo di rete. Con «No» qui si nasconde l\'allineamento'
+    : 'BNO08x via ESP-NOW, ricevuto dalla Heltec. Con «No» qui si nascondono allineamento e associazione');
 }
 $$('#su-gyro-mounted button').forEach((b) => b.addEventListener('click', async () => {
   const sensors = { ...(cfg.sensors || {}), gyroMounted: b.dataset.v === '1' };
