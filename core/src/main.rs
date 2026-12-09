@@ -231,6 +231,7 @@ async fn main() {
     inputs.push(hardware::spawn(bus.clone(), &cfg));
     inputs.push(hardware::spawn_heltec(bus.clone(), &node, &cfg));
     inputs.extend(hardware::spawn_boards(bus.clone(), &cfg));
+    inputs.push(hardware::spawn_gyro_eth(bus.clone()));
     // Barca simulata: sempre pronta, si muove solo in modalità dimostrazione.
     // Senza codice di attivazione valido si parte (e si resta) in dimostrazione.
     demo::init(

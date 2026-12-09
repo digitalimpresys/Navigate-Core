@@ -132,6 +132,96 @@ pub fn gyro_allowed() -> bool {
     crate::setup::section("hardware")["gyro"]["enabled"].as_bool() != Some(false)
 }
 
+// ---------- Giroscopio via cavo (ESP32-S3-ETH, firmware/gyro-eth) ----------
+
+pub const GYRO_ETH_NAME: &str = "giroscopio";
+const GYRO_ETH_IP: &str = "192.168.50.12";
+const GYRO_ETH_PORT: u16 = 10110;
+static GYRO_ETH: Mutex<Option<Arc<Input>>> = Mutex::new(None);
+
+/// Nel Setup il giroscopio scelto è quello via cavo (ESP32-S3-ETH).
+pub fn gyro_is_ethernet() -> bool {
+    crate::setup::section("hardware")["gyro"]["kind"].as_str() == Some("ethernet")
+}
+
+/// `{ "gyro": { "enabled": true, "kind": "ethernet", "ip": "192.168.50.12" } }`: acceso solo
+/// con "via cavo" scelto e senza un "No" esplicito.
+fn gyro_eth_want(hw: &Value) -> BWant {
+    let g = &hw["gyro"];
+    let ip = g["ip"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(GYRO_ETH_IP);
+    BWant {
+        enabled: g["kind"].as_str() == Some("ethernet") && g["enabled"].as_bool() != Some(false),
+        addr: if ip.contains(':') {
+            ip.to_string()
+        } else {
+            format!("{ip}:{GYRO_ETH_PORT}")
+        },
+    }
+}
+
+fn gyro_eth_now() -> BWant {
+    gyro_eth_want(&crate::setup::section("hardware"))
+}
+
+/// Giroscopio via cavo comandato dal Setup: il core si collega alla scheda finché è scelto.
+pub fn spawn_gyro_eth(bus: Arc<Bus>) -> Arc<Input> {
+    let input = Input::new(
+        bus,
+        Source::new(GYRO_ETH_NAME, 4),
+        "giroscopio via cavo".into(),
+    );
+    *GYRO_ETH.lock().unwrap() = Some(input.clone());
+    let task = input.clone();
+    tokio::spawn(async move {
+        loop {
+            let want = gyro_eth_now();
+            let changed = async {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    if gyro_eth_now() != want {
+                        return;
+                    }
+                }
+            };
+            if !want.enabled {
+                task.set_connected(false, None);
+                task.set_device_info(None);
+                changed.await;
+                continue;
+            }
+            task.set_device_info(None);
+            tokio::select! {
+                _ = crate::sources::run_gyro_eth(task.clone(), want.addr.clone()) => {}
+                _ = changed => {}
+            }
+            task.set_connected(false, None);
+        }
+    });
+    input
+}
+
+fn gyro_status() -> Value {
+    let w = gyro_eth_now();
+    let mut v = json!({
+        "kind": if gyro_is_ethernet() { "ethernet" } else { "wireless" },
+        "enabled": w.enabled,
+        "addr": w.addr,
+        "ip": w.addr.split(':').next(),
+    });
+    if let Some(s) = GYRO_ETH.lock().unwrap().as_ref().map(|i| i.view()) {
+        v["connected"] = s.connected.into();
+        v["sentences"] = s.sentences.into();
+        v["lastAgeMs"] = json!(s.last_age_ms);
+        v["error"] = json!(s.last_error);
+        v["info"] = json!(s.device_info);
+    }
+    v
+}
+
 /// La sorgente è la Heltec del Setup.
 pub fn is_setup_heltec(i: &Arc<Input>) -> bool {
     HELTEC
@@ -307,7 +397,10 @@ pub fn board_shown(i: &Arc<Input>) -> bool {
             .iter()
             .find(|b| b.key == k)
             .is_some_and(|b| board_now(b).enabled),
-        None => true,
+        None => match GYRO_ETH.lock().unwrap().as_ref() {
+            Some(g) if Arc::ptr_eq(g, i) => gyro_eth_now().enabled,
+            _ => true,
+        },
     }
 }
 
@@ -704,6 +797,7 @@ async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
     let mut out = json!({
         "board8": board_status(&BOARDS[0]),
         "relays16": board_status(&BOARDS[1]),
+        "gyro": gyro_status(),
         "n2k": n2k,
         "power": power_status(),
         "ais": ais_status(),
@@ -869,6 +963,21 @@ mod tests {
         // Heltec in core.toml: accesa finché il Setup non sceglie, poi decide il Setup
         assert!(HWant::from(&json!({}), Some("auto")).enabled);
         assert!(!HWant::from(&json!({ "heltec": { "enabled": false } }), Some("auto")).enabled);
+    }
+
+    #[test]
+    fn gyro_eth() {
+        // Senza scelta o con "senza fili": la scheda via cavo non si cerca.
+        assert!(!gyro_eth_want(&json!({})).enabled);
+        assert!(!gyro_eth_want(&json!({ "gyro": { "kind": "wireless" } })).enabled);
+        let w = gyro_eth_want(&json!({ "gyro": { "kind": "ethernet" } }));
+        assert!(w.enabled);
+        assert_eq!(w.addr, "192.168.50.12:10110");
+        let w = gyro_eth_want(&json!({ "gyro": { "kind": "ethernet", "ip": " 10.0.0.5 " } }));
+        assert_eq!(w.addr, "10.0.0.5:10110");
+        // Un "No" esplicito lo spegne.
+        let w = gyro_eth_want(&json!({ "gyro": { "kind": "ethernet", "enabled": false } }));
+        assert!(!w.enabled);
     }
 
     #[test]

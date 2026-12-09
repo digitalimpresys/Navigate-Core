@@ -159,7 +159,12 @@ impl Input {
         if let Some(nmea) = text.strip_prefix("GPS ") {
             self.line(nmea.as_bytes());
         } else if let Some(nmea) = text.strip_prefix("IMU ") {
-            // giroscopio Esp-Now: corretto secondo il montaggio
+            // giroscopio Esp-Now: corretto secondo il montaggio. Con il giroscopio via cavo
+            // scelto nel Setup quello senza fili non conta (due sensori darebbero due prue).
+            if crate::hardware::gyro_is_ethernet() {
+                self.count_only();
+                return;
+            }
             self.parse_and_publish(nmea.as_bytes(), true);
         } else if text.starts_with("# imu ") {
             if !cfg!(test) {
@@ -232,6 +237,29 @@ impl Input {
     /// Gestisce una riga NMEA ricevuta: parsing e pubblicazione sul bus.
     pub fn line(&self, raw: &[u8]) {
         self.parse_and_publish(raw, false);
+    }
+
+    /// Riga del giroscopio via cavo (ESP32-S3-ETH, `firmware/gyro-eth`): le stesse frasi del
+    /// giroscopio Esp-Now, corrette secondo il montaggio; `$PNVETH` identifica la scheda.
+    pub(crate) fn imu_line(&self, raw: &[u8]) {
+        if let Ok(t) = std::str::from_utf8(raw)
+            && let Some(rest) = t.trim().strip_prefix("$PNVETH,")
+        {
+            let f: Vec<&str> = rest.split(['*', ',']).collect();
+            if f.len() >= 4 {
+                let sensor = if f[3] == "1" {
+                    "BNO08x ok"
+                } else {
+                    "BNO08x non trovato"
+                };
+                self.set_device_info(Some(format!(
+                    "ESP32-S3-ETH fw {} · {} · {} · {sensor}",
+                    f[0], f[1], f[2]
+                )));
+            }
+            return;
+        }
+        self.parse_and_publish(raw, true);
     }
 
     fn parse_and_publish(&self, raw: &[u8], imu: bool) {
@@ -873,6 +901,26 @@ async fn run_tcp(input: Arc<Input>, addr: String) {
     }
 }
 
+/// Giroscopio via cavo: il core si collega alla scheda (porta 10110) e legge le sue frasi.
+/// La scheda ne manda 40 al secondo: 5 s senza nulla vuol dire che è caduta.
+pub(crate) async fn run_gyro_eth(input: Arc<Input>, addr: String) {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&addr)).await {
+            Ok(Ok(stream)) => {
+                let _ = stream.set_nodelay(true);
+                input.set_connected(true, None);
+                let err =
+                    read_lines_with(stream, Some(Duration::from_secs(5)), |l| input.imu_line(l))
+                        .await;
+                input.set_connected(false, Some(format!("{addr}: {err}")));
+            }
+            Ok(Err(e)) => input.set_connected(false, Some(format!("{addr}: {e}"))),
+            Err(_) => input.set_connected(false, Some(format!("{addr}: nessuna risposta"))),
+        }
+        tokio::time::sleep(RETRY).await;
+    }
+}
+
 /// Scheda I/O via TCP. Per ora solo lettura: il core non comanda ancora le uscite.
 pub(crate) async fn run_io(input: Arc<Input>, addr: String) {
     loop {
@@ -1010,6 +1058,25 @@ mod tests {
         assert_eq!(snap["io.master.di2"], serde_json::json!(false));
         assert_eq!(snap["io.master.di8"], serde_json::json!(true));
         assert_eq!(snap["io.master.do2"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn gyro_eth_lines() {
+        // (prua e montaggio dipendono da stato globale toccato da altri test: qui solo le righe)
+        let bus = Arc::new(Bus::new(Default::default()));
+        let input = Input::new(bus.clone(), Source::new("giroscopio", 4), "gyro".into());
+        input.imu_line(b"$PNVETH,0.1.0,7e:0c:5f:55:97:f0,192.168.50.12,0*0D");
+        input.imu_line(b"$HCHDM,0.0,M*29");
+        let v = input.view();
+        assert_eq!(v.errors, 0);
+        assert_eq!(v.unsupported, 0);
+        let info = v.device_info.unwrap();
+        assert!(
+            info.contains("fw 0.1.0")
+                && info.contains("192.168.50.12")
+                && info.contains("non trovato"),
+            "{info}"
+        );
     }
 
     #[test]

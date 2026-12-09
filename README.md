@@ -196,6 +196,7 @@ ui/js/anchor.js        allarme ancora
 ui/js/safety.js        MOB e allarmi
 ui/js/i18n.js          lingua: italiano (base) e inglese (i18n-en.js)
 firmware/heltec-modem/ firmware modem per la Heltec (GPS, LoRa, giroscopio via ESP-NOW)
+firmware/gyro-eth/     giroscopio via cavo: ESP32-S3-ETH + BNO08x, NMEA su TCP 10110
 firmware/sim-albachiara/ barca simulata LoRa per le prove a banco
 firmware/sim-n2k/       simulatore NMEA 2000 per ESP32 (prove a banco)
 core/src/nmea2000.rs   decodifica NMEA 2000 (solo lettura, via SocketCAN)
