@@ -235,6 +235,12 @@ if [ "$AZIONE" = indietro ]; then
   exit $?
 fi
 
+# I pacchetti pronti sono solo per Raspberry (arm64): su un PC o server x86 si aggiorna dal
+# sorgente (git pull + install.sh) o, in Docker, con l'immagine nuova.
+if [ "$(uname -m)" != aarch64 ]; then
+  die "I pacchetti pronti sono solo per Raspberry (arm64); questo computer è $(uname -m): aggiorna con git pull e install.sh, oppure in Docker con docker pull."
+fi
+
 # --- Scarica (o prende dalla chiavetta) e controlla ----------------------------------------
 DL="$APP/scarico"; rm -rf "$DL"; mkdir -p "$DL"
 if [ "$SORGENTE" = file ]; then

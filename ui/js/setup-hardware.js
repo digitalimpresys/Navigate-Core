@@ -13,7 +13,7 @@ export function defaultHardware() {
     computer: { os: '' },
     gps: { enabled: false, device: 'auto', baud: 0 },
     heltec: { device: 'auto' },
-    gyro: { kind: 'wireless' },
+    gyro: { kind: 'wireless', ip: '192.168.50.12' },
     board8: { ip: '192.168.50.10' },
     relays16: { ip: '192.168.50.11' },
     n2k: {},
@@ -90,7 +90,7 @@ export function initHardware(io) {
   const on = (k) => {
     if (typeof hw[k].enabled === 'boolean') return hw[k].enabled;
     if (k === 'heltec') return !!st?.heltec?.enabled;
-    if (k === 'gyro') return !!vals['sys.imu.calibration']?.fresh;
+    if (k === 'gyro') return !!vals['sys.imu.calibration']?.fresh || !!st?.gyro?.connected;
     if (k === 'board8' || k === 'relays16') return !!st?.[k]?.enabled;
     if (k === 'n2k') return st?.n2k?.lastAgeMs != null && st.n2k.lastAgeMs < 60000;
     if (k === 'power') return (st?.power?.configured || 0) > 0;
@@ -132,8 +132,13 @@ export function initHardware(io) {
   }
   function gyroState() {
     if (!on('gyro')) return ['off', 'non c\'è'];
-    if (hw.gyro.kind === 'ethernet') return ['info', 'via cavo: in preparazione'];
-    if (hw.gyro.kind !== 'ethernet' && !on('heltec')) return ['bad', 'serve la Heltec'];
+    if (hw.gyro.kind === 'ethernet') {
+      const g = st?.gyro;
+      if (!g) return ['warn', 'il core non risponde'];
+      if (!g.enabled) return ['warn', 'salvataggio…'];
+      if (!g.connected) return ['bad', 'la scheda non risponde'];
+      if (/non trovato/.test(g.info || '')) return ['bad', 'scheda ok, sensore BNO08x non trovato'];
+    } else if (!on('heltec')) return ['bad', 'serve la Heltec'];
     const v = vals['sys.imu.calibration'];
     if (v?.fresh) return ['good', `funziona · taratura ${v.value}/3`];
     return ['warn', 'nessun dato dal giroscopio'];
@@ -280,9 +285,13 @@ export function initHardware(io) {
         <div class="su-field"><span>Modello</span><div class="hw-seg">
           <button class="${g.kind !== 'ethernet' ? 'on' : ''}" data-gyro-kind="wireless">ESP32-S3 + GY-BNO08X (senza fili)</button><button class="${g.kind === 'ethernet' ? 'on' : ''}" data-gyro-kind="ethernet">ESP32-S3-ETH (cavo Ethernet)</button></div></div>
       </div>
-      <p class="muted-s">${g.kind === 'ethernet'
-    ? 'Il giroscopio su ESP32-S3-ETH collegato col cavo di rete è in preparazione.'
-    : 'ESP32-S3 con sensore GY-BNO08X: manda prua, sbandamento e beccheggio alla Heltec senza fili. Si associa e si monta dalla pagina Giroscopio.'}</p>
+      ${g.kind === 'ethernet' ? `<div class="hw-row">
+        <label class="su-field"><span>Indirizzo IP della scheda</span><input type="text" inputmode="decimal" data-ip="gyro" value="${esc(g.ip || '')}" placeholder="192.168.50.12" maxlength="40"></label>
+        <div class="hw-code"><span>Porta</span><b style="font-size:18px">10110</b></div>
+      </div>
+      <p class="muted-s">ESP32-S3-ETH con sensore BNO08x (SDA GPIO16, SCL GPIO17) e firmware gyro-eth: manda prua, sbandamento e beccheggio al core col cavo di rete, senza la Heltec. Il montaggio si regola dalla pagina Giroscopio.</p>
+      <div data-detail="gyro"></div>`
+    : '<p class="muted-s">ESP32-S3 con sensore GY-BNO08X: manda prua, sbandamento e beccheggio alla Heltec senza fili. Si associa e si monta dalla pagina Giroscopio.</p>'}
       <div class="hw-row"><button class="set-btn" data-goto="gyro">Impostazioni giroscopio</button></div>`;
   }
 
@@ -418,6 +427,8 @@ export function initHardware(io) {
       const el = root.querySelector(`[data-detail="${k}"]`), b = st?.[k];
       if (el) el.innerHTML = b?.enabled && !b.connected && b.error ? `<p class="muted-s">${esc(b.error)}</p>` : '';
     }
+    const gy = st?.gyro, gyd = root.querySelector('[data-detail="gyro"]');
+    if (gyd) gyd.innerHTML = gy?.info ? `<p class="muted-s">${esc(gy.info)}</p>` : gy?.enabled && gy.error ? `<p class="muted-s">${esc(gy.error)}</p>` : '';
     const h = st?.heltec, hd = root.querySelector('[data-detail="heltec"]');
     if (hd) hd.innerHTML = h?.info ? `<p class="muted-s">${esc(h.info)}</p>` : h?.error && h.enabled ? `<p class="muted-s">${esc(h.error)}</p>` : '';
   }

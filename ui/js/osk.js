@@ -1,6 +1,20 @@
-// Tastiera a schermo per il kiosk touch (layout italiano). Si apre toccando un campo
-// di testo o numerico e si chiude con "Fatto". Con ?osk=0 nell'indirizzo è disattivata
-// (utile su PC con tastiera fisica).
+// Tastiera a schermo nostra (layout italiano), per uno schermo solo touch senza tastiera di
+// sistema (es. il Raspberry in kiosk). Spenta di default: tablet e telefoni usano la loro.
+// Si accende per questo schermo da Impostazioni → Tastiera a schermo (ricordato sullo schermo),
+// oppure con ?osk=1 nell'indirizzo (?osk=0 la spegne comunque).
+// Si apre toccando un campo di testo o numerico e si chiude con "Fatto".
+
+const KEY = 'nc.osk';
+export function oskEnabled() {
+  const q = new URLSearchParams(location.search).get('osk');
+  if (q === '1') return true;
+  if (q === '0') return false;
+  try { return localStorage.getItem(KEY) === 'on'; } catch { return false; }
+}
+export function setOskEnabled(on) {
+  try { localStorage.setItem(KEY, on ? 'on' : 'off'); } catch { /* ignorato */ }
+  window.dispatchEvent(new CustomEvent('nc-osk', { detail: on }));
+}
 
 const ROWS = {
   text: [
@@ -28,8 +42,6 @@ const ROWS = {
 };
 
 export function initOnScreenKeyboard() {
-  if (new URLSearchParams(location.search).get('osk') === '0') return;
-
   const kb = document.createElement('div');
   kb.className = 'osk';
   kb.setAttribute('role', 'group');
@@ -109,9 +121,22 @@ export function initOnScreenKeyboard() {
   const isField = (el) => el instanceof HTMLInputElement && ['text', 'number', 'search', 'password', ''].includes(el.type);
 
   document.addEventListener('focusin', (ev) => {
-    if (!isField(ev.target)) return;
-    ev.target.setAttribute('inputmode', 'none'); // niente tastiera di sistema
-    open(ev.target);
+    if (!isField(ev.target) || !oskEnabled()) return;
+    const el = ev.target;
+    // niente tastiera di sistema mentre c'è la nostra (si rimette com'era se la si spegne)
+    if (!el.hasAttribute('data-osk-im')) el.setAttribute('data-osk-im', el.getAttribute('inputmode') ?? '');
+    el.setAttribute('inputmode', 'none');
+    open(el);
+  });
+  // Spenta dalle Impostazioni: si chiude e i campi tornano alla tastiera di sistema.
+  window.addEventListener('nc-osk', (ev) => {
+    if (ev.detail) return;
+    if (target) close();
+    for (const el of document.querySelectorAll('[data-osk-im]')) {
+      const im = el.getAttribute('data-osk-im');
+      if (im) el.setAttribute('inputmode', im); else el.removeAttribute('inputmode');
+      el.removeAttribute('data-osk-im');
+    }
   });
   // Toccare fuori da campo e tastiera la chiude.
   document.addEventListener('pointerdown', (ev) => {

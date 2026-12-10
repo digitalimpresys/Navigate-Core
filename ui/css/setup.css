@@ -497,3 +497,4 @@ b.good { color: var(--good); } b.warn { color: var(--warn); } b.bad { color: var
 .hw-tags { display: flex; flex-wrap: wrap; gap: 8px; }
 .hw-tags span { padding: 10px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); font-size: 15px; }
 .su-boat-fig[hidden] { display: none; }
+.sy-cmd { font-size: 13px; background: var(--panel-2); padding: 10px 12px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; user-select: all; }

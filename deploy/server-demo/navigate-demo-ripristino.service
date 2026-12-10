@@ -1,0 +1,7 @@
+[Unit]
+Description=Navigate Core demo: rimette le impostazioni originali (solo server demo)
+ConditionPathExists=/etc/navigate/server-demo
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/navigate-demo-ripristino ripristina

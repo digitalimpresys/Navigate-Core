@@ -55,7 +55,9 @@ jobs:
       - name: Compila e pubblica ${{ matrix.arch }}
         run: |
           IMG="$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')"
-          docker build -f deploy/docker/Dockerfile -t "$IMG:${{ matrix.arch }}" .
+          docker build -f deploy/docker/Dockerfile -t "$IMG:${{ matrix.arch }}" \
+            --build-arg COMMIT="$(git rev-parse --short=7 HEAD)" \
+            --build-arg COMMIT_DATE="$(git log -1 --format=%cI)" .
           docker push "$IMG:${{ matrix.arch }}"
 
   unisci:

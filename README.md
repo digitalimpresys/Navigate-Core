@@ -179,7 +179,8 @@ ui/index.html          pagina di avvio (barca 3D e luci di navigazione)
 ui/nav.html            plancia: navigazione, rotte, barche, strumenti, energia, ancora, impostazioni
 ui/panel.html          pannello elettrico: 32 interruttori (2 schede KC868-A16), strumenti, selettore
 ui/panel-setup.html    setup del pannello: nomi e simboli dei 16 canali
-ui/js/osk.js           tastiera a schermo italiana per il kiosk (disattivabile con ?osk=0)
+ui/js/osk.js           tastiera a schermo italiana, spenta di default (Impostazioni > Tastiera a schermo, o ?osk=1)
+ui/js/orient.js        orientamento di carta e radar: nord, prua o rotta in alto
 ui/css/app.css         temi e layout
 ui/js/main.js          avvio e collegamento dei dati
 ui/js/store.js         stato dei dati (snapshot/delta, scadenza dei valori)
@@ -195,6 +196,7 @@ ui/js/anchor.js        allarme ancora
 ui/js/safety.js        MOB e allarmi
 ui/js/i18n.js          lingua: italiano (base) e inglese (i18n-en.js)
 firmware/heltec-modem/ firmware modem per la Heltec (GPS, LoRa, giroscopio via ESP-NOW)
+firmware/gyro-eth/     giroscopio via cavo: ESP32-S3-ETH + BNO08x, NMEA su TCP 10110
 firmware/sim-albachiara/ barca simulata LoRa per le prove a banco
 firmware/sim-n2k/       simulatore NMEA 2000 per ESP32 (prove a banco)
 core/src/nmea2000.rs   decodifica NMEA 2000 (solo lettura, via SocketCAN)
