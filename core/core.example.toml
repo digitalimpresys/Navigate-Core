@@ -84,13 +84,14 @@ time_scale = 1.0
 # priority = 3
 
 # Estensione servizi modbus16relays (Waveshare Modbus POE ETH Relay 16CH): relè A1…A16 via
-# Modbus TCP. Sulla scheda (pagina web, di fabbrica 192.168.1.200) protocollo "Modbus TCP to RTU",
-# porta 502, Instruction Time out 256 ms.
+# rete. Sulla scheda (pagina web, di fabbrica 192.168.1.200) basta cambiare l'IP: resta in modo
+# trasparente (protocollo "None", porta 4196) e il core parla Modbus RTU. Con ":502" il core usa
+# invece il Modbus TCP ("Modbus TCP to RTU" sulla scheda).
 # Il nome "servizi" è quello che il pannello cerca per le uscite A1…A16.
 # [[source]]
 # name = "servizi"
 # kind = "modbus"
-# connect = "192.168.50.11:502"
+# connect = "192.168.50.11:4196"
 # priority = 3
 
 # Pilota automatico su SeaTalk 1 (Autohelm ST4000): interfaccia che scambia i datagrammi come

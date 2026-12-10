@@ -424,13 +424,20 @@ Aggiornato il 2 dicembre 2026. A bordo ci sono due schede, entrambe ESP32 con Et
 | **Waveshare ESP32-S3-ETH** + BNO08x (giroscopio via cavo, `firmware/gyro-eth`) | alternativa al giroscopio Esp-Now, scelta in Setup → Configurazione → Giroscopio; IP predefinito 192.168.50.12, sorgente `giroscopio` | frasi HDM/XDR/ROT/PNVIMU su TCP 10110, corrette col montaggio come quelle della Heltec | `nav.headingMagnetic`, `nav.pitch`, `nav.roll`, `nav.rateOfTurn` |
 | KinCony KC868-A16 | estensione alternativa, non collegata al core (le sue uscite restano simulate) | 16 uscite, 16 ingressi | — |
 
-La modbus16relays parla Modbus TCP (porta 502, unità 1): il core legge le 16 bobine ogni
-secondo (funzione 01) e scrive una bobina quando si comanda un relè (funzione 05). Di fabbrica la
-scheda sta a 192.168.1.200, porta 4196, protocollo "None" (pagina web, password vuota). Sulla
-scheda di Gianni (firmware V1.523): IP 192.168.50.11/24, gateway 192.168.50.1, porta 502,
-protocollo "Modbus TCP to RTU", multi-host sì, "Instruction Time out" 256 ms (a 0 la scheda
-trattiene le risposte per secondi). Il core scarta le risposte arrivate in ritardo e considera la
-scheda scollegata solo dopo 20 s senza risposte. Le uscite A1…A16 nel pannello
+La modbus16relays (unità 1) si usa in modo trasparente: protocollo "None", porta 4196, cioè quello
+di fabbrica, e il core parla Modbus RTU (con CRC) dentro la connessione TCP. Legge le 16 bobine
+ogni secondo (funzione 01) e scrive una bobina quando si comanda un relè (funzione 05). Di fabbrica
+la scheda sta a 192.168.1.200 (pagina web, password vuota): basta cambiarle IP (192.168.50.11/24,
+gateway 192.168.50.1). Va bene anche "Modbus TCP to RTU" con la porta 502 (multi-host sì,
+"Instruction Time out" 256 ms): il core sceglie RTU per ogni porta diversa dalla 502.
+
+Il processore dei relè ha un bootloader: se all'accensione SWDIO è a massa (connettore SWD sulla
+scheda; a Gianni è capitato per una sbavatura di stagno) resta nel menu "Main Menu … Execute the
+user application ---- 4" e risponde "Invalid Number" a ogni richiesta. In modo trasparente il core
+lo riconosce e manda "4". Il contatto DEF invece ripristina solo la parte di rete (IP 192.168.1.254).
+Collegare il Pi alla scheda con uno switch: col cavo diretto Pi 5 ↔ scheda si perdeva il 40-50%
+dei pacchetti. Il core scarta le risposte arrivate in ritardo e considera la scheda scollegata solo
+dopo 20 s senza risposte. Le uscite A1…A16 nel pannello
 diventano vere solo quando il core ha la sorgente `servizi` nel core.toml; prima restano simulate.
 Da verificare sulla scheda vera: se dopo un'interruzione di corrente i relè tornano allo stato di prima.
 
