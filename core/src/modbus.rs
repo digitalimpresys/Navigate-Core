@@ -16,7 +16,9 @@
 //! `{"t":"do","ch":N,"on":true|false}` (vedi `io.rs`).
 
 use crate::sources::Input;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -28,6 +30,37 @@ const POLL: Duration = Duration::from_secs(1);
 const TIMEOUT: Duration = Duration::from_secs(3);
 /// Senza nessuna risposta valida per tutto questo tempo la scheda si considera scollegata.
 const SILENCE: Duration = Duration::from_secs(20);
+
+/// La scheda dopo un'interruzione di corrente riparte con tutti i relè aperti. Il core ricorda
+/// l'ultimo stato letto in `<dati>/rele-servizi.txt` e, alla prima lettura dopo un collegamento,
+/// rimette i relè che non corrispondono (come la 8DI8DO col suo firmware).
+static STATE_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn init(data_dir: Option<&PathBuf>) {
+    *STATE_FILE.lock().unwrap() = data_dir.map(|d| d.join("rele-servizi.txt"));
+}
+
+fn saved_bits() -> Option<String> {
+    let p = STATE_FILE.lock().unwrap().clone()?;
+    let s = std::fs::read_to_string(p).ok()?.trim().to_string();
+    (s.len() == COILS as usize && s.chars().all(|c| c == '0' || c == '1')).then_some(s)
+}
+
+fn save_bits(bits: &str) {
+    if let Some(p) = STATE_FILE.lock().unwrap().clone() {
+        crate::bgwrite::write(p, bits.as_bytes().to_vec());
+    }
+}
+
+/// Relè da rimettere: (canale 1…16, acceso) dove lo stato letto differisce da quello ricordato.
+pub fn restore_plan(read: &str, saved: &str) -> Vec<(u16, bool)> {
+    read.chars()
+        .zip(saved.chars())
+        .enumerate()
+        .filter(|(_, (r, s))| r != s)
+        .map(|(i, (_, s))| (i as u16 + 1, s == '1'))
+        .collect()
+}
 
 /// Richiesta Modbus TCP: intestazione MBAP + PDU.
 pub fn frame(tid: u16, pdu: &[u8]) -> Vec<u8> {
@@ -261,13 +294,42 @@ async fn session(input: &Arc<Input>, mut s: TcpStream, rtu: bool) -> String {
     let mut tid: u16 = 0;
     let mut tick = tokio::time::interval(POLL);
     let mut last_ok = tokio::time::Instant::now();
+    let mut restored = false;
+    let mut last_saved = saved_bits();
     loop {
         tid = tid.wrapping_add(1);
         match transact(&mut s, rtu, tid, &read_coils_pdu()).await {
             Ok(Reply::Ok(body)) if body[0] == 0x01 => match coil_bits(&body[1..]) {
                 Some(bits) => {
                     last_ok = tokio::time::Instant::now();
+                    if !restored {
+                        restored = true;
+                        let plan = last_saved
+                            .as_deref()
+                            .map(|saved| restore_plan(&bits, saved))
+                            .unwrap_or_default();
+                        if !plan.is_empty() {
+                            tracing::info!(
+                                "modbus: la scheda relè è ripartita diversa da prima, rimetto {} relè",
+                                plan.len()
+                            );
+                            for (ch, on) in plan {
+                                tid = tid.wrapping_add(1);
+                                if let Err(e) =
+                                    transact(&mut s, rtu, tid, &write_coil_pdu(ch, on)).await
+                                {
+                                    return e;
+                                }
+                            }
+                            // La lettura dopo mostra lo stato vero.
+                            continue;
+                        }
+                    }
                     input.io_state("", &bits);
+                    if last_saved.as_deref() != Some(bits.as_str()) {
+                        save_bits(&bits);
+                        last_saved = Some(bits);
+                    }
                 }
                 None => return "risposta alle bobine non valida".into(),
             },
@@ -444,5 +506,18 @@ mod tests {
             Ok(Reply::Ok(body)) => assert_eq!(coil_bits(&body[1..]).unwrap(), "0".repeat(16)),
             _ => panic!("attesa la lettura dopo l'avvio"),
         }
+    }
+
+    #[test]
+    fn restore() {
+        assert_eq!(
+            restore_plan("0000000000000000", "1000000000000001"),
+            vec![(1, true), (16, true)]
+        );
+        assert_eq!(
+            restore_plan("0100000000000000", "0000000000000000"),
+            vec![(2, false)]
+        );
+        assert!(restore_plan("1010000000000000", "1010000000000000").is_empty());
     }
 }
