@@ -62,6 +62,12 @@ pub fn restore_plan(read: &str, saved: &str) -> Vec<(u16, bool)> {
         .collect()
 }
 
+/// Il relè va riacceso dopo un blackout della scheda? Nel Setup (Ingressi e uscite, editor
+/// dell'uscita) si può scegliere "Resta spento": `panel.channels.A<n>.power = "off"`.
+pub fn keeps_power(panel: &serde_json::Value, ch: u16) -> bool {
+    panel["channels"][format!("A{ch}")]["power"] != "off"
+}
+
 /// Richiesta Modbus TCP: intestazione MBAP + PDU.
 pub fn frame(tid: u16, pdu: &[u8]) -> Vec<u8> {
     let mut f = Vec::with_capacity(7 + pdu.len());
@@ -304,10 +310,14 @@ async fn session(input: &Arc<Input>, mut s: TcpStream, rtu: bool) -> String {
                     last_ok = tokio::time::Instant::now();
                     if !restored {
                         restored = true;
-                        let plan = last_saved
+                        let panel = crate::setup::section("panel");
+                        let plan: Vec<_> = last_saved
                             .as_deref()
                             .map(|saved| restore_plan(&bits, saved))
-                            .unwrap_or_default();
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|&(ch, on)| !on || keeps_power(&panel, ch))
+                            .collect();
                         if !plan.is_empty() {
                             tracing::info!(
                                 "modbus: la scheda relè è ripartita diversa da prima, rimetto {} relè",
@@ -519,5 +529,13 @@ mod tests {
             vec![(2, false)]
         );
         assert!(restore_plan("1010000000000000", "1010000000000000").is_empty());
+    }
+
+    #[test]
+    fn power_off_channels() {
+        let p = serde_json::json!({"channels": {"A3": {"power": "off"}, "A4": {"name": "x"}}});
+        assert!(!keeps_power(&p, 3));
+        assert!(keeps_power(&p, 4));
+        assert!(keeps_power(&serde_json::json!({}), 1));
     }
 }
