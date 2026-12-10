@@ -254,7 +254,9 @@ const BOARDS: [Board; 2] = [
         key: "relays16",
         name: "servizi",
         modbus: true,
-        port: 502,
+        // Modo trasparente di fabbrica (Modbus RTU dentro TCP): il core sa sbloccare il
+        // bootloader della parte relè solo così. Con ":502" si usa il "Modbus TCP to RTU".
+        port: 4196,
         ip: "192.168.50.11",
     },
 ];

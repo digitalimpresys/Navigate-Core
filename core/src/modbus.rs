@@ -113,10 +113,48 @@ async fn read_frame(s: &mut TcpStream) -> Result<(u16, Vec<u8>), String> {
     Ok((u16::from_be_bytes([head[0], head[1]]), body))
 }
 
+/// Il processore dei relè della modbus16relays (firmware V1.523) a ogni accensione si ferma nel
+/// menu del suo bootloader ("Main Menu … Execute the user application ---- 4") invece di avviare
+/// il programma Modbus, e a ogni richiesta risponde "Invalid Number !" più il menu. Si
+/// riconosce dal testo e si sceglie "4": il programma parte e i relè restano come sono.
+const BOOT_START: &[u8] = b"4";
+const BOOT_QUIET: Duration = Duration::from_millis(300);
+
+/// Una risposta dal lato seriale della scheda in modo trasparente.
+enum RtuRead {
+    /// PDU (funzione + dati), CRC già controllato.
+    Frame(Vec<u8>),
+    /// Testo invece di una trama Modbus (menu del bootloader o altro).
+    Text(Vec<u8>),
+}
+
+/// Testo del bootloader della scheda relè.
+pub fn is_boot_menu(t: &[u8]) -> bool {
+    let t = String::from_utf8_lossy(t);
+    t.starts_with("Inv") || t.contains("Main Menu") || t.contains("user application")
+}
+
 /// Legge una risposta RTU: la lunghezza dipende dalla funzione. Controlla il CRC.
-async fn read_rtu(s: &mut TcpStream) -> Result<Vec<u8>, String> {
-    let mut f = vec![0u8; 2];
+async fn read_rtu(s: &mut TcpStream) -> Result<RtuRead, String> {
+    let mut f = vec![0u8; 1];
     s.read_exact(&mut f).await.map_err(|e| e.to_string())?;
+    if f[0] != UNIT {
+        // Non è una trama Modbus: si raccoglie il testo finché la scheda tace.
+        let mut buf = [0u8; 512];
+        while f.len() < 4096 {
+            match tokio::time::timeout(BOOT_QUIET, s.read(&mut buf)).await {
+                Ok(Ok(n)) if n > 0 => f.extend_from_slice(&buf[..n]),
+                Ok(Ok(_)) => return Err("connessione chiusa dalla scheda".into()),
+                Ok(Err(e)) => return Err(e.to_string()),
+                Err(_) => break,
+            }
+        }
+        return Ok(RtuRead::Text(f));
+    }
+    f.push(0);
+    s.read_exact(&mut f[1..2])
+        .await
+        .map_err(|e| e.to_string())?;
     let rest = match f[1] {
         fc if fc & 0x80 != 0 => 3,
         0x01 => {
@@ -137,23 +175,38 @@ async fn read_rtu(s: &mut TcpStream) -> Result<Vec<u8>, String> {
     if crc16(&f[..n]).to_le_bytes() != [f[n], f[n + 1]] {
         return Err("CRC Modbus RTU sbagliato".into());
     }
-    Ok(f[1..n].to_vec())
+    Ok(RtuRead::Frame(f[1..n].to_vec()))
 }
 
-async fn transact_rtu(s: &mut TcpStream, pdu: &[u8]) -> Result<Reply, String> {
-    // Byte rimasti da una risposta arrivata in ritardo: si buttano prima di chiedere di nuovo.
+fn drain(s: &mut TcpStream) -> Result<(), String> {
     let mut junk = [0u8; 256];
     while let Ok(n) = s.try_read(&mut junk) {
         if n == 0 {
             return Err("connessione chiusa dalla scheda".into());
         }
     }
+    Ok(())
+}
+
+async fn transact_rtu(s: &mut TcpStream, pdu: &[u8]) -> Result<Reply, String> {
+    // Byte rimasti da una risposta arrivata in ritardo: si buttano prima di chiedere di nuovo.
+    drain(s)?;
     s.write_all(&rtu_frame(pdu))
         .await
         .map_err(|e| e.to_string())?;
     let body = match tokio::time::timeout(TIMEOUT, read_rtu(s)).await {
         Err(_) => return Ok(Reply::Late),
-        Ok(r) => r?,
+        Ok(Ok(RtuRead::Frame(b))) => b,
+        Ok(Ok(RtuRead::Text(t))) => {
+            if is_boot_menu(&t) {
+                tracing::warn!("modbus: scheda relè ferma nel bootloader, avvio il programma (4)");
+                s.write_all(BOOT_START).await.map_err(|e| e.to_string())?;
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                drain(s)?;
+            }
+            return Ok(Reply::Late);
+        }
+        Ok(Err(e)) => return Err(e),
     };
     if body[0] & 0x80 != 0 {
         return Err(format!(
@@ -247,7 +300,10 @@ async fn session(input: &Arc<Input>, mut s: TcpStream, rtu: bool) -> String {
     }
 }
 
+/// `rtu`: Modbus RTU dentro TCP (scheda in modo trasparente). Vale anche per ogni porta che non
+/// sia la 502 del "Modbus TCP to RTU": la 4196 di fabbrica è il modo trasparente.
 pub async fn run(input: Arc<Input>, addr: String, rtu: bool) {
+    let rtu = rtu || !addr.ends_with(":502");
     loop {
         match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&addr)).await {
             Ok(Ok(s)) => {
@@ -350,6 +406,43 @@ mod tests {
                 assert_eq!(coil_bits(&body[1..]).unwrap(), "1000000000000001")
             }
             _ => panic!("attesa la risposta RTU"),
+        }
+    }
+
+    /// Scheda ferma nel bootloader: alla richiesta risponde col menu, il core manda "4", poi la
+    /// lettura successiva va.
+    #[tokio::test]
+    async fn rtu_boot_menu_starts_program() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut c, _) = l.accept().await.unwrap();
+            let mut buf = [0u8; 8];
+            c.read_exact(&mut buf).await.unwrap();
+            c.write_all(b"Invalid Number ! ==> The number should be either 1, 2, 3 or 4\r\n=== Main Menu ===\r\n")
+                .await
+                .unwrap();
+            let mut k = [0u8; 1];
+            c.read_exact(&mut k).await.unwrap();
+            assert_eq!(&k, b"4");
+            c.write_all(b"Start program execution......\r\n")
+                .await
+                .unwrap();
+            c.read_exact(&mut buf).await.unwrap();
+            let mut r = vec![1u8, 1, 2, 0, 0];
+            let crc = crc16(&r);
+            r.extend_from_slice(&crc.to_le_bytes());
+            c.write_all(&r).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        assert!(matches!(
+            transact(&mut s, true, 0, &read_coils_pdu()).await,
+            Ok(Reply::Late)
+        ));
+        match transact(&mut s, true, 0, &read_coils_pdu()).await {
+            Ok(Reply::Ok(body)) => assert_eq!(coil_bits(&body[1..]).unwrap(), "0".repeat(16)),
+            _ => panic!("attesa la lettura dopo l'avvio"),
         }
     }
 }
