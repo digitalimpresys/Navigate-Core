@@ -523,7 +523,7 @@ pub fn spawn(bus: Arc<Bus>, cfg: &SourceCfg, node: &Arc<Mutex<Node>>) -> Arc<Inp
             SourceKind::Tcp { connect } => run_tcp(task, connect).await,
             SourceKind::Can { interface } => run_can(task, interface).await,
             SourceKind::Io { connect } => run_io(task, connect).await,
-            SourceKind::Modbus { connect } => crate::modbus::run(task, connect).await,
+            SourceKind::Modbus { connect, rtu } => crate::modbus::run(task, connect, rtu).await,
             SourceKind::Seatalk { device, baud } => run_seatalk(task, device, baud).await,
             SourceKind::Modem { .. } => unreachable!(),
         }

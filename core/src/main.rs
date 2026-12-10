@@ -183,6 +183,7 @@ async fn main() {
     lora::spawn_node_task(bus.clone(), node.clone());
     imu::init(data_dir.as_ref());
     setup::init(data_dir.as_ref());
+    modbus::init(data_dir.as_ref());
     licenza::init(data_dir.as_ref());
     camvision::init(data_dir.as_ref());
     sysinfo::spawn(data_dir.as_ref());

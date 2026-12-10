@@ -576,6 +576,7 @@ function renderEditor() {
       <label class="su-field"><span>Assorbimento</span><div class="su-unit"><input data-f="amps" type="number" step="0.1" min="0" max="60" value="${c.amps ?? ''}"><b>A</b></div></label>
       <label class="su-field"><span>Luci della barca 3D</span><select data-f="role">${Object.entries(ROLES).map(([k, r]) => `<option value="${k}"${(c.role || '') === k ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
     </div>
+    ${selected.startsWith('A') ? `<label class="su-field"><span>Dopo un'interruzione di corrente della scheda</span><select data-f="power"><option value=""${c.power === 'off' ? '' : ' selected'}>Rimetti com'era</option><option value="off"${c.power === 'off' ? ' selected' : ''}>Resta spento</option></select></label>` : ''}
     <div class="su-ed-btns">${pos >= 0 ? '<button type="button" class="set-btn" data-ed="remove">Togli dal pannello</button>' : ''}<button type="button" class="set-btn" data-ed="reset">Valori predefiniti</button></div>`;
 }
 function setField(id, k, v) {
@@ -591,7 +592,14 @@ $('#su-editor').addEventListener('input', (e) => {
   if (f === 'amps') { const n = Number(e.target.value); if (Number.isFinite(n) && n >= 0) setField(selected, 'amps', n); return; }
   setField(selected, f, e.target.value);
 });
-$('#su-editor').addEventListener('change', (e) => { if (e.target.dataset.f === 'role') setField(selected, 'role', e.target.value); });
+$('#su-editor').addEventListener('change', (e) => {
+  const f = e.target.dataset.f;
+  if (f === 'role') setField(selected, 'role', e.target.value);
+  if (f === 'power') {
+    if (e.target.value === 'off') setField(selected, 'power', 'off');
+    else { delete panel.channels[selected]?.power; markDirty('panel'); }
+  }
+});
 $('#su-editor').addEventListener('click', (e) => {
   const ic = e.target.closest('[data-icon]');
   if (ic) { setField(selected, 'icon', ic.dataset.icon); $$('#su-editor [data-icon]').forEach((b) => b.classList.toggle('on', b === ic)); return; }

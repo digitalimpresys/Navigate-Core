@@ -254,7 +254,9 @@ const BOARDS: [Board; 2] = [
         key: "relays16",
         name: "servizi",
         modbus: true,
-        port: 502,
+        // Modo trasparente di fabbrica (Modbus RTU dentro TCP): il core sa sbloccare il
+        // bootloader della parte relè solo così. Con ":502" si usa il "Modbus TCP to RTU".
+        port: 4196,
         ip: "192.168.50.11",
     },
 ];
@@ -332,7 +334,7 @@ pub fn spawn_boards(bus: Arc<Bus>, cfg: &Config) -> Vec<Arc<Input>> {
             .iter()
             .find(|s| s.name == b.name && is_setup_board(s))
         {
-            if let SourceKind::Io { connect } | SourceKind::Modbus { connect } = &s.kind {
+            if let SourceKind::Io { connect } | SourceKind::Modbus { connect, .. } = &s.kind {
                 BOARDS_TOML.lock().unwrap().push((b.key, connect.clone()));
             }
             priority = s.priority.max(1);
@@ -367,7 +369,7 @@ pub fn spawn_boards(bus: Arc<Bus>, cfg: &Config) -> Vec<Arc<Input>> {
                 task.set_device_info(Some(want.addr.clone()));
                 if modbus {
                     tokio::select! {
-                        _ = crate::modbus::run(task.clone(), want.addr.clone()) => {}
+                        _ = crate::modbus::run(task.clone(), want.addr.clone(), false) => {}
                         _ = changed => {}
                     }
                 } else {
