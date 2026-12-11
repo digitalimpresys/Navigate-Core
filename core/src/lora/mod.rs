@@ -134,6 +134,8 @@ pub fn spawn_node_task(bus: Arc<Bus>, node: Arc<Mutex<Node>>) {
                                     "ageS": (now - t.last_seen).max(0.0).round(),
                                     "src": if t.ais { "ais" } else { "lora" },
                                     "lora": !t.ais || lora_twin.is_some(),
+                                    // Allarme tacitato per questa barca LoRa fino al riavvio del core.
+                                    "quiet": !t.ais && n.traffic.quiet.contains(&t.id),
                                     "cls": if t.ais { Some(t.class.to_string()) } else { None },
                                     "shipType": if t.ais && t.ship_type > 0 { Some(t.ship_type) } else { None },
                                     "kind": if t.ais { crate::ais::ship_kind(t.ship_type) } else { "" },

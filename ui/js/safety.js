@@ -14,6 +14,13 @@ import { choose, confirmBox, notice } from './dialogs.js';
 import { makeDraggable } from './drag.js';
 import { startDemoCam } from './democam.js';
 
+/** Tacita (o riattiva) l'allarme collisione di una barca LoRa fino al riavvio del core. */
+export function loraQuiet(base, id, on) {
+  if (base == null) { const c = coreUrls(); if (!c) return Promise.resolve(); base = c.http; }
+  const body = new URLSearchParams({ id: (id >>> 0).toString(16).toUpperCase().padStart(8, '0'), on: on ? '1' : '0' });
+  return fetch(`${base}/api/quiet`, { method: 'POST', body, signal: AbortSignal.timeout(5000) }).catch(() => {});
+}
+
 const D2R = Math.PI / 180;
 const SILENCE_MS = 120000;
 const STANDBY_MS = 10 * 60000;
@@ -21,7 +28,7 @@ const FOREVER = 8.64e15;           // "tacitato finché dura" (numero, così si 
 const UI_KEY = 'nc.alarmUi';
 const STALE_MS = 5000;       // senza notizie dal core per più di così: scollegato
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const PATHS = ['alarm.*', 'lora.alarm', 'nav.position', 'nav.fix', 'nav.dr', 'anchor.state', 'sim.route'];
+const PATHS = ['alarm.*', 'lora.alarm', 'ais.targets', 'nav.position', 'nav.fix', 'nav.dr', 'anchor.state', 'sim.route'];
 
 // ---------- Suono (Web Audio: niente file) ----------
 let ac = null;
@@ -342,7 +349,13 @@ export function initSafety(opts = {}) {
       });
     }
     const col = vals['lora.alarm'];
-    if (col) out.push({ id: 'collision', level: 'bad', title: 'RISCHIO COLLISIONE', text: keepText(col), btns: [['mute', 'Silenzia']] });
+    if (col) {
+      // Barche LoRa (amici sempre vicini, regate): si può tacitare quella barca fino al riavvio del core,
+      // per tutti gli schermi, anche se poi si riavvicina da un'altra direzione. Le navi AIS no.
+      const lq = (vals['ais.targets'] || []).filter((x) => x.alarm && x.src === 'lora');
+      out.push({ id: 'collision', level: 'bad', title: 'RISCHIO COLLISIONE', text: keepText(col),
+        btns: [['mute', 'Silenzia'], lq.length ? ['lora-quiet', lq.length === 1 ? 'Tacita questa barca LoRa' : 'Tacita queste barche LoRa'] : null].filter(Boolean) });
+    }
     // Fondale, batterie, GPS, arrivo: li decide il core (core/src/alarms.rs, soglie in Setup → Allarmi).
     const num = (v, d = 1) => Number(v).toLocaleString(LOCALE, { minimumFractionDigits: d, maximumFractionDigits: d });
     const old = (a) => (a?.stale ? ' · <b>dato non più aggiornato</b>' : '');
@@ -697,7 +710,7 @@ export function initSafety(opts = {}) {
 
   // Le azioni che chiedono conferma partono una volta sola: altri tocchi mentre la domanda è
   // aperta non aprono altre finestre una sopra l'altra.
-  const ASKS = new Set(['mob-clear', 'mob-unknown-clear', 'mob-other', 'mob-same', 'mob-bad-close', 'mob-retry', 'mob-local-close']);
+  const ASKS = new Set(['lora-quiet', 'mob-clear', 'mob-unknown-clear', 'mob-other', 'mob-same', 'mob-bad-close', 'mob-retry', 'mob-local-close']);
   let asking = false;
   const onClick = async (e) => {
     const b = e.target.closest('[data-alarm]');
@@ -722,6 +735,18 @@ export function initSafety(opts = {}) {
     if (k === 'unmute') { delete silenced[id]; render(); return; }
     if (k === 'standby') { standby[id] = Date.now() + STANDBY_MS; silenced[id] = standby[id]; visto.add(id); render(); return; }
     if (k === 'unstandby') { delete standby[id]; delete silenced[id]; render(); return; }
+    if (k === 'lora-quiet') {
+      const lq = (vals['ais.targets'] || []).filter((x) => x.alarm && x.src === 'lora');
+      if (!lq.length || !core) return;
+      const names = lq.map((x) => x.name || `LoRa ${x.mmsi}`).join(', ');
+      const ask = lang === 'en'
+        ? [`Silence the collision alarm for ${names} until Navigate restarts? It applies to all screens, even if the boat comes back from another direction. Re-enable it from Boats and chat.`, 'Silence']
+        : [`Tacitare l'allarme collisione di ${names} fino al riavvio di Navigate? Vale su tutti gli schermi, anche se si riavvicina da un'altra direzione. Si riattiva da Barche e chat.`, 'Tacita'];
+      if (!await confirmBox(...ask)) return;
+      await Promise.all(lq.map((x) => loraQuiet(core.http, x.mmsi, true)));
+      render();
+      return;
+    }
     if (k === 'mute') silenced[id] = Date.now() + SILENCE_MS;
     if (k === 'sound') audio();
     if (k === 'arrival-ok') { const ar = vals['alarm.arrival']; if (ar) arrivalSeen.add(`${ar.name}|${ar.since}`); render(); return; }
