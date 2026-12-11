@@ -603,6 +603,30 @@ export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky
     }
     for (const [id, gh] of ghosts) if (!seen.has(id)) { ghostGroup.remove(gh.holder); gh.mat.dispose(); gh.label.material.map.dispose(); ghosts.delete(id); }
   }
+  // Tocco sullo schermo → barca vicina più vicina al dito (sagoma o scritta), entro ~40 px.
+  const _pv = new THREE.Vector3();
+  function pickGhost(clientX, clientY) {
+    const r = renderer.domElement.getBoundingClientRect();
+    const scr = (x, y, z) => {
+      _pv.set(x, y, z).project(camera);
+      return _pv.z > 1 ? null : [r.left + (_pv.x + 1) / 2 * r.width, r.top + (1 - _pv.y) / 2 * r.height];
+    };
+    const segDist = (a, b) => {
+      const vx = b[0] - a[0], vy = b[1] - a[1], l = vx * vx + vy * vy || 1;
+      const k = THREE.MathUtils.clamp(((clientX - a[0]) * vx + (clientY - a[1]) * vy) / l, 0, 1);
+      return Math.hypot(clientX - a[0] - k * vx, clientY - a[1] - k * vy);
+    };
+    let best = null, bestD = 40;
+    for (const [id, gh] of ghosts) {
+      const p = gh.holder.position, h = 13 * gh.body.scale.y;
+      const lo = scr(p.x, 0, p.z), hi = scr(p.x, h, p.z), lb = scr(p.x + 1.2, 8.5, p.z);
+      if (!lo || !hi) continue;
+      let d = segDist(lo, hi);
+      if (lb) d = Math.min(d, Math.hypot(clientX - lb[0], clientY - lb[1]) - 20);
+      if (d < bestD) { bestD = d; best = id; }
+    }
+    return best;
+  }
 
   function setSize() {
     const w = container.clientWidth, h = container.clientHeight;
@@ -711,6 +735,8 @@ export function createBoat3D(container, { onView, viewShift = 0.16, sky: withSky
     skyTimes: () => sky?.times() ?? null,
     /** Barche vicine: [{id, name, dist m, bearingRel rad, courseRel rad, alarm, old}]. */
     setGhosts,
+    /** Id della barca vicina sotto il punto toccato (coordinate client), o null. */
+    pickGhost,
     get skyDay() { return sky?.day ?? 0; },
     // Viste rapide: rilevamento dell'osservatore rispetto alla prua, in gradi.
     viewFrom(bearingDeg, elevation = 0.2) {
