@@ -429,6 +429,8 @@ startDataSource(store.apply, (st) => {
       onOpen: () => openApp('boats'),
     });
     aisView = createAisView($('.view-ais'), { onCount: (n) => { const b = $('#ais-badge'); b.hidden = !n; b.textContent = n; } });
+    if (params.get('mmsi')) aisView.select(params.get('mmsi'));
+    if (/^[0-9A-F]{8}$/.test(params.get('peer') || '')) boatsView.select(params.get('peer'));
     trafficDock();
   }
   coreChip = () => { const n2k = st.live && Number.isFinite(g('sys.n2k.simulator')); const txt = !st.live ? 'CORE OFFLINE' : st.simulator === true ? 'CORE · SIM' : n2k ? 'CORE · N2K SIM' : real ? 'CORE' : 'CORE · ?'; if (chip.textContent !== txt) chip.textContent = txt; chip.classList.toggle('live', st.live && real && !n2k); chip.classList.toggle('sim', st.live && (!real || n2k)); };

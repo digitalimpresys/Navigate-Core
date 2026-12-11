@@ -376,7 +376,7 @@ export function initHardware(io) {
   })}
       ${card('relays16', 6, 'Modbus 16 relè', 'In aggiunta alla 8DI8DO: 16 relè da 10 A per i servizi, gli interruttori A1…A16 del pannello elettrico (Waveshare Modbus POE ETH Relay 16CH).', {
     toggle: { on: on('relays16') },
-    body: boardBody('relays16', 502, 'Ha due prese di rete: una verso il Raspberry, l\'altra può andare alla 8DI8DO. Nelle sue impostazioni va scelto Modbus TCP, porta 502.'),
+    body: boardBody('relays16', 4196, 'Ha due prese di rete: una verso il Raspberry, l\'altra può andare alla 8DI8DO. Nelle sue impostazioni (pagina web della scheda) si cambia solo l\'indirizzo IP: resta in modo trasparente, protocollo "None", porta 4196.'),
   })}
       ${card('n2k', 7, 'NMEA 2000', 'La rete degli strumenti della barca: vento, profondità, velocità, motore, AIS se c\'è sulla rete.', {
     toggle: { on: on('n2k') },

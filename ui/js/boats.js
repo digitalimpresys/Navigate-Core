@@ -3,6 +3,7 @@
 
 import * as store from './store.js';
 import { keep, lang, t } from './i18n.js';
+import { loraQuiet } from './safety.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -135,7 +136,7 @@ export function createBoatsView(root, { coreBase, onUnread, onOpen }) {
     const draft = old?.value || '', focused = old && document.activeElement === old;
     const c = conversations().find((x) => x.id === sel) || { id: sel, name: sel };
     const rows = msgs.filter((m) => convOf(m) === sel).sort((a, b) => b.age - a.age);
-    chat.innerHTML = `<div class="bt-head">${keep(c.name)}</div>
+    chat.innerHTML = `<div class="bt-top"><div class="bt-head">${keep(c.name)}</div><div class="bt-quiet"></div></div>
       <div class="bt-msgs">${rows.length ? rows.map((m) => `<div class="bt-msg ${m.mine ? 'mine' : ''}">
           ${!m.mine && m.all ? `<div class="bt-from">${keep(m.name || m.peer)}</div>` : ''}
           <div class="bt-text">${keep(m.text)}</div>
@@ -144,6 +145,7 @@ export function createBoatsView(root, { coreBase, onUnread, onOpen }) {
       ${error ? `<div class="rt-error">${esc(error)}</div>` : ''}
       <form class="bt-send"><input class="set-input" name="text" maxlength="63" placeholder="Scrivi un messaggio…" autocomplete="off">
         <button class="set-btn primary">Invia</button></form>`;
+    renderQuiet();
     const box = $('.bt-msgs', chat);
     box.scrollTop = box.scrollHeight;
     $('.bt-send', chat).addEventListener('submit', send);
@@ -151,6 +153,28 @@ export function createBoatsView(root, { coreBase, onUnread, onOpen }) {
     inp.value = draft;
     if (focused) inp.focus();
   }
+
+  // Allarme collisione di questa barca LoRa tacitato fino al riavvio del core (per tutti gli schermi).
+  let quietWant = null;            // scelta appena fatta, finché il core non la conferma
+  function renderQuiet() {
+    const el = $('.bt-quiet', chat);
+    if (!el) return;
+    const tg = (store.get('ais.targets') || []).find((x) => x.src === 'lora' && hex(x.mmsi) === sel);
+    if (!tg) { el.innerHTML = ''; return; }
+    if (quietWant && quietWant.id === sel && quietWant.on === !!tg.quiet) quietWant = null;
+    const q = quietWant && quietWant.id === sel ? quietWant.on : !!tg.quiet;
+    el.innerHTML = q
+      ? `<span class="muted-s">${t('Allarme collisione tacitato fino al riavvio')}</span><button class="set-btn" data-quiet="0">${t('Riattiva allarme')}</button>`
+      : `<span class="muted-s">${t('Amico sempre vicino o in regata?')}</span><button class="set-btn" data-quiet="1">${t('Tacita allarme di questa barca')}</button>`;
+  }
+  chat.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-quiet]'); if (!b) return;
+    const tg = (store.get('ais.targets') || []).find((x) => x.src === 'lora' && hex(x.mmsi) === sel);
+    if (!tg) return;
+    quietWant = { id: sel, on: b.dataset.quiet === '1' };
+    renderQuiet();
+    await loraQuiet(coreBase(), tg.mmsi, quietWant.on);
+  });
 
   async function send(e) {
     e.preventDefault();
@@ -180,9 +204,9 @@ export function createBoatsView(root, { coreBase, onUnread, onOpen }) {
   let last = 0;
   store.onUpdate(() => {
     if (!root.classList.contains('active') || Date.now() - last < 2000) return;
-    last = Date.now(); renderList();
+    last = Date.now(); renderList(); renderQuiet();
   });
 
   load();
-  return { show: () => { renderList(); renderChat(); markRead(); load(); if (toast && root.classList.contains('active')) hideToast(); } };
+  return { select: (id) => { sel = id; error = ''; if (root.classList.contains('active')) { renderList(); renderChat(); markRead(); } }, show: () => { renderList(); renderChat(); markRead(); load(); if (toast && root.classList.contains('active')) hideToast(); } };
 }

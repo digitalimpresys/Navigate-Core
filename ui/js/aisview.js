@@ -76,5 +76,5 @@ export function createAisView(root, { onCount } = {}) {
   });
   let last = 0;
   store.onUpdate(() => { if (Date.now() - last < 1500) return; last = Date.now(); render(); });
-  return { show: () => { last = 0; render(); } };
+  return { show: () => { last = 0; render(); }, select: (mmsi) => { sel = String(mmsi); last = 0; render(); } };
 }

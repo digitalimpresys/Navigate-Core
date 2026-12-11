@@ -1,9 +1,9 @@
 // Pagina di avvio: barca 3D, luci di navigazione e accesso alla plancia.
 
-import { LOCALE, lang, setLang, t, T } from './i18n.js';
+import { LOCALE, lang, setLang, t, T, keep } from './i18n.js';
 import * as store from './store.js';
 import { initKioskExit } from './kiosk.js';
-import { initSafety } from './safety.js';
+import { initSafety, loraQuiet } from './safety.js';
 import { initTheme, onTheme } from './theme.js';
 import { createBoat3D, LIGHTS, MODES, lightsFor } from './boat3d.js';
 import { watchBoatKind } from './boatkind.js';
@@ -173,6 +173,66 @@ $('#sectors-btn').addEventListener('click', (e) => {
   boat.setSectors(on);
 });
 if (params.get('view') !== null) boat.viewFrom(+params.get('view'));
+
+// ---------- Scheda di una barca vicina: si apre toccando la sua sagoma sul mare ----------
+const L = (it, en) => (lang === 'en' ? en : it);
+const ghostId = (t) => String(t.mmsi ?? t.id ?? t.name);
+const nfh = (v, d) => Number(v).toLocaleString(LOCALE, { minimumFractionDigits: d, maximumFractionDigits: d });
+const deg3 = (r) => `${String(Math.round(((r * 180 / Math.PI) + 360) % 360)).padStart(3, '0')}°`;
+const shipCard = $('#ship-card');
+let shipSel = null;
+function renderShip() {
+  if (!shipSel) return;
+  const tg = (store.get('ais.targets') || []).find((x) => ghostId(x) === shipSel);
+  if (!tg) { shipCard.innerHTML = `<div class="sc-head"><div class="sc-name">${L('Barca non più ricevuta', 'Boat no longer received')}</div><button class="sc-x" data-close aria-label="Chiudi">✕</button></div>`; return; }
+  const own = store.get('nav.position');
+  const ais = tg.src === 'ais' || (tg.src == null && tg.mmsi != null);
+  const rows = [];
+  if (own && Number.isFinite(own.lat)) {
+    const R = Math.PI / 180, p1 = own.lat * R, p2 = tg.lat * R, dl = (tg.lon - own.lon) * R;
+    const h = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+    const m = 2 * 6371000 * Math.asin(Math.sqrt(h));
+    const brg = Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl));
+    rows.push([L('Distanza', 'Distance'), m < 185 ? `${Math.round(m)} m` : `${nfh(m / 1852, 2)} NM`], [L('Rilevamento', 'Bearing'), deg3(brg)]);
+  }
+  if (Number.isFinite(tg.sog)) rows.push([L('Velocità', 'Speed'), tg.sog > 0.26 ? `${nfh(tg.sog * 1.943844, 1)} kn` : L('ferma', 'stopped')]);
+  if (Number.isFinite(tg.cog) && tg.sog > 0.26) rows.push([L('Rotta', 'Course'), deg3(tg.cog)]);
+  if (Number.isFinite(tg.heading)) rows.push([L('Prua', 'Heading'), deg3(tg.heading)]);
+  if (tg.cpaValid && tg.tcpa > 0) {
+    rows.push(['CPA', `${nfh(tg.cpa, 2)} NM (${Math.round(tg.cpa * 1852)} m)`]);
+    rows.push(['TCPA', tg.tcpa < 60 ? `${Math.round(tg.tcpa)} s` : `${Math.round(tg.tcpa / 60)} min`]);
+  }
+  if (tg.kind) rows.push([L('Tipo', 'Type'), `${t(tg.kind)}${tg.cls ? ` · ${L('classe', 'class')} ${tg.cls}` : ''}`]);
+  const ais0 = tg.src === 'ais' || (tg.src == null && tg.mmsi != null);
+  if (tg.mmsi != null) rows.push(ais0 ? ['MMSI', String(tg.mmsi)] : [L('Nodo LoRa', 'LoRa node'), (tg.mmsi >>> 0).toString(16).toUpperCase().padStart(8, '0')]);
+  if (tg.callsign) rows.push([L('Nominativo', 'Call sign'), tg.callsign]);
+  if (Number.isFinite(tg.ageS)) rows.push([L('Ultimo dato', 'Last data'), tg.ageS < 60 ? `${Math.round(tg.ageS)} ${L('s fa', 's ago')}` : `${Math.round(tg.ageS / 60)} ${L('min fa', 'min ago')}`]);
+  const src = ais ? (tg.lora ? 'AIS · LoRa' : 'AIS') : 'LoRa';
+  const go = ais ? `nav.html?app=ais&mmsi=${encodeURIComponent(tg.mmsi)}` : `nav.html?app=boats&peer=${(tg.mmsi >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+  shipCard.innerHTML = `<div class="sc-head"><div><div class="sc-name">${keep(tg.name || (tg.mmsi != null ? `MMSI ${tg.mmsi}` : L('barca', 'boat')))}</div><div class="sc-src">${src}${tg.sim ? ` · ${L('simulata', 'simulated')}` : ''}</div></div><button class="sc-x" data-close aria-label="Chiudi">✕</button></div>
+    ${tg.alarm ? `<p class="sc-alarm">${L('RISCHIO COLLISIONE', 'COLLISION RISK')}</p>` : ''}
+    <div class="sc-rows">${rows.map(([k, v]) => `<span>${k}</span><b>${keep(v)}</b>`).join('')}</div>
+    ${!ais ? (tg.quiet ? `<p class="sc-q">${L('Allarme collisione tacitato fino al riavvio', 'Collision alarm silenced until restart')}</p><button class="sc-qb" data-quiet="0">${L('Riattiva allarme', 'Re-enable alarm')}</button>`
+    : `<button class="sc-qb" data-quiet="1">${L('Tacita allarme di questa barca', 'Silence this boat\'s alarm')}</button>`) : ''}
+    <a class="sc-go" href="${go}">${ais ? L('Apri nella Plancia', 'Open in Helm') : L('Apri Barche e chat', 'Open Boats and chat')}</a>`;
+}
+function openShip(id) { shipSel = id; shipCard.hidden = !id; renderShip(); }
+shipCard.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-close]')) { openShip(null); return; }
+  const q = e.target.closest('[data-quiet]');
+  const tg = q && (store.get('ais.targets') || []).find((x) => ghostId(x) === shipSel);
+  if (tg) { q.disabled = true; await loraQuiet(null, tg.mmsi, q.dataset.quiet === '1'); }
+});
+setInterval(renderShip, 1000);
+// Un tocco breve (non un trascinamento per ruotare) sulla sagoma o sulla sua scritta.
+let tapStart = null;
+$('#boat3d').addEventListener('pointerdown', (e) => { tapStart = { x: e.clientX, y: e.clientY, t: Date.now() }; });
+$('#boat3d').addEventListener('pointerup', (e) => {
+  const st = tapStart; tapStart = null;
+  if (!st || Date.now() - st.t > 600 || Math.hypot(e.clientX - st.x, e.clientY - st.y) > 10) return;
+  const id = boat.pickGhost(e.clientX, e.clientY);
+  if (id) openShip(id); else if (shipSel) openShip(null);
+});
 
 // Il suggerimento sparisce al primo tocco.
 $('#boat3d').addEventListener('pointerdown', () => $('#hint').classList.add('gone'), { once: true });

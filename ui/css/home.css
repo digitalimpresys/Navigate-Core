@@ -118,6 +118,24 @@
   .view-chip { min-width: 0; }
 }
 
+/* Scheda di una barca vicina, aperta toccando la sua sagoma */
+.ship-card {
+  position: absolute; left: 20px; top: 132px; width: 340px; max-height: calc(100% - 230px);
+  overflow-y: auto; border-radius: 22px; padding: 16px 18px; display: grid; gap: 10px; align-content: start; z-index: 3;
+}
+.ship-card[hidden] { display: none; }
+.sc-head { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: start; }
+.sc-name { font-size: 19px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+.sc-src { font-size: 12px; color: var(--text-2); margin-top: 3px; }
+.sc-x { width: 44px; height: 44px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 20px; }
+.sc-alarm { margin: 0; padding: 8px 10px; border-radius: 12px; background: color-mix(in srgb, #ff4d4d 22%, transparent); color: #ff9a9a; font-weight: 700; font-size: 14px; }
+.sc-rows { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 14px; }
+.sc-rows span { color: var(--text-2); }
+.sc-rows b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.sc-q { margin: 0; font-size: 13px; color: var(--text-2); }
+.sc-qb { min-height: 46px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 15px; font-weight: 600; }
+.sc-go { display: flex; align-items: center; justify-content: center; min-height: 48px; border-radius: 14px; background: var(--accent); color: #fff; font-weight: 600; text-decoration: none; }
+
 /* Tablet verticale e telefono: barca sopra, pannello sotto */
 @media (max-width: 900px) {
   html, body { overflow: auto; }
@@ -127,6 +145,7 @@
   .greeting { left: 16px; top: 8px; }
   .g-hello { font-size: 28px; }
   .hint { top: auto; bottom: 8px; }
+  .ship-card { left: 24px; right: 24px; top: 70px; width: auto; max-height: calc(62vh - 90px); }
   .lights-panel, .view-bar, .enter-row { position: static; width: auto; }
   .view-bar { flex-direction: column; align-items: stretch; }
   .view-btns { overflow-x: auto; }
