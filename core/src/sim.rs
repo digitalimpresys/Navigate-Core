@@ -143,7 +143,12 @@ pub fn spawn(bus: Arc<Bus>, node: Arc<Mutex<Node>>, store: Arc<UserStore>) -> Ar
             }
             last_leg = leg_now;
             traffic.step(dt);
+            let gps_off = crate::demo::gps_off();
             for s in boat.sentences(n.is_multiple_of(4)) {
+                // "Simula perdita GPS": niente posizione, rotta e velocità sul fondo
+                if gps_off && is_gps_sentence(&s) {
+                    continue;
+                }
                 task.line(s.as_bytes());
             }
             // Traffico: AIS ogni 2 s (tempo vero), barche amiche ogni 5 s.
@@ -618,6 +623,12 @@ impl Boat {
     }
 }
 
+/// Frasi che arrivano dal GPS (posizione, rotta sul fondo, satelliti, rotta del plotter).
+fn is_gps_sentence(s: &str) -> bool {
+    s.get(3..6)
+        .is_some_and(|t| matches!(t, "RMC" | "GGA" | "GSA" | "RMB"))
+}
+
 fn wrap(d: f64) -> f64 {
     (d + 540.0).rem_euclid(360.0) - 180.0
 }
@@ -1084,6 +1095,19 @@ fn utc_now() -> (String, String) {
 mod tests {
     use super::*;
     use crate::nmea0183::parse;
+
+    #[test]
+    fn gps_sentences_recognized() {
+        let b = Boat::new();
+        let gps: Vec<_> = b
+            .sentences(true)
+            .into_iter()
+            .filter(|s| is_gps_sentence(s))
+            .collect();
+        assert!(gps.iter().any(|s| s.starts_with("$GPRMC")));
+        assert!(gps.iter().any(|s| s.starts_with("$GPGGA")));
+        assert!(!gps.iter().any(|s| s.contains("HDG") || s.contains("VHW")));
+    }
 
     #[test]
     fn sentences_parse() {

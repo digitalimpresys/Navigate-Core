@@ -184,10 +184,11 @@ $('#map-full').addEventListener('click', () => {
 
 // ---------- Collegamento dati ----------
 const bindings = {
-  sog: () => fmt.knots(g('nav.sog')),
+  // Senza GPS: velocità e rotta della navigazione stimata, segnate con "≈".
+  sog: () => (Number.isFinite(g('nav.sog')) ? fmt.knots(g('nav.sog')) : g('nav.dr')?.active ? `≈${fmt.knots(g('nav.dr').speed)}` : fmt.knots(undefined)),
   // Prua vera; se manca (giroscopio senza declinazione) quella magnetica, segnata con "M".
   hdg: () => (Number.isFinite(g('nav.heading')) ? fmt.bearing(g('nav.heading')) : Number.isFinite(g('nav.headingMagnetic')) ? `${fmt.bearing(g('nav.headingMagnetic'))} M` : '—'),
-  cog: () => fmt.bearing(g('nav.cog')),
+  cog: () => (Number.isFinite(g('nav.cog')) ? fmt.bearing(g('nav.cog')) : g('nav.dr')?.active ? `≈${fmt.bearing(g('nav.dr').course)}` : fmt.bearing(undefined)),
   depth: () => fmt.meters(g('nav.depth')),
   tws: () => fmt.knots(g('wind.tws')),
   twd: () => fmt.bearing(g('wind.twd')),
@@ -196,8 +197,9 @@ const bindings = {
   soc: () => fmt.percent(g('elec.battery.house.soc')),
   battV: () => fmt.volts(g('elec.battery.house.voltage')),
   airT: () => fmt.celsius(g('env.airTemp')),
-  lat: () => fmt.lat(g('nav.position')?.lat),
-  lon: () => fmt.lon(g('nav.position')?.lon),
+  // posizione stimata (GPS perso): segnata con "≈"
+  lat: () => `${g('nav.position')?.est === true ? '≈ ' : ''}${fmt.lat(g('nav.position')?.lat)}`,
+  lon: () => `${g('nav.position')?.est === true ? '≈ ' : ''}${fmt.lon(g('nav.position')?.lon)}`,
   wpName: () => g('route.nextWp')?.name ?? t('Nessuna rotta'),
   routeName: () => g('route.active')?.name ?? '',
   dtw: () => fmt.nm(g('route.dtw')),
@@ -205,6 +207,9 @@ const bindings = {
   eta: () => fmt.time(g('route.eta')),
   xte: () => fmt.xte(g('route.xte')),
   gnss: () => {
+    // GPS perso: la posizione viene dalla navigazione stimata del core.
+    const p = g('nav.position');
+    if (p?.est === true) return `${t('POSIZIONE STIMATA')}${Number.isFinite(p.errM) ? ` ±${p.errM >= 1000 ? `${(p.errM / 1852).toFixed(1)} NM` : `${Math.round(p.errM)} m`}` : ''}`;
     // GSA dà 2D/3D; un GPS che manda solo RMC/GGA (es. Heltec V4) dà solo la qualità.
     const f = g('sys.gnss.fix') ?? (g('sys.gnss.quality') > 0 ? 'OK' : undefined);
     const sats = g('sys.gnss.sats');
@@ -283,7 +288,9 @@ function render(msg) {
   $('#soc-bar').style.width = Number.isFinite(soc) ? `${soc * 100}%` : '0';
 
   const fix = g('sys.gnss.fix');
-  $('#sb-gps').classList.toggle('ok', fix === '3D' || fix === '2D' || (fix === undefined && g('sys.gnss.quality') > 0));
+  const est = g('nav.position')?.est === true;
+  $('#sb-gps').classList.toggle('ok', !est && (fix === '3D' || fix === '2D' || (fix === undefined && g('sys.gnss.quality') > 0)));
+  $('#sb-gps').classList.toggle('est', est);
 
   const depth = g('nav.depth');
   if (Number.isFinite(depth)) {
@@ -362,7 +369,7 @@ function render(msg) {
     }
     const an = g('anchor.position');
     realMap.update({
-      own: p ? { lat: p.lat, lon: p.lon, heading: hdgAny, cog: g('nav.cog'), sog: g('nav.sog') } : null,
+      own: p ? { lat: p.lat, lon: p.lon, est: p.est === true, errM: p.errM, heading: hdgAny, cog: g('nav.cog'), sog: g('nav.sog') } : null,
       targets: g('ais.targets') || [],
       wps, dest: next ? (routeWps ? next.index : 0) : null, route: routeWps || [],
       anchor: an ? { lat: an.lat, lon: an.lon, radius: g('anchor.radius') ?? 40, alarm: !!g('alarm.anchor') } : null,

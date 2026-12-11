@@ -22,6 +22,15 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// "Guida col giroscopio": la barca della dimostrazione va dove punta il giroscopio vero.
 static GYRO: AtomicBool = AtomicBool::new(false);
 
+/// "Simula perdita GPS": il simulatore smette di mandare la posizione (prua, log e vento
+/// restano) per provare la navigazione stimata.
+static GPS_OFF: AtomicBool = AtomicBool::new(false);
+
+/// In dimostrazione il GPS simulato è spento.
+pub fn gps_off() -> bool {
+    active() && GPS_OFF.load(Ordering::Relaxed)
+}
+
 /// Telecamere finte della dimostrazione: a prua (accesa) e a poppa (spenta, si accende dal
 /// Setup); ognuna gira di 180° (90 per lato).
 static CAM_BOW: AtomicBool = AtomicBool::new(true);
@@ -95,6 +104,7 @@ pub fn set(on: bool) {
             crate::routesim::stop(b, Some("dimostrazione spenta"));
         }
         crate::autopilot::stop_demo();
+        GPS_OFF.store(false, Ordering::Relaxed);
     }
 }
 
@@ -110,7 +120,7 @@ pub fn refused() -> Response {
 async fn get_demo() -> Json<Value> {
     Json(
         json!({ "on": active(), "required": crate::licenza::demo_required(), "timeScale": time_scale(), "scales": SCALES,
-                 "gyro": GYRO.load(Ordering::Relaxed), "cams": cams_json() }),
+                 "gyro": GYRO.load(Ordering::Relaxed), "gpsOff": GPS_OFF.load(Ordering::Relaxed), "cams": cams_json() }),
     )
 }
 
@@ -134,6 +144,9 @@ async fn put_demo(headers: HeaderMap, Json(b): Json<Value>) -> Response {
     if let Some(g) = b["gyro"].as_bool() {
         GYRO.store(g, Ordering::Relaxed);
     }
+    if let Some(v) = b["gpsOff"].as_bool() {
+        GPS_OFF.store(v, Ordering::Relaxed);
+    }
     if let Some(v) = b["cams"]["bow"].as_bool() {
         CAM_BOW.store(v, Ordering::Relaxed);
     }
@@ -152,7 +165,7 @@ async fn put_demo(headers: HeaderMap, Json(b): Json<Value>) -> Response {
     }
     Json(
         json!({ "ok": true, "on": active(), "timeScale": time_scale(),
-                 "gyro": GYRO.load(Ordering::Relaxed), "cams": cams_json() }),
+                 "gyro": GYRO.load(Ordering::Relaxed), "gpsOff": GPS_OFF.load(Ordering::Relaxed), "cams": cams_json() }),
     )
     .into_response()
 }

@@ -177,6 +177,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .chip .ic { width: 16px; height: 16px; }
 .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
 .chip.ok .dot { background: var(--good); box-shadow: 0 0 8px var(--good); }
+.chip.est { color: #ff9f1a; border-color: color-mix(in srgb, #ff9f1a 50%, transparent); font-weight: 700; }
+.chip.est .dot { background: #ff9f1a; box-shadow: 0 0 8px #ff9f1a; }
 .chip-mock { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; }
 .chip-mock.live { color: var(--good); border-color: color-mix(in srgb, var(--good) 35%, transparent); }
 .chip-btn { min-height: 40px; }

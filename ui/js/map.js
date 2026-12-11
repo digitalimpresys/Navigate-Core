@@ -187,7 +187,7 @@ export function createMap(container, opts = {}) {
   const offUp = onUpChange((m) => { upMode = m; dirty = true; });
   let rot = 0; // radianti: di quanto è girata la carta (la direzione in alto)
   const data = {
-    own: null,          // { lat, lon, heading rad, cog rad, sog m/s, stale }
+    own: null,          // { lat, lon, heading rad, cog rad, sog m/s, stale, est, errM }
     targets: [],        // barche LoRa e navi AIS (ais.targets): { name, lat, lon, cog rad, sog m/s, alarm, src }
     wps: [], dest: null, route: [], track: [], showTrack: true,
     anchor: null,       // { lat, lon, radius m, alarm }
@@ -457,7 +457,16 @@ export function createMap(container, opts = {}) {
       const [x, y] = proj(o.lat, o.lon);
       const moving = Number.isFinite(o.cog) && Number.isFinite(o.sog) && o.sog >= MOVING_MS;
       const dir = Number.isFinite(o.heading) ? o.heading : moving ? o.cog : null;
-      const fill = o.stale ? '#8a8f98' : accent;
+      // Posizione stimata (GPS perso): barca arancione dentro il cerchio d'incertezza.
+      const fill = o.stale ? '#8a8f98' : o.est ? '#ff9f1a' : accent;
+      if (o.est && Number.isFinite(o.errM)) {
+        const r = o.errM / (156543.03 * Math.cos(o.lat * D2R) / 2 ** view.z);
+        if (r > 24) {
+          c.beginPath(); c.arc(x, y, Math.min(r, 4 * (w + h)), 0, Math.PI * 2);
+          c.fillStyle = 'rgba(255,159,26,0.12)'; c.fill();
+          c.setLineDash([8, 6]); c.lineWidth = 2; c.strokeStyle = '#ff9f1a'; c.stroke(); c.setLineDash([]);
+        }
+      }
       if (moving && !o.stale) {
         const len = Math.min(200, o.sog * 1.943844 * 10);
         c.save(); c.translate(x, y); c.rotate(o.cog - rot);
@@ -475,6 +484,7 @@ export function createMap(container, opts = {}) {
       c.restore();
       if (dir !== null && !Number.isFinite(o.heading)) label('COG', x + 18, y + 4, '#fff');
       if (o.stale) label(tr('posizione non aggiornata'), x + 18, y - 14, '#ffb3b3');
+      if (o.est && !o.stale) label(`${tr('STIMATA')}${Number.isFinite(o.errM) ? ` ±${o.errM >= 1000 ? `${(o.errM / 1852).toFixed(1)} NM` : `${Math.round(o.errM)} m`}` : ''}`, x + 18, y - 14, '#ffc266');
     } else {
       c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(w / 2 - 120, 14, 240, 30);
       label(tr('Nessuna posizione GPS'), w / 2 - 82, 34, '#fff');

@@ -28,7 +28,7 @@ const FOREVER = 8.64e15;           // "tacitato finché dura" (numero, così si 
 const UI_KEY = 'nc.alarmUi';
 const STALE_MS = 5000;       // senza notizie dal core per più di così: scollegato
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const PATHS = ['alarm.*', 'lora.alarm', 'ais.targets', 'nav.position', 'nav.fix', 'anchor.state', 'sim.route'];
+const PATHS = ['alarm.*', 'lora.alarm', 'ais.targets', 'nav.position', 'nav.fix', 'nav.dr', 'anchor.state', 'sim.route'];
 
 // ---------- Suono (Web Audio: niente file) ----------
 let ac = null;
@@ -82,6 +82,8 @@ function distBrg(a, b) {
   return { m, brg };
 }
 const fmtDist = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1852).toFixed(2).replace('.', lang === 'en' ? '.' : ',')} NM`);
+const L = (it, en) => (lang === 'en' ? en : it);
+const num1 = (v, d = 1) => Number(v).toLocaleString(LOCALE, { minimumFractionDigits: d, maximumFractionDigits: d });
 const fmtAge = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
 const hms = (t) => new Date(t).toLocaleTimeString(LOCALE);
 
@@ -162,6 +164,30 @@ export function initSafety(opts = {}) {
     lastMsg = now; lastMsgWall = wall;
     render();
     try { camPop(); } catch (e) { console.error(e); }
+    try { drBack(); } catch (e) { console.error(e); }
+  }
+  // GPS tornato dopo la navigazione stimata: quanto era lontana la stima (una volta per schermo).
+  let drToast = null;
+  function drBack() {
+    const b = vals['nav.dr']?.back;
+    if (!b || !Number.isFinite(b.at) || !Number.isFinite(b.offM)) return;
+    let seenAt = 0;
+    try { seenAt = +localStorage.getItem('nc.drBackSeen') || 0; } catch { /* ignorato */ }
+    if (b.at <= seenAt) return;
+    try { localStorage.setItem('nc.drBackSeen', String(b.at)); } catch { /* ignorato */ }
+    drToast?.remove();
+    const m = (v) => (v >= 1000 ? `${num1(v / 1852, 2)} NM` : `${Math.round(v)} m`);
+    const el = document.createElement('div');
+    el.className = 'glass lora-toast';
+    el.setAttribute('role', 'status');
+    el.innerHTML = `<div class="lt-ic" aria-hidden="true"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></div>
+      <div class="lt-txt"><b class="lt-who">${L('GPS tornato', 'GPS back')}</b><span class="lt-msg">${L(`Dopo ${fmtAge(b.secs * 1000)} di navigazione stimata la stima era a <b>${m(b.offM)}</b> dalla posizione vera (cerchio d'incertezza ${m(b.errM)}).`, `After ${fmtAge(b.secs * 1000)} of dead reckoning the estimate was <b>${m(b.offM)}</b> from the true position (uncertainty circle ${m(b.errM)}).`)}</span></div>
+      <button class="pil-open lt-x" type="button" aria-label="${L('Chiudi', 'Close')}"><svg viewBox="0 0 24 24" class="ic"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+    document.body.appendChild(el);
+    drToast = el;
+    const close = () => { el.remove(); if (drToast === el) drToast = null; };
+    el.querySelector('.lt-x').addEventListener('click', close);
+    setTimeout(close, 60000);
   }
   // Posizione della barca solo se aggiornata (e con il core collegato).
   const boatPos = () => {
@@ -346,8 +372,12 @@ export function initSafety(opts = {}) {
     }
     const gp = vals['alarm.gps'];
     if (gp) {
+      const est = vals['nav.position']?.est === true && ageMs('nav.position') <= STALE_MS ? vals['nav.position'] : null;
+      const errTxt = est && Number.isFinite(est.errM) ? ` (±${est.errM >= 1000 ? `${num(est.errM / 1852, 1)} NM` : `${Math.round(est.errM)} m`})` : '';
       out.push({ id: 'gps', level: 'bad', title: 'GPS PERSO',
-        text: `nessuna posizione ${Number.isFinite(gp.ageS) ? `da <b>${fmtAge(gp.ageS * 1000)}</b>` : 'dal GPS'}: controlla il ricevitore; carta, rotta, ancora e collisioni non sono aggiornate`,
+        text: est
+          ? `nessun fix ${Number.isFinite(gp.ageS) ? `da <b>${fmtAge(gp.ageS * 1000)}</b>` : ''}: la barca sulla carta è <b>STIMATA</b> da prua e velocità${errTxt}, il cerchio arancione cresce col tempo; controlla il ricevitore, l'ancora non è controllata`
+          : `nessuna posizione ${Number.isFinite(gp.ageS) ? `da <b>${fmtAge(gp.ageS * 1000)}</b>` : 'dal GPS'}: controlla il ricevitore; carta, rotta, ancora e collisioni non sono aggiornate`,
         btns: [['mute', 'Silenzia']] });
     }
     const xt = vals['alarm.xte'];

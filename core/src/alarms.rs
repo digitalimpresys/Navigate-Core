@@ -885,7 +885,14 @@ pub fn spawn(bus: Arc<Bus>, logbook: Logbook) {
             let pos_ts = bus
                 .get("nav.position")
                 .filter(|e| e.value["lat"].as_f64().is_some_and(f64::is_finite))
-                .map(|e| e.ts);
+                // la posizione stimata non è un fix: conta l'ora dell'ultimo fix vero
+                .and_then(|e| {
+                    if &*e.src == crate::stima::SOURCE_NAME {
+                        e.value["fixTs"].as_u64()
+                    } else {
+                        Some(e.ts)
+                    }
+                });
             let input = Input {
                 now,
                 depth: fresh_num(&bus, "nav.depth", now),
