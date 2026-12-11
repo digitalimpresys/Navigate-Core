@@ -132,6 +132,8 @@
 .sc-rows { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 14px; }
 .sc-rows span { color: var(--text-2); }
 .sc-rows b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.sc-q { margin: 0; font-size: 13px; color: var(--text-2); }
+.sc-qb { min-height: 46px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 15px; font-weight: 600; }
 .sc-go { display: flex; align-items: center; justify-content: center; min-height: 48px; border-radius: 14px; background: var(--accent); color: #fff; font-weight: 600; text-decoration: none; }
 
 /* Tablet verticale e telefono: barca sopra, pannello sotto */

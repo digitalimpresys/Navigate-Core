@@ -3,7 +3,7 @@
 import { LOCALE, lang, setLang, t, T, keep } from './i18n.js';
 import * as store from './store.js';
 import { initKioskExit } from './kiosk.js';
-import { initSafety } from './safety.js';
+import { initSafety, loraQuiet } from './safety.js';
 import { initTheme, onTheme } from './theme.js';
 import { createBoat3D, LIGHTS, MODES, lightsFor } from './boat3d.js';
 import { watchBoatKind } from './boatkind.js';
@@ -203,7 +203,8 @@ function renderShip() {
     rows.push(['TCPA', tg.tcpa < 60 ? `${Math.round(tg.tcpa)} s` : `${Math.round(tg.tcpa / 60)} min`]);
   }
   if (tg.kind) rows.push([L('Tipo', 'Type'), `${t(tg.kind)}${tg.cls ? ` · ${L('classe', 'class')} ${tg.cls}` : ''}`]);
-  if (tg.mmsi != null) rows.push(['MMSI', String(tg.mmsi)]);
+  const ais0 = tg.src === 'ais' || (tg.src == null && tg.mmsi != null);
+  if (tg.mmsi != null) rows.push(ais0 ? ['MMSI', String(tg.mmsi)] : [L('Nodo LoRa', 'LoRa node'), (tg.mmsi >>> 0).toString(16).toUpperCase().padStart(8, '0')]);
   if (tg.callsign) rows.push([L('Nominativo', 'Call sign'), tg.callsign]);
   if (Number.isFinite(tg.ageS)) rows.push([L('Ultimo dato', 'Last data'), tg.ageS < 60 ? `${Math.round(tg.ageS)} ${L('s fa', 's ago')}` : `${Math.round(tg.ageS / 60)} ${L('min fa', 'min ago')}`]);
   const src = ais ? (tg.lora ? 'AIS · LoRa' : 'AIS') : 'LoRa';
@@ -211,10 +212,17 @@ function renderShip() {
   shipCard.innerHTML = `<div class="sc-head"><div><div class="sc-name">${keep(tg.name || (tg.mmsi != null ? `MMSI ${tg.mmsi}` : L('barca', 'boat')))}</div><div class="sc-src">${src}${tg.sim ? ` · ${L('simulata', 'simulated')}` : ''}</div></div><button class="sc-x" data-close aria-label="Chiudi">✕</button></div>
     ${tg.alarm ? `<p class="sc-alarm">${L('RISCHIO COLLISIONE', 'COLLISION RISK')}</p>` : ''}
     <div class="sc-rows">${rows.map(([k, v]) => `<span>${k}</span><b>${keep(v)}</b>`).join('')}</div>
+    ${!ais ? (tg.quiet ? `<p class="sc-q">${L('Allarme collisione tacitato fino al riavvio', 'Collision alarm silenced until restart')}</p><button class="sc-qb" data-quiet="0">${L('Riattiva allarme', 'Re-enable alarm')}</button>`
+    : `<button class="sc-qb" data-quiet="1">${L('Tacita allarme di questa barca', 'Silence this boat\'s alarm')}</button>`) : ''}
     <a class="sc-go" href="${go}">${ais ? L('Apri nella Plancia', 'Open in Helm') : L('Apri Barche e chat', 'Open Boats and chat')}</a>`;
 }
 function openShip(id) { shipSel = id; shipCard.hidden = !id; renderShip(); }
-shipCard.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) openShip(null); });
+shipCard.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-close]')) { openShip(null); return; }
+  const q = e.target.closest('[data-quiet]');
+  const tg = q && (store.get('ais.targets') || []).find((x) => ghostId(x) === shipSel);
+  if (tg) { q.disabled = true; await loraQuiet(null, tg.mmsi, q.dataset.quiet === '1'); }
+});
 setInterval(renderShip, 1000);
 // Un tocco breve (non un trascinamento per ruotare) sulla sagoma o sulla sua scritta.
 let tapStart = null;
