@@ -208,7 +208,7 @@ function renderShip() {
   if (tg.callsign) rows.push([L('Nominativo', 'Call sign'), tg.callsign]);
   if (Number.isFinite(tg.ageS)) rows.push([L('Ultimo dato', 'Last data'), tg.ageS < 60 ? `${Math.round(tg.ageS)} ${L('s fa', 's ago')}` : `${Math.round(tg.ageS / 60)} ${L('min fa', 'min ago')}`]);
   const src = ais ? (tg.lora ? 'AIS · LoRa' : 'AIS') : 'LoRa';
-  const go = ais ? `nav.html?app=ais&mmsi=${encodeURIComponent(tg.mmsi)}` : 'nav.html?app=boats';
+  const go = ais ? `nav.html?app=ais&mmsi=${encodeURIComponent(tg.mmsi)}` : `nav.html?app=boats&peer=${(tg.mmsi >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
   shipCard.innerHTML = `<div class="sc-head"><div><div class="sc-name">${keep(tg.name || (tg.mmsi != null ? `MMSI ${tg.mmsi}` : L('barca', 'boat')))}</div><div class="sc-src">${src}${tg.sim ? ` · ${L('simulata', 'simulated')}` : ''}</div></div><button class="sc-x" data-close aria-label="Chiudi">✕</button></div>
     ${tg.alarm ? `<p class="sc-alarm">${L('RISCHIO COLLISIONE', 'COLLISION RISK')}</p>` : ''}
     <div class="sc-rows">${rows.map(([k, v]) => `<span>${k}</span><b>${keep(v)}</b>`).join('')}</div>

@@ -136,7 +136,7 @@ export function createBoatsView(root, { coreBase, onUnread, onOpen }) {
     const draft = old?.value || '', focused = old && document.activeElement === old;
     const c = conversations().find((x) => x.id === sel) || { id: sel, name: sel };
     const rows = msgs.filter((m) => convOf(m) === sel).sort((a, b) => b.age - a.age);
-    chat.innerHTML = `<div class="bt-head">${keep(c.name)}</div><div class="bt-quiet"></div>
+    chat.innerHTML = `<div class="bt-top"><div class="bt-head">${keep(c.name)}</div><div class="bt-quiet"></div></div>
       <div class="bt-msgs">${rows.length ? rows.map((m) => `<div class="bt-msg ${m.mine ? 'mine' : ''}">
           ${!m.mine && m.all ? `<div class="bt-from">${keep(m.name || m.peer)}</div>` : ''}
           <div class="bt-text">${keep(m.text)}</div>
@@ -208,5 +208,5 @@ export function createBoatsView(root, { coreBase, onUnread, onOpen }) {
   });
 
   load();
-  return { show: () => { renderList(); renderChat(); markRead(); load(); if (toast && root.classList.contains('active')) hideToast(); } };
+  return { select: (id) => { sel = id; error = ''; if (root.classList.contains('active')) { renderList(); renderChat(); markRead(); } }, show: () => { renderList(); renderChat(); markRead(); load(); if (toast && root.classList.contains('active')) hideToast(); } };
 }
