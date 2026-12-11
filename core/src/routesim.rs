@@ -444,7 +444,9 @@ async fn command(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok())
                 .unwrap_or(Value::Null);
             let real = fresh(&app.bus, "nav.position")
-                .filter(|e| !is_sim_source(&e.src) && e.value["sim"] != true)
+                .filter(|e| {
+                    !is_sim_source(&e.src) && e.value["sim"] != true && e.value["est"] != true
+                })
                 .and_then(|e| latlon(&e.value));
             // Con il GPS vero acceso serve anche la sua velocità: senza non si sa se si è fermi.
             if real.is_some() && !real_speed_known(&app.bus) {

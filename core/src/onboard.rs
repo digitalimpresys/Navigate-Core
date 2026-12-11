@@ -106,6 +106,8 @@ struct Fix {
     seen: Instant,
     /// posizione inventata (simulatore o simulazione di rotta): resta segnata per sempre
     sim: bool,
+    /// posizione della navigazione stimata (GPS perso)
+    est: bool,
 }
 
 /// Posizioni viste sul bus negli ultimi minuti: servono a sapere dov'era la barca al momento di
@@ -157,17 +159,22 @@ impl PosTracker {
         *n += 1;
         *last_ts = e.ts;
         let sim = crate::routesim::is_sim_source(&e.src) || e.value["sim"] == true;
+        let est = &*e.src == crate::stima::SOURCE_NAME;
         let fix = Fix {
             id: format!("{}-{}", self.boot, n),
             pos: LatLon { lat, lon },
             seen: Instant::now().checked_sub(age).unwrap_or_else(Instant::now),
             sim,
+            est,
         };
-        let v = if sim {
+        let mut v = if sim {
             json!({ "id": fix.id, "lat": lat, "lon": lon, "sim": true })
         } else {
             json!({ "id": fix.id, "lat": lat, "lon": lon })
         };
+        if est {
+            v["est"] = json!(true);
+        }
         h.push_back(fix);
         while h.front().is_some_and(|f| f.seen.elapsed() > HISTORY) {
             h.pop_front();
@@ -191,9 +198,14 @@ impl PosTracker {
                 .is_some_and(|f| f.sim)
     }
 
-    /// Ultima posizione e la sua età in ms.
-    pub fn get(&self) -> Option<(LatLon, u64)> {
-        self.at(0)
+    /// Ultima posizione vera (non stimata) e la sua età in ms: l'ancora non si controlla con
+    /// una stima.
+    pub fn real(&self) -> Option<(LatLon, u64)> {
+        let g = lk(&self.hist);
+        g.0.iter()
+            .rev()
+            .find(|f| !f.est)
+            .map(|f| (f.pos, f.seen.elapsed().as_millis() as u64))
     }
 
     /// Dov'era la barca `ago_ms` fa: l'ultima posizione arrivata **non dopo** quel momento, con la
@@ -2332,8 +2344,11 @@ async fn anchor(State(app): State<Onboard>, Json(b): Json<Value>) -> Response {
                     "Posizione simulata (prova di rotta accesa o appena fermata): aspetta la posizione vera prima di calare l'ancora",
                 );
             }
-            let Some((pos, _)) = app.pos.get().filter(|(_, age)| *age <= FRESH_MS) else {
-                return err(StatusCode::CONFLICT, "Nessuna posizione GPS");
+            let Some((pos, _)) = app.pos.real().filter(|(_, age)| *age <= FRESH_MS) else {
+                return err(
+                    StatusCode::CONFLICT,
+                    "Nessuna posizione GPS (con la posizione stimata l'ancora non si può controllare)",
+                );
             };
             AnchorCmd::Drop { pos, radius }
         }
@@ -2407,7 +2422,7 @@ fn publish_anchor(app: &Onboard) {
         app.bus.publish(&Source::new("ancora", 20), v);
         return;
     }
-    let mut v = anchor_values(app.anchor.get(), app.pos.get(), app.anchor.down_for_ms());
+    let mut v = anchor_values(app.anchor.get(), app.pos.real(), app.anchor.down_for_ms());
     v.push(("anchor.saving", json!(app.anchor.saving())));
     app.bus.publish(&Source::new("ancora", 20), v);
 }
@@ -3584,6 +3599,7 @@ mod tests {
             pos: LatLon { lat: 1.0, lon: 1.0 },
             seen: now - Duration::from_secs(s),
             sim,
+            est: false,
         };
         t.hist
             .lock()
@@ -3610,18 +3626,21 @@ mod tests {
             pos: LatLon { lat: 1.0, lon: 1.0 },
             seen: now - Duration::from_secs(20),
             sim: false,
+            est: false,
         });
         h.0.push_back(Fix {
             id: "b-2".into(),
             pos: LatLon { lat: 2.0, lon: 2.0 },
             seen: now - Duration::from_secs(10),
             sim: false,
+            est: false,
         });
         h.0.push_back(Fix {
             id: "b-3".into(),
             pos: LatLon { lat: 1.0, lon: 1.0 },
             seen: now - Duration::from_secs(1),
             sim: false,
+            est: false,
         });
         drop(h);
         // per id

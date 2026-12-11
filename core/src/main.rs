@@ -44,6 +44,7 @@ mod selector;
 mod setup;
 mod sim;
 mod sources;
+mod stima;
 mod sysinfo;
 mod waypoints;
 
@@ -204,6 +205,8 @@ async fn main() {
     let logbook = logbook::Logbook::new(data_dir.as_ref(), bus.clone());
     logbook::spawn(logbook.clone());
     alarms::spawn(bus.clone(), logbook.clone());
+    // Navigazione stimata quando si perde il GPS.
+    stima::spawn(bus.clone(), logbook.clone());
     meteo::init(data_dir.as_ref(), bus.clone());
     meteo::spawn();
     autopilot::init(bus.clone());

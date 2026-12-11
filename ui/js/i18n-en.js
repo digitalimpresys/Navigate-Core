@@ -138,6 +138,7 @@ export const EN = {
   'Nessuna mappa di sfondo: il grigio non indica né terra né mare': 'No background map: grey means neither land nor sea',
   'Nessuna posizione GPS': 'No GPS position',
   'posizione non aggiornata': 'position not updated',
+  'STIMATA': 'ESTIMATED', 'posizione stimata': 'estimated position', 'POSIZIONE STIMATA': 'ESTIMATED POSITION',
   'DATI NON VERIFICATI (simulatore?)': 'UNVERIFIED DATA (simulator?)',
   'DATI SIMULATI': 'SIMULATED DATA',
   'Online (OpenStreetMap, serve internet)': 'Online (OpenStreetMap, needs internet)',

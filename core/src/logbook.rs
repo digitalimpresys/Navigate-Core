@@ -140,6 +140,13 @@ fn snapshot(bus: &Bus, now: u64) -> serde_json::Map<String, Value> {
         if sim {
             m.insert("sim".into(), json!(true));
         }
+        // posizione della navigazione stimata (GPS perso)
+        if bus
+            .get("nav.position")
+            .is_some_and(|e| &*e.src == crate::stima::SOURCE_NAME)
+        {
+            m.insert("est".into(), json!(true));
+        }
     }
     let kn = 3600.0 / 1852.0;
     let put = |m: &mut serde_json::Map<String, Value>, k: &str, v: Option<f64>| {

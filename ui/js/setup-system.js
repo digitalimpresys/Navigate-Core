@@ -19,6 +19,7 @@ export function initSystem(io) {
   let demo = null;
   let scale = 1;
   let gyro = false;
+  let gpsOff = false;
   let cams = { bow: true, stern: false };
   async function refreshDemo() {
     let r = null;
@@ -26,6 +27,7 @@ export function initSystem(io) {
     demo = r?.ok ? !!r.json?.on : null;
     if (r?.ok && Number.isFinite(r.json?.timeScale)) scale = r.json.timeScale;
     if (r?.ok) gyro = !!r.json?.gyro;
+    if (r?.ok) gpsOff = !!r.json?.gpsOff;
     if (r?.ok && r.json?.cams) cams = { bow: !!r.json.cams.bow, stern: !!r.json.cams.stern };
     renderDemo();
   }
@@ -36,6 +38,7 @@ export function initSystem(io) {
       <button class="set-btn" id="sy-demo-btn">${demo ? 'Spegni la dimostrazione' : 'Accendi la dimostrazione'}</button>
       <label>Velocità <select class="set-select" id="sy-demo-scale" style="min-height:44px;font-size:16px;padding:0 10px;border-radius:10px">${[1, 5, 10, 30].map((v) => `<option value="${v}" ${v === scale ? 'selected' : ''}>${v === 1 ? 'tempo reale' : `${v}× più veloce`}</option>`).join('')}</select></label></div>
       <label class="su-check"><input type="checkbox" id="sy-demo-gyro" ${gyro ? 'checked' : ''}> <span>Guida col giroscopio: la barca va dove punta il giroscopio vero (giralo a mano per seguire la rotta e provare gli allarmi di arrivo e fuori rotta)</span></label>
+      <label class="su-check"><input type="checkbox" id="sy-demo-gpsoff" ${gpsOff ? 'checked' : ''}> <span>Simula perdita GPS: il simulatore smette di mandare la posizione (prua, log e vento restano) e la barca prosegue con la navigazione stimata, arancione con il cerchio d'incertezza. Togli la spunta per far tornare il GPS e vedere di quanto sbagliava la stima.</span></label>
       <div class="sp-btns"><span>Telecamere demo:</span>
         <label class="su-check"><input type="checkbox" data-demo-cam="bow" ${cams.bow ? 'checked' : ''}> <span>Prua (gira 180°, prua al centro)</span></label>
         <label class="su-check"><input type="checkbox" data-demo-cam="stern" ${cams.stern ? 'checked' : ''}> <span>Poppa (gira 180°, poppa al centro)</span></label></div>
@@ -54,6 +57,13 @@ export function initSystem(io) {
       try { r = await io.api('PUT', '/api/v1/demo', { gyro: v }); } catch { r = null; }
       if (!r?.ok) { renderDemo(r?.status === 401 ? 'Serve di nuovo l\'accesso al Setup' : 'Scelta non salvata, riprova'); return; }
       gyro = v;
+    });
+    el.querySelector('#sy-demo-gpsoff').addEventListener('change', async (e) => {
+      const v = e.target.checked;
+      let r = null;
+      try { r = await io.api('PUT', '/api/v1/demo', { gpsOff: v }); } catch { r = null; }
+      if (!r?.ok) { renderDemo(r?.status === 401 ? 'Serve di nuovo l\'accesso al Setup' : 'Scelta non salvata, riprova'); return; }
+      gpsOff = v;
     });
     el.querySelectorAll('[data-demo-cam]').forEach((cb) => cb.addEventListener('change', async (e) => {
       const k = e.target.dataset.demoCam, v = e.target.checked;

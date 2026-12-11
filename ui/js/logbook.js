@@ -95,7 +95,7 @@ export function createLogbookView(root, { coreBase, demo } = {}) {
         <div class="lb-time">${hhmm(e.t)}</div>
         <div class="lb-dot" aria-hidden="true">${ic}</div>
         <div class="lb-body">
-          <div class="lb-ev">${esc(t(name))}${e.auto ? ` <span class="lb-auto">${t('automatica')}</span>` : ''}${e.sim ? ` <span class="lb-auto warn">${t('simulazione')}</span>` : ''}</div>
+          <div class="lb-ev">${esc(t(name))}${e.auto ? ` <span class="lb-auto">${t('automatica')}</span>` : ''}${e.sim ? ` <span class="lb-auto warn">${t('simulazione')}</span>` : ''}${e.est ? ` <span class="lb-auto warn">${t('posizione stimata')}</span>` : ''}</div>
           ${e.text ? `<div class="lb-text">${esc(e.text)}</div>` : ''}
           <div class="lb-pos">${latlon(e.lat, e.lon) || t('posizione non nota')}</div>
           ${chips.length ? `<div class="lb-chips">${chips.map((c) => `<span>${esc(c)}</span>`).join('')}</div>` : ''}
