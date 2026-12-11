@@ -165,7 +165,7 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 .su-ed-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .su-ed-btns .set-btn { min-height: 44px; font-size: 14px; padding: 0 14px; }
 
-.su-io.su-inputs { grid-template-columns: 1fr; }
+.su-io.su-inputs { grid-template-columns: 1fr; overflow-y: auto; overscroll-behavior: contain; }
 .su-inlist { padding: 14px 16px; display: grid; gap: 14px; align-content: start; }
 .su-in-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .su-in { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 6px; }
@@ -173,7 +173,7 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 .su-in input { min-height: 44px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 15px; min-width: 0; }
 
 /* ---------- Uscite della 8DI8DO (amministratore) ---------- */
-.su-io.su-ctlwrap { grid-template-columns: 1fr; align-content: start; }
+.su-io.su-ctlwrap { grid-template-columns: 1fr; align-content: start; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px; }
 .su-ctl-card { padding: 14px 16px; display: grid; gap: 10px; align-content: start; }
 .su-ctl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .su-ctl-note { margin: 0; line-height: 1.4; }
