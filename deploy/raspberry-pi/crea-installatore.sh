@@ -5,14 +5,18 @@
 # fabbrica. Chi lo riceve:
 #   tar xzf navigate-core-pi.tar.gz && cd navigate-core-pi && ./deploy/raspberry-pi/install.sh
 # Senza codice di attivazione Navigate Core resta in dimostrazione.
-# Uso:  crea-installatore.sh <binario navigate-core arm64> <cartella di uscita>
+# Uso:  crea-installatore.sh <binario navigate-core arm64> <cartella di uscita> [binario x86_64]
+# Il terzo, facoltativo, è il core per PC/server (es. il server demo): install.sh lo sceglie da
+# solo su x86_64. Compilarlo con una glibc vecchia così parte anche su Ubuntu 20.04/22.04:
+#   cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.31   (in core/)
 set -euo pipefail
-BIN="$1"; OUT="$2"
+BIN="$1"; OUT="$2"; BIN_X86="${3:-}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 ST="$(mktemp -d)/navigate-core-pi"
 mkdir -p "$ST/bin" "$ST/core" "$ST/deploy" "$ST/vision" "$OUT"
 install -m 755 "$BIN" "$ST/bin/navigate-core"
+[ -n "$BIN_X86" ] && install -m 755 "$BIN_X86" "$ST/bin/navigate-core-x86_64"
 cp -r "$REPO/ui" "$ST/ui"
 cp -r "$REPO/deploy/raspberry-pi" "$ST/deploy/raspberry-pi"
 [ -d "$REPO/deploy/fabbrica" ] && cp -r "$REPO/deploy/fabbrica" "$ST/deploy/fabbrica"
@@ -29,6 +33,12 @@ Navigate Core $COMMIT per Raspberry Pi 5 (Raspberry Pi OS Bookworm con desktop, 
   sudo reboot
 
 Al riavvio si apre Navigate Core a schermo intero, in modalità dimostrazione.
+TXT
+[ -n "$BIN_X86" ] && cat >> "$ST/LEGGIMI.txt" <<TXT
+
+Su un PC o server Linux x86_64 (Ubuntu 20.04 o più nuovo) basta install.sh: usa da solo il core
+per PC. Per aggiornare: riscaricare questo pacchetto, scompattarlo e rilanciare install.sh
+(le impostazioni restano).
 TXT
 tar -C "$(dirname "$ST")" --owner=0 --group=0 -czf "$OUT/navigate-core-pi.tar.gz" navigate-core-pi
 ( cd "$OUT" && sha256sum navigate-core-pi.tar.gz > navigate-core-pi.tar.gz.sha256 )

@@ -150,8 +150,8 @@ export function initSystem(io) {
       return;
     }
     if (st.packages === false) {
-      el.innerHTML = '<p class="muted">Gli aggiornamenti dal Setup scaricano i pacchetti pronti per Raspberry (arm64): su questo computer non funzionano. Versione attuale: <b>' + esc(st.version || '?') + '</b>. Per aggiornare, dalla cartella di navigate-core:</p>'
-        + '<pre class="sy-cmd">git pull\n./deploy/raspberry-pi/install.sh</pre>';
+      el.innerHTML = '<p class="muted">Gli aggiornamenti dal Setup scaricano i pacchetti pronti per Raspberry (arm64): su questo computer non funzionano. Versione attuale: <b>' + esc(st.version || '?') + '</b>. Per aggiornare, riscarica il pacchetto dalla pagina demo e rilancia install.sh (le impostazioni restano):</p>'
+        + '<pre class="sy-cmd">cd ~ && rm -rf navigate-core-pi\ncurl -fLO https://digitalimpresys.github.io/navigate-core-demo/scarica/navigate-core-pi.tar.gz\ntar xzf navigate-core-pi.tar.gz && cd navigate-core-pi\n./deploy/raspberry-pi/install.sh</pre>';
       return;
     }
     const s = st.state || {};

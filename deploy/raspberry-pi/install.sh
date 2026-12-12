@@ -92,6 +92,9 @@ CARGO="$(command -v cargo || true)"
 # Pacchetto già pronto (demo da scaricare, vedi crea-installatore.sh): core compilato in bin/,
 # niente Rust da installare.
 PRONTO="$REPO/bin/navigate-core"
+# Il pacchetto della pagina demo porta anche il core per PC/server (bin/navigate-core-x86_64):
+# su un computer non Raspberry si usa quello.
+[ -x "$REPO/bin/navigate-core-$(uname -m)" ] && PRONTO="$REPO/bin/navigate-core-$(uname -m)"
 if [ -x "$PRONTO" ] || [ -n "$CARGO" ]; then
   if [ -x "$PRONTO" ]; then
     say "Core già compilato: $PRONTO"
