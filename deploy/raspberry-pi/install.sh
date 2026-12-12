@@ -47,8 +47,10 @@ echo "Chromium: $CHROMIUM"
 # (/var/lib/navigate-app/attuale): l'installazione da sorgente diventa una versione a sé,
 # "locale-<commit>", e quella di prima resta come "precedente" (navigate-aggiorna --indietro).
 APPROOT=/var/lib/navigate-app
+# Commit della versione: da git, oppure dal file VERSION del pacchetto scaricato (senza git).
+commit_breve() { git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || head -c 40 "$REPO/VERSION" 2>/dev/null | tr -cd '0-9a-f' | grep . || echo "$1"; }
 if [ -L "$PREFIX" ]; then
-  LOCALE="locale-$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || echo x)"
+  LOCALE="locale-$(commit_breve x)"
   ORA="$(basename "$(readlink "$APPROOT/attuale")")"
   if [ "$ORA" != "$LOCALE" ]; then
     say "Nuova versione locale $LOCALE (la $ORA resta come precedente)"
@@ -66,7 +68,7 @@ sudo mkdir -p "$PREFIX"
 sudo rm -rf "$PREFIX/ui.new"
 sudo cp -r "$REPO/ui" "$PREFIX/ui.new"
 # Versione installata, mostrata in Impostazioni: commit, data del commit e dell'installazione.
-GIT_COMMIT="$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || echo '?')"
+GIT_COMMIT="$(commit_breve '?')"
 GIT_DATE="$(git -C "$REPO" log -1 --format=%cI 2>/dev/null || echo '')"
 GIT_DIRTY=false
 [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ] && GIT_DIRTY=true
