@@ -71,6 +71,8 @@ jobs:
 
   io-8di8do:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write     # per pubblicare l'immagine come pre-release
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -80,7 +82,29 @@ jobs:
         run: pip install platformio
       - name: Compila il firmware della 8DI8DO
         run: pio run -d firmware/io-8di8do
+      # Un'immagine unica da scrivere all'indirizzo 0 (pagina flasher, esptool-js)
+      - name: Immagine unica
+        run: |
+          B=firmware/io-8di8do/.pio/build/8di8do
+          python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 merge_bin -o io-8di8do.bin \
+            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin \
+            0xe000 ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
+            0x10000 $B/firmware.bin
       - uses: actions/upload-artifact@v4
         with:
           name: io-8di8do
-          path: firmware/io-8di8do/.pio/build/8di8do/*.bin
+          path: |
+            firmware/io-8di8do/.pio/build/8di8do/*.bin
+            io-8di8do.bin
+      # Link di download semplice: pre-release io-8di8do-<ramo>
+      - name: Pubblica l'immagine
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          TAG=io-8di8do-${BRANCH//\//-}
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --target "$SHA" \
+            --title "Firmware 8DI8DO ($BRANCH)" --notes "Immagine unica della scheda 8DI8DO dal ramo $BRANCH, da scrivere all'indirizzo 0x0."
+          gh release upload "$TAG" io-8di8do.bin --clobber
