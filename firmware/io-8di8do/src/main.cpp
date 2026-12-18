@@ -20,6 +20,9 @@
 //   {"t":"do","ch":1..8,"on":true|false}
 //   {"t":"get"}                                               chiede subito lo stato
 //
+// Dalla 0.3.0 la scheda è anche il ricevitore ESP-NOW di bordo: giroscopio Esp-Now e Heltec V4 "senza fili"
+// passano al core sulla porta 4211 (include/hub_espnow.h).
+//
 // Sulla seriale USB (115200) ci sono i comandi "stato", "ip <ip> <maschera> [gateway]",
 // "ip auto" (DHCP), "do <1-8> on|off" per la prova a banco senza core.
 
@@ -29,8 +32,9 @@
 #include <SPI.h>
 #include <Wire.h>
 #include <driver/twai.h>
+#include "hub_espnow.h"
 
-static const char *FW = "0.2.0";
+static const char *FW = "0.3.0";
 static const uint16_t PORT = 4210;
 
 // Pin della scheda (wiki Waveshare).
@@ -192,6 +196,7 @@ static void printStatus() {
   Serial.printf("  ingressi %s   uscite %s\n", bits(inputs).c_str(), bits(outputs).c_str());
   Serial.printf("  CAN %s, %lu frame ricevuti (%lu senza core collegato)\n", canState(),
                 (unsigned long)canFrames, (unsigned long)canDropped);
+  hubPrintStatus();
 }
 
 static void handleSerialLine(String l) {
@@ -255,6 +260,7 @@ void setup() {
   outputs = prefs.isKey("do") ? prefs.getUChar("do", 0) : 0;
   applyOutputs();
   startEthernet();
+  hubBegin();
   startCan();
   inputs = readInputs();
   delay(500);
@@ -285,6 +291,7 @@ void loop() {
   if (client && !client.connected()) client.stop();
 
   pollCan();
+  hubLoop();
   if (inputs != lastSent || outputs != lastSentDo || millis() - lastStateMs >= 1000) sendState();
 
   while (Serial.available()) {
@@ -293,5 +300,5 @@ void loop() {
     else if (serialLine.length() < 80) serialLine += c;
   }
   Ethernet.maintain();
-  delay(2);
+  delay(1);
 }

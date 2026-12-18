@@ -105,7 +105,7 @@ static void imuBegin() {
     imuPaired = prefs.getBytes("mac", imuMac, 6) == 6;
     prefs.end();
   }
-  esp_now_register_recv_cb(imuOnRecv);
+  esp_now_register_recv_cb(espNowRecv);   // main.cpp: gyro sentences here, 8DI8DO link frames to modem_link.h
   imuOk = true;
   if(imuPaired) {
     char m[18];

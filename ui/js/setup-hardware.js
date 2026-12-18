@@ -270,11 +270,23 @@ export function initHardware(io) {
       <div data-detail="gps"></div>`;
   }
 
+  // Porte USB della Heltec, più la strada senza fili: ESP-NOW tramite la 8DI8DO (cavo di rete)
+  function heltecOptions(device) {
+    const net = device === '8di8do';
+    const list = ports.filter((p) => /Espressif|CP210/.test(p.path));
+    const opts = [`<option value="auto" ${device === 'auto' ? 'selected' : ''}>USB, automatica (cerca da sola)</option>`]
+      .concat(list.map((p) => `<option value="${esc(p.path)}" ${p.path === device ? 'selected' : ''} ${p.used && p.path !== device ? 'disabled' : ''}>USB: ${esc(p.name)}${p.used ? ' (già usata)' : ''}</option>`));
+    if (!net && device !== 'auto' && !list.some((p) => p.path === device)) opts.push(`<option value="${esc(device)}" selected>${esc(device)} (non collegata)</option>`);
+    opts.push(`<option value="8di8do" ${net ? 'selected' : ''}>Senza fili: ESP-NOW tramite la 8DI8DO</option>`);
+    return opts.join('');
+  }
+
   function heltecBody() {
     return `<div class="hw-row">
         <div class="hw-code"><span>Modello</span><b style="font-family:inherit;letter-spacing:0;font-size:18px">Heltec WiFi LoRa 32 V4 con GPS</b></div>
-        <label class="su-field"><span>Porta</span><select class="set-select" id="hw-heltec-dev">${portOptions(hw.heltec.device, (p) => /Espressif|CP210/.test(p.path))}</select></label>
+        <label class="su-field"><span>Collegamento</span><select class="set-select" id="hw-heltec-dev">${heltecOptions(hw.heltec.device)}</select></label>
       </div>
+      ${hw.heltec.device === '8di8do' ? `<p class="su-hint">Senza fili: la Heltec (firmware modem 0.4.0 o successivo) e il giroscopio parlano in ESP-NOW con la scheda 8DI8DO (firmware 0.3.0 o successivo), che li passa al computer sul cavo di rete, porta 4211. La Heltec ha bisogno solo dell'alimentazione: può stare in alto, vicino alle antenne. La prima volta si agganciano da sole.</p>` : ''}
       <div data-detail="heltec"></div>
       <div class="hw-row"><button class="set-btn" data-goto="lora">Impostazioni LoRa</button></div>`;
   }
