@@ -25,6 +25,8 @@ USB a 115200 baud, righe di testo terminate da `\n`, pacchetti in esadecimale.
 | core → modem | `DUTY?` | tempo di trasmissione usato nell'ultima ora |
 | core → modem | `IMU?` | `# imu on <MAC giroscopio\|none> <frasi> <perse> <scartate> <altri trasmettitori>` |
 | core → modem | `IMU PAIR` / `IMU MAC aa:bb:cc:dd:ee:ff` | dimentica il giroscopio agganciato / aggancia quello |
+| core → modem | `LINK?` | `# link on\|off <MAC 8DI8DO\|none> <mandati> <ripetuti> <persi> <ricevuti> <rotti>` (dalla 0.4.0) |
+| core → modem | `LINK PAIR` / `LINK MAC aa:bb:cc:dd:ee:ff` | dimentica la 8DI8DO agganciata / aggancia quella |
 
 - Limite di legge: oltre il 10% di tempo in aria nell'ultima ora il modem risponde `DUTY` e non trasmette.
 - L'id del nodo è calcolato dal MAC, come sugli altri nodi ESP32.
@@ -38,6 +40,22 @@ usa per prua magnetica, beccheggio, rollio e accostata.
 Il modem accetta **un solo giroscopio**: al primo avvio si aggancia al primo trasmettitore che manda `$PNVIMU`
 e ne salva il MAC (`# imu paired with gyro <MAC>`). Da allora ignora gli altri dispositivi ESP-NOW. Per
 cambiare giroscopio: `IMU PAIR` oppure `IMU MAC <MAC>`.
+
+## Senza fili, tramite la 8DI8DO (dalla 0.4.0)
+
+Le stesse righe viaggiano anche in **ESP-NOW** (canale 1) verso la scheda **8DI8DO** (firmware `io-8di8do`
+0.3.0 o successivo), che le passa al core sul cavo di rete, porta TCP **4211**. Così la Heltec può stare in
+alto vicino alle antenne con la sola alimentazione (5 V); nel Setup del core, alla Heltec, si sceglie
+**"Senza fili: ESP-NOW tramite la 8DI8DO"**. La USB continua a funzionare come prima.
+
+- **Aggancio**: la 8DI8DO manda un faro ogni secondo; la prima volta il modem si aggancia al primo faro che
+  sente e ne salva il MAC (`# link paired with 8DI8DO <MAC>`). Per cambiare scheda: `LINK PAIR` o `LINK MAC`.
+- **Collegamento attivo** se il faro è arrivato da meno di 6 s (`# link up` / `# link lost`); senza, il modem
+  non trasmette nulla in ESP-NOW. Quando si collega manda `READY`.
+- Le righe lunghe (un `RX` di 255 byte sono ~530 caratteri) viaggiano in pezzi da 240 byte, numerati e
+  ricomposti; ogni pezzo è confermato e ripetuto fino a 3 volte (`include/nc_link.h`, lo stesso file del
+  firmware della 8DI8DO).
+- Il giroscopio la 8DI8DO lo sente da sola: le righe `IMU` del modem non passano per l'ESP-NOW.
 
 ## Caricare il firmware
 

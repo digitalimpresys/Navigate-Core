@@ -218,6 +218,15 @@ impl Input {
                 link.tx_waiting_ms.store(0, Ordering::Relaxed);
                 node.lock().unwrap().on_tx_done(false);
             }
+        } else if text.starts_with("# hub: Heltec lost") {
+            // Heltec senza fili: la 8DI8DO non la sente più. Si torna a chiedere INFO; quando
+            // ricompare manda READY e la radio del nodo riparte.
+            info!("{}: {text}", self.source.name);
+            if let Some((node, link)) = lora {
+                link.ready.store(false, Ordering::Relaxed);
+                link.tx_waiting_ms.store(0, Ordering::Relaxed);
+                node.lock().unwrap().on_tx_done(false);
+            }
         }
     }
 
@@ -610,6 +619,25 @@ fn find_modem() -> Option<String> {
     found.into_iter().next()
 }
 
+/// "8di8do" (Setup: "ESP-NOW tramite la 8DI8DO") o "tcp://host:porta": la Heltec arriva dalla
+/// rete. La 8DI8DO riceve la Heltec e il giroscopio via ESP-NOW e passa le stesse righe del cavo
+/// USB sulla porta 4211 (firmware/io-8di8do, include/hub_espnow.h).
+pub(crate) fn modem_net_addr(device: &str) -> Option<String> {
+    if let Some(a) = device.strip_prefix("tcp://") {
+        return Some(a.trim().to_string());
+    }
+    if device == "8di8do" {
+        let hw = crate::setup::section("hardware");
+        let ip = hw["board8"]["ip"].as_str().map(str::trim).unwrap_or("");
+        let host = ip.split(':').next().filter(|h| !h.is_empty()).unwrap_or("192.168.50.10");
+        return Some(format!("{host}:{MODEM_HUB_PORT}"));
+    }
+    None
+}
+
+/// Porta della 8DI8DO per la Heltec senza fili.
+pub(crate) const MODEM_HUB_PORT: u16 = 4211;
+
 pub(crate) async fn run_modem(
     input: Arc<Input>,
     device: String,
@@ -622,6 +650,22 @@ pub(crate) async fn run_modem(
         .map(|(_, l)| l.clone())
         .expect("modem senza nodo");
     loop {
+        if let Some(addr) = modem_net_addr(&device) {
+            let place = format!("8DI8DO {addr}");
+            match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&addr)).await {
+                Ok(Ok(stream)) => {
+                    let _ = stream.set_nodelay(true);
+                    let (reader, writer) = stream.into_split();
+                    let err = modem_session(&input, &link, reader, writer, tx_queue, false).await;
+                    warn!("{}: {place}: {err}", input.source.name);
+                    input.set_connected(false, Some(format!("{place}: {err}")));
+                }
+                Ok(Err(e)) => input.set_connected(false, Some(format!("{place}: {e}"))),
+                Err(_) => input.set_connected(false, Some(format!("{place}: non risponde"))),
+            }
+            tokio::time::sleep(RETRY).await;
+            continue;
+        }
         let path = if device == "auto" {
             find_modem()
         } else {
@@ -641,64 +685,9 @@ pub(crate) async fn run_modem(
                 // Una seconda maniglia della porta per svuotarla prima di chiuderla: con dati non
                 // consegnati la chiusura aspetterebbe fino a 30 s.
                 let flusher = port.try_clone().ok();
-                // Pacchetti rimasti in coda da un collegamento precedente: ormai vecchi, non si mandano.
-                while tx_queue.try_recv().is_ok() {}
-                link.tx_waiting_ms.store(0, Ordering::Relaxed);
-                input.set_connected(true, None);
-                // Comandi del giroscopio (IMU?, IMU PAIR, IMU MAC): stessa porta, coda a parte.
-                let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
-                crate::imupair::set_link(Some(cmd_tx));
-                let (reader, mut writer) = tokio::io::split(port);
-                let read = read_lines_with(reader, None, |l| input.modem_line(l));
-                let write = async {
-                    let opened = tokio::time::Instant::now();
-                    let mut tick = tokio::time::interval(Duration::from_secs(1));
-                    let mut n = 0u32;
-                    loop {
-                        tokio::select! {
-                            _ = tick.tick() => {
-                                n += 1;
-                                if !link.ready.load(Ordering::Relaxed) {
-                                    if opened.elapsed() > MODEM_READY_TIMEOUT {
-                                        return "la Heltec non risponde (nessun READY)".to_string();
-                                    }
-                                    // Finché non arriva READY si chiede alla scheda di presentarsi.
-                                    if n % 3 == 1 && let Err(e) = write_modem(&mut writer, b"INFO\n").await {
-                                        return e;
-                                    }
-                                }
-                                let sent = link.tx_waiting_ms.load(Ordering::Relaxed);
-                                if sent != 0 && mono_ms().saturating_sub(sent) > MODEM_TX_REPLY_MS {
-                                    return "la Heltec non risponde ai comandi (TX senza risposta)".to_string();
-                                }
-                            }
-                            Some(cmd) = cmd_rx.recv() => {
-                                if let Err(e) = write_modem(&mut writer, cmd.as_bytes()).await {
-                                    return e;
-                                }
-                            }
-                            pkt = tx_queue.recv() => {
-                                let Some(pkt) = pkt else { return "coda chiusa".to_string() };
-                                let line = format!("TX {}\n", pkt.iter().map(|b| format!("{b:02X}")).collect::<String>());
-                                // Conta dal primo TX ancora senza risposta: i successivi non azzerano l'attesa.
-                                let _ = link.tx_waiting_ms.compare_exchange(0, mono_ms().max(1), Ordering::Relaxed, Ordering::Relaxed);
-                                if let Err(e) = write_modem(&mut writer, line.as_bytes()).await {
-                                    return e;
-                                }
-                            }
-                        }
-                    }
-                };
-                tokio::pin!(read, write);
-                let err = tokio::select! { e = &mut read => e, e = &mut write => e };
+                let (reader, writer) = tokio::io::split(port);
+                let err = modem_session(&input, &link, reader, writer, tx_queue, true).await;
                 warn!("{}: {path}: {err}", input.source.name);
-                crate::imupair::set_link(None);
-                link.ready.store(false, Ordering::Relaxed);
-                link.tx_waiting_ms.store(0, Ordering::Relaxed);
-                if let Some((node, _)) = input.lora.as_ref() {
-                    // La risposta all'eventuale TX in corso non arriverà più.
-                    node.lock().unwrap().on_tx_done(false);
-                }
                 input.set_connected(false, Some(format!("{path}: {err}")));
                 // Si buttano i comandi non consegnati, poi la porta si chiude subito.
                 if let Some(f) = &flusher {
@@ -709,6 +698,92 @@ pub(crate) async fn run_modem(
         }
         tokio::time::sleep(RETRY).await;
     }
+}
+
+/// Una sessione con la Heltec, su qualsiasi collegamento (USB, o la rete tramite la 8DI8DO):
+/// legge le sue righe, le manda i comandi del giroscopio e i pacchetti da trasmettere. Torna con
+/// il motivo della fine. `wait_ready`: sulla USB senza READY entro il tempo massimo la porta si
+/// chiude e si riapre; in rete la 8DI8DO resta collegata (porta anche il giroscopio) e si continua
+/// a chiedere INFO finché la Heltec non si fa sentire via ESP-NOW.
+async fn modem_session<R, W>(
+    input: &Arc<Input>,
+    link: &Arc<ModemLink>,
+    reader: R,
+    mut writer: W,
+    tx_queue: &mut mpsc::UnboundedReceiver<Vec<u8>>,
+    wait_ready: bool,
+) -> String
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    // Pacchetti rimasti in coda da un collegamento precedente: ormai vecchi, non si mandano.
+    while tx_queue.try_recv().is_ok() {}
+    link.tx_waiting_ms.store(0, Ordering::Relaxed);
+    input.set_connected(true, None);
+    // Comandi del giroscopio (IMU?, IMU PAIR, IMU MAC): stessa porta, coda a parte.
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
+    crate::imupair::set_link(Some(cmd_tx));
+    let read = read_lines_with(reader, None, |l| input.modem_line(l));
+    let write = async {
+        let opened = tokio::time::Instant::now();
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        let mut n = 0u32;
+        let mut waiting_said = false;
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {
+                    n += 1;
+                    if !link.ready.load(Ordering::Relaxed) {
+                        if opened.elapsed() > MODEM_READY_TIMEOUT {
+                            if wait_ready {
+                                return "la Heltec non risponde (nessun READY)".to_string();
+                            }
+                            if !waiting_said {
+                                waiting_said = true;
+                                input.set_connected(true, Some("8DI8DO collegata, ma la Heltec non si sente via ESP-NOW".into()));
+                            }
+                        }
+                        // Finché non arriva READY si chiede alla scheda di presentarsi.
+                        if n % 3 == 1 && let Err(e) = write_modem(&mut writer, b"INFO\n").await {
+                            return e;
+                        }
+                    } else if waiting_said {
+                        waiting_said = false;
+                        input.set_connected(true, None);
+                    }
+                    let sent = link.tx_waiting_ms.load(Ordering::Relaxed);
+                    if sent != 0 && mono_ms().saturating_sub(sent) > MODEM_TX_REPLY_MS {
+                        return "la Heltec non risponde ai comandi (TX senza risposta)".to_string();
+                    }
+                }
+                Some(cmd) = cmd_rx.recv() => {
+                    if let Err(e) = write_modem(&mut writer, cmd.as_bytes()).await {
+                        return e;
+                    }
+                }
+                pkt = tx_queue.recv() => {
+                    let Some(pkt) = pkt else { return "coda chiusa".to_string() };
+                    let line = format!("TX {}\n", pkt.iter().map(|b| format!("{b:02X}")).collect::<String>());
+                    // Conta dal primo TX ancora senza risposta: i successivi non azzerano l'attesa.
+                    let _ = link.tx_waiting_ms.compare_exchange(0, mono_ms().max(1), Ordering::Relaxed, Ordering::Relaxed);
+                    if let Err(e) = write_modem(&mut writer, line.as_bytes()).await {
+                        return e;
+                    }
+                }
+            }
+        }
+    };
+    tokio::pin!(read, write);
+    let err = tokio::select! { e = &mut read => e, e = &mut write => e };
+    crate::imupair::set_link(None);
+    link.ready.store(false, Ordering::Relaxed);
+    link.tx_waiting_ms.store(0, Ordering::Relaxed);
+    if let Some((node, _)) = input.lora.as_ref() {
+        // La risposta all'eventuale TX in corso non arriverà più.
+        node.lock().unwrap().on_tx_done(false);
+    }
+    err
 }
 
 /// Heltec accesa dal Setup (Setup → Configurazione), quando core.toml non ne ha una: la
@@ -1098,5 +1173,20 @@ mod tests {
             bus.snapshot(|p| p == "nav.position")
                 .contains_key("nav.position")
         );
+    }
+
+    #[test]
+    fn modem_over_network() {
+        assert_eq!(modem_net_addr("tcp://10.0.0.7:4211").as_deref(), Some("10.0.0.7:4211"));
+        assert!(modem_net_addr("8di8do").unwrap().ends_with(":4211"));
+        assert_eq!(modem_net_addr("auto"), None);
+        assert_eq!(modem_net_addr("/dev/serial/by-id/usb-Espressif"), None);
+        // Righe della 8DI8DO: diagnostica e Heltec persa non sono errori
+        let bus = Arc::new(Bus::new(Default::default()));
+        let input = Input::new(bus, Source::new("heltec", 1), "modem".into());
+        input.modem_line(b"# hub 8di8do espnow on heltec none down gyro none");
+        input.modem_line(b"# hub: Heltec lost");
+        input.modem_line(b"TXERR link");
+        assert_eq!(input.view().errors, 0);
     }
 }
