@@ -3,7 +3,8 @@
 Una ESP32 che trasmette sulla rete CAN gli stessi messaggi NMEA 2000 che manderebbero gli
 strumenti di una barca a vela: vento apparente, profondità, velocità sull'acqua, prua,
 angolo di barra, temperatura dell'acqua, batteria, sbandamento. Serve per provare a banco la
-lettura NMEA 2000 di Navigate Core, prima di avere gli strumenti veri.
+lettura NMEA 2000 di Navigate Core e il ponte NMEA 2000 → ESP-NOW del nodo Heltec (repository
+Esp-Now, cartella `ponte-nmea2000`), prima di avere gli strumenti veri.
 
 > **Solo per prove a banco.** Non collegarlo mai alla rete NMEA 2000 o SeaTalk ng della barca:
 > manderebbe dati finti agli strumenti e al pilota automatico. Sulla rete si presenta come
@@ -50,6 +51,8 @@ resistenze da 120 Ω), `errori sul cavo` o `BUS OFF`. Dopo un bus off riparte da
 | `stato` | scrive i valori che sta trasmettendo |
 | `calma` / `vento` | poco vento (3 nodi) oppure vento normale (12 nodi con raffiche) |
 | `pos on` / `pos off` | accende o spegne posizione, COG e SOG (spenti all'avvio) |
+| `ais <lat> <lon>` | accende due navi AIS finte attorno a quel punto (es. `ais 45.4370 12.3330`, la posizione della propria barca): una nave classe A che arriva da ovest a 12 nodi e passa sul punto, e una barca a vela classe B che gli gira attorno a 0,8 miglia |
+| `ais on` / `ais off` | accende (attorno all'ultimo punto dato) o spegne le navi AIS (spente all'avvio) |
 
 La posizione è spenta all'avvio per non mescolarsi con il GPS vero del plotter; quando è
 accesa è una posizione inventata, lontana da ogni costa.
@@ -66,4 +69,7 @@ accesa è una posizione inventata, lontana da ogni costa.
 | 128259 | velocità sull'acqua | 1 Hz |
 | 130316 | temperatura dell'acqua | 1 Hz |
 | 127508 | batteria | 1 Hz |
+| 130316, 130314 | temperatura dell'aria, pressione atmosferica | 1 Hz |
+| 129038, 129039 | navi AIS, posizione classe A e B (solo con `ais`) | ogni 3 s |
+| 129794, 129809, 129810 | navi AIS, dati statici (solo con `ais`) | ogni 30 s |
 | 129025, 129026 | posizione, COG e SOG (solo con `pos on`) | 10 Hz |
