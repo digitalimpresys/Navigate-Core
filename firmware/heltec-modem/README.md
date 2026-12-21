@@ -27,6 +27,8 @@ USB a 115200 baud, righe di testo terminate da `\n`, pacchetti in esadecimale.
 | core → modem | `IMU PAIR` / `IMU MAC aa:bb:cc:dd:ee:ff` | dimentica il giroscopio agganciato / aggancia quello |
 | core → modem | `LINK?` | `# link on\|off <MAC 8DI8DO\|none> <mandati> <ripetuti> <persi> <ricevuti> <rotti>` (dalla 0.4.0) |
 | core → modem | `LINK PAIR` / `LINK MAC aa:bb:cc:dd:ee:ff` | dimentica la 8DI8DO agganciata / aggancia quella |
+| core → modem | `NET?` | `# net on\|off <rete\|none> <IP> <rssi> <mandati> <ricevuti>` (dalla 0.5.0) |
+| core → modem | `NET SSID <rete>` / `NET PASS <password>` / `NET OFF` | entra in quella rete del P4 / cambia password / dimentica la rete |
 
 - Limite di legge: oltre il 10% di tempo in aria nell'ultima ora il modem risponde `DUTY` e non trasmette.
 - L'id del nodo è calcolato dal MAC, come sugli altri nodi ESP32.
@@ -56,6 +58,21 @@ alto vicino alle antenne con la sola alimentazione (5 V); nel Setup del core, al
   ricomposti; ogni pezzo è confermato e ripetuto fino a 3 volte (`include/nc_link.h`, lo stesso file del
   firmware della 8DI8DO).
 - Il giroscopio la 8DI8DO lo sente da sola: le righe `IMU` del modem non passano per l'ESP-NOW.
+
+## Senza fili verso Navigate Core Basic ESP32-P4 (dalla 0.5.0)
+
+Il P4 non sente l'ESP-NOW (il suo chip WiFi C6 non lo offre), ma ha una rete WiFi propria
+(`Navigate-<nome>`, password `navigate`, 192.168.4.1). Il modem ci entra come stazione e si scambia le stesse
+righe in **UDP, porta 4211**: un datagramma per ogni scrittura verso il gateway (il P4), i comandi del P4
+nell'altro senso. Senza altro da dire manda `# alive` ogni 2 s. Così la Heltec può avere un alimentatore suo.
+
+- **Aggancio**: senza una rete salvata il modem cerca le reti che cominciano con `Navigate-`, dalla più forte,
+  con la password `navigate`; se il P4 risponde entro 10 s salva la rete (`# net paired with "<rete>"`),
+  altrimenti prova la prossima. Per sceglierla a mano: `NET SSID <rete>`; per dimenticarla: `NET OFF`.
+- La ricerca automatica si spegne appena arriva un comando dalla USB o dalla UART, o con una 8DI8DO agganciata.
+- Rete salvata ma assente: nuovo tentativo ogni 30 s.
+- Il giroscopio Esp-Now trasmette sul canale 1: in rete la Heltec sta sul canale della rete del P4, che è 1
+  finché il P4 non entra nella rete di bordo su un altro canale. Conviene mettere il router di bordo sul canale 1.
 
 ## Caricare il firmware
 
