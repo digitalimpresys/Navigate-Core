@@ -95,6 +95,8 @@ static void fast() {   // 10 volte al secondo
   double awa, aws; apparent(awa, aws);
   SetN2kWindSpeed(m, 1, KnotsToms(aws), DegToRad(awa), N2kWind_Apparent); send(m);
   SetN2kMagneticHeading(m, 1, DegToRad(hdgDeg)); send(m);
+  // accostata: derivata della prua del giro largo (gradi/s -> rad/s)
+  SetN2kRateOfTurn(m, 1, DegToRad(35.0 / 90.0 * cos((millis() - t0) / 1000.0 / 90.0))); send(m);
   const double heel = constrain(aws * 1.4 * sin(DegToRad(awa)), -30.0, 30.0);
   SetN2kAttitude(m, 1, N2kDoubleNA, DegToRad(1.5 * sin(millis() / 1700.0)), DegToRad(-heel)); send(m);
   SetN2kRudder(m, DegToRad(4 * sin(millis() / 2300.0))); send(m);
@@ -184,7 +186,7 @@ void setup() {
   NMEA2000.SetMode(tNMEA2000::N2km_NodeOnly, 35);
   NMEA2000.EnableForward(false);
   const unsigned long pgns[] PROGMEM = {130306L, 128267L, 128259L, 127250L, 127245L, 130316L, 127508L, 127257L, 129025L, 129026L, 126996L,
-                                       130314L, 129038L, 129039L, 129794L, 129809L, 129810L, 0};
+                                       130314L, 127251L, 129038L, 129039L, 129794L, 129809L, 129810L, 0};
   NMEA2000.ExtendTransmitMessages(pgns);
   if (!NMEA2000.Open()) Serial.println("CAN non ancora aperto: riprova da solo");
   t0 = millis();

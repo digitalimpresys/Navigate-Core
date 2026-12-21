@@ -63,6 +63,7 @@ accesa è una posizione inventata, lontana da ogni costa.
 |---|---|---|
 | 130306 | vento apparente | 10 Hz |
 | 127250 | prua magnetica | 10 Hz |
+| 127251 | velocità di accostata | 10 Hz |
 | 127257 | sbandamento e beccheggio | 10 Hz |
 | 127245 | angolo di barra | 10 Hz |
 | 128267 | profondità (offset 0,4 m) | 1 Hz |
