@@ -8,7 +8,10 @@
 // La posizione (129025, 129026) è spenta: così non si mescola con il GPS vero del plotter.
 // Si accende dal monitor seriale con il comando "pos on" (posizione inventata, vedi sotto).
 //
-// Comandi dal monitor seriale (115200): "pos on", "pos off", "calma", "vento", "stato".
+// Navi AIS finte (129038, 129039, 129794, 129809, 129810), spente all'avvio: "ais <lat> <lon>" le mette
+// attorno a quel punto (la posizione della propria barca, per provare l'allarme), "ais on" / "ais off".
+//
+// Comandi dal monitor seriale (115200): "pos on", "pos off", "calma", "vento", "stato", "ais ...".
 // Ogni 5 secondi scrive anche lo stato del CAN (errori, messaggi inviati, "bus off").
 // È un simulatore: non va collegato alla rete NMEA 2000 di una barca in navigazione.
 
@@ -26,6 +29,9 @@ static double twsKn = 12;        // vento reale
 static double depthM = 18;
 static double lat = 10.0, lon = 10.0;   // posizione inventata, lontana da ogni costa vera
 static bool sendPos = false, calm = false;
+static bool sendAis = false;
+static double aisLat = 10.0, aisLon = 10.0;   // centro delle navi AIS finte
+static unsigned long aisT0 = 0;
 static unsigned long t0 = 0;
 
 static double wrap360(double d) { d = fmod(d, 360.0); return d < 0 ? d + 360 : d; }
@@ -89,10 +95,42 @@ static void fast() {   // 10 volte al secondo
   double awa, aws; apparent(awa, aws);
   SetN2kWindSpeed(m, 1, KnotsToms(aws), DegToRad(awa), N2kWind_Apparent); send(m);
   SetN2kMagneticHeading(m, 1, DegToRad(hdgDeg)); send(m);
+  // accostata: derivata della prua del giro largo (gradi/s -> rad/s)
+  SetN2kRateOfTurn(m, 1, DegToRad(35.0 / 90.0 * cos((millis() - t0) / 1000.0 / 90.0))); send(m);
   const double heel = constrain(aws * 1.4 * sin(DegToRad(awa)), -30.0, 30.0);
   SetN2kAttitude(m, 1, N2kDoubleNA, DegToRad(1.5 * sin(millis() / 1700.0)), DegToRad(-heel)); send(m);
   SetN2kRudder(m, DegToRad(4 * sin(millis() / 2300.0))); send(m);
   if (sendPos) { SetN2kLatLonRapid(m, lat, lon); send(m); SetN2kCOGSOGRapid(m, 1, N2khr_magnetic, DegToRad(hdgDeg), KnotsToms(stwKn)); send(m); }
+}
+
+// Navi AIS finte attorno a (aisLat, aisLon):
+//   247000001 "NAVE PROVA", classe A, cargo: arriva da 2 miglia a ovest verso est a 12 nodi e passa sul centro
+//   247000002 "GABBIANO", classe B, vela: gira in tondo a 0,8 miglia dal centro a 5 nodi
+static void aisPos(double nmN, double nmE, double &la, double &lo) {
+  la = aisLat + nmN / 60.0;
+  lo = aisLon + nmE / 60.0 / cos(DegToRad(aisLat));
+}
+
+static void ais(bool statics) {
+  tN2kMsg m;
+  const double t = (millis() - aisT0) / 1000.0;
+  double la, lo;
+  // nave 1: 4 miglia in 20 minuti, poi ricomincia
+  const double x = -2.0 + fmod(t * 12.0 / 3600.0, 4.0);
+  aisPos(0.02, x, la, lo);
+  SetN2kPGN129038(m, 1, N2kaisr_Initial, 247000001UL, la, lo, true, false, (uint8_t)fmod(t, 60), DegToRad(90), KnotsToms(12),
+                  N2kaischannel_A_VDL_reception, DegToRad(91), 0, N2kaisns_Under_Way_Motoring); send(m);
+  // nave 2: un giro di 2*pi*0.8 miglia a 5 nodi
+  const double a = t * 5.0 / 3600.0 / 0.8;
+  aisPos(0.8 * cos(a), 0.8 * sin(a), la, lo);
+  const double cog = wrap360(RadToDeg(a) + 90);
+  SetN2kPGN129039(m, 18, N2kaisr_Initial, 247000002UL, la, lo, true, false, (uint8_t)fmod(t, 60), DegToRad(cog), KnotsToms(5),
+                  N2kaischannel_B_VDL_reception, N2kDoubleNA, N2kaisunit_ClassB_CS, false, false, false, false, N2kaismode_Autonomous, false); send(m);
+  if (!statics) return;
+  SetN2kPGN129794(m, 5, N2kaisr_Initial, 247000001UL, 9000001UL, "IPROVA", "NAVE PROVA", 70, 90, 15, 7, 70, 0, 0, 5.5, "GENOVA",
+                  N2kaisv_ITU_R_M_1371_3, N2kGNSSt_GPS, N2kaisdte_Ready); send(m);
+  SetN2kPGN129809(m, 24, N2kaisr_Initial, 247000002UL, "GABBIANO"); send(m);
+  SetN2kPGN129810(m, 24, N2kaisr_Initial, 247000002UL, 36, "", "IGABB", 11, 3.6, 1.8, 8, 0); send(m);
 }
 
 static void slow() {   // una volta al secondo
@@ -101,12 +139,16 @@ static void slow() {   // una volta al secondo
   SetN2kBoatSpeed(m, 1, KnotsToms(stwKn), N2kDoubleNA, N2kSWRT_Paddle_wheel); send(m);
   SetN2kTemperatureExt(m, 1, 1, N2kts_SeaTemperature, CToKelvin(17.5 + sin(millis() / 60000.0))); send(m);
   SetN2kDCBatStatus(m, 0, 12.6 + 0.2 * sin(millis() / 30000.0), 4.2, CToKelvin(21), 1); send(m);
+  SetN2kTemperatureExt(m, 1, 2, N2kts_OutsideTemperature, CToKelvin(21 + 2 * sin(millis() / 90000.0))); send(m);
+  SetN2kPGN130314(m, 1, 0, N2kps_Atmospheric, 101320 + 150 * sin(millis() / 600000.0)); send(m);
 }
 
 static void status() {
   double awa, aws; apparent(awa, aws);
   Serial.printf("prua %03.0f  STW %.1f kn  vento app. %03.0f/%.1f kn  fondale %.1f m  posizione %s\n",
                 hdgDeg, stwKn, awa, aws, depthM, sendPos ? "accesa (inventata)" : "spenta");
+  if (sendAis) Serial.printf("AIS: 2 navi finte attorno a %.5f %.5f\n", aisLat, aisLon);
+  else Serial.println("AIS: spento (\"ais <lat> <lon>\" per accenderlo attorno alla propria barca)");
   Serial.printf("CAN: %s  errori tx %u rx %u  messaggi inviati %lu, non inviati %lu, bus off %lu\n",
                 canState(), (unsigned)(*CAN_TXERR & 0xFF), (unsigned)(*CAN_RXERR & 0xFF), sentOk, sentFail, busOffs);
 }
@@ -121,6 +163,14 @@ static void commands() {
     else if (line == "pos off") sendPos = false;
     else if (line == "calma") calm = true;
     else if (line == "vento") calm = false;
+    else if (line == "ais off") sendAis = false;
+    else if (line == "ais on") { sendAis = true; aisT0 = millis(); }
+    else if (line.startsWith("ais ")) {
+      double la = 0, lo = 0;
+      if (sscanf(line.c_str() + 4, "%lf %lf", &la, &lo) == 2 && fabs(la) <= 85 && fabs(lo) <= 180) {
+        aisLat = la; aisLon = lo; sendAis = true; aisT0 = millis();
+      } else Serial.println("uso: ais <lat> <lon>   (es. ais 45.4370 12.3330)");
+    }
     if (line.length()) status();
     line = "";
   }
@@ -130,12 +180,13 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println("\nSimulatore NMEA 2000 di Navigate Core (solo per prove a banco)");
-  NMEA2000.SetProductInformation("00000001", PRODUCT_CODE, "SIMULATORE N2K", "0.2.0", "Navigate Core SIM");
+  NMEA2000.SetProductInformation("00000001", PRODUCT_CODE, "SIMULATORE N2K", "0.3.0", "Navigate Core SIM");
   // dispositivo di classe 75 (sensori), funzione 130 (atmosfera/vento), codice costruttore di prova
   NMEA2000.SetDeviceInformation(1, 130, 75, 2046);
   NMEA2000.SetMode(tNMEA2000::N2km_NodeOnly, 35);
   NMEA2000.EnableForward(false);
-  const unsigned long pgns[] PROGMEM = {130306L, 128267L, 128259L, 127250L, 127245L, 130316L, 127508L, 127257L, 129025L, 129026L, 126996L, 0};
+  const unsigned long pgns[] PROGMEM = {130306L, 128267L, 128259L, 127250L, 127245L, 130316L, 127508L, 127257L, 129025L, 129026L, 126996L,
+                                       130314L, 127251L, 129038L, 129039L, 129794L, 129809L, 129810L, 0};
   NMEA2000.ExtendTransmitMessages(pgns);
   if (!NMEA2000.Open()) Serial.println("CAN non ancora aperto: riprova da solo");
   t0 = millis();
@@ -148,6 +199,9 @@ void loop() {
   if (now - tFast >= 100) { tFast = now; fast(); }
   if (now - tSlow >= 1000) { tSlow = now; slow(); }
   if (now - tStat >= 5000) { tStat = now; status(); }
+  // navi AIS: posizioni ogni 3 secondi, dati statici ogni 30
+  static unsigned long tAis = 0, nAis = 0;
+  if (sendAis && now - tAis >= 3000) { tAis = now; ais(nAis++ % 10 == 0); }
   // si dichiara simulatore ogni 2 secondi: il core lo scrive sugli schermi
   static unsigned long tInfo = 0;
   if (now - tInfo >= 2000) { tInfo = now; NMEA2000.SendProductInformation(); }
