@@ -19,9 +19,11 @@
 //                 IMU PAIR                                 forget the gyro, lock on to the next one sending $PNVIMU
 //                 IMU MAC aa:bb:cc:dd:ee:ff                lock on to that gyro (kept in flash)
 //                 LINK? | LINK PAIR | LINK MAC <mac>        the ESP-NOW link to an 8DI8DO (include/modem_link.h)
+//                 NET? | NET SSID <name> | NET PASS <pw> | NET OFF   WiFi to a Navigate P4 (include/modem_net.h)
 //
 // From 0.4.0 the same lines also travel over ESP-NOW to an 8DI8DO board, which hands them to the core on the
 // network cable ("Heltec senza fili"): the board can then sit up near the antennas with only its power supply.
+// From 0.5.0 they also travel in UDP over the WiFi network of a Navigate Core Basic ESP32-P4 (include/modem_net.h).
 #include <Arduino.h>
 #include <SPI.h>
 #include <RadioLib.h>
@@ -30,7 +32,7 @@
 #include "hal/usb_serial_jtag_ll.h"
 #endif
 
-#define FIRMWARE_VERSION "0.4.0"
+#define FIRMWARE_VERSION "0.5.0"
 
 #ifdef BOARD_HELTEC_V4
 // ---- Heltec WiFi LoRa 32 V4 pins (ESP32-S3, SX1262 with a power amplifier, L76K GPS module) ----
@@ -119,6 +121,7 @@ uint32_t dutyUsed() {
 // The V4 is built with the ESP32-S3 USB port as Serial; UART0 (Serial0) gets the same lines, so the modem
 // answers on whichever port reaches the Raspberry Pi
 static void linkSendText(const char* text);   // include/modem_link.h
+static void netSendText(const char* text);    // include/modem_net.h
 
 void hostWrite(const char* text) {
   Serial.print(text);
@@ -126,6 +129,7 @@ void hostWrite(const char* text) {
   Serial0.print(text);
 #endif
   linkSendText(text);
+  netSendText(text);
 }
 
 void hostPrintf(const char* fmt, ...) {
@@ -141,6 +145,7 @@ void hostPrintf(const char* fmt, ...) {
 static void espNowRecv(const uint8_t* mac, const uint8_t* data, int len);
 #include "modem_imu.h"
 #include "modem_link.h"
+#include "modem_net.h"
 static void espNowRecv(const uint8_t* mac, const uint8_t* data, int len) {
   if(nclIsFrame(data, len)) linkOnFrame(mac, data, len);
   else imuOnRecv(mac, data, len);
@@ -196,6 +201,8 @@ void handleLine(String line) {
   else if(line.startsWith("IMU ")) imuCommand(line.substring(4));
   else if(line == "LINK?") linkStatus();
   else if(line.startsWith("LINK ")) linkCommand(line.substring(5));
+  else if(line == "NET?") netStatus();
+  else if(line.startsWith("NET ")) netCommand(line.substring(4));
   else if(line.length()) hostWrite("# unknown command\n");
 }
 
@@ -208,7 +215,7 @@ struct LineReader {
       char c = port.read();
       if(c == '\n' || c == '\r') {
         if(tooLong) hostWrite("TXERR length\n");
-        else handleLine(line);
+        else { if(line.length()) netWired = true; handleLine(line); }
         line = "";
         tooLong = false;
       } else if(line.length() < LINE_MAX) {
@@ -412,7 +419,7 @@ void setup() {
   myId = (uint32_t)(mac >> 16) ^ (uint32_t)mac;
   initRadio();
   imuBegin();
-  if(imuOk) linkBegin();
+  if(imuOk) { linkBegin(); netBegin(); }
   printReady();
 }
 
@@ -423,6 +430,6 @@ void loop() {
   handleGps();
 #endif
   imuLoop();
-  if(imuOk) linkLoop();
+  if(imuOk) { linkLoop(); netLoop(); }
   if(ledOff && (long)(millis() - ledOff) >= 0) { digitalWrite(PIN_LED, LOW); ledOff = 0; }
 }
