@@ -88,7 +88,7 @@ export function createWind(el) {
   const knots = (ms) => (num(ms) ? `${kn(ms)} ${tr('nodi')}` : '—');
 
   function render() {
-    const { awa, aws, twa, tws, twd, stw, vmg } = data;
+    const { awa, aws, twa, tws, from, stw, vmg } = data;
     const showA = num(awa), showT = num(twa);
     app.style.display = showA ? '' : 'none';
     tru.style.display = showT ? '' : 'none';
@@ -102,7 +102,7 @@ export function createWind(el) {
     q('other').textContent = knots(isApp ? tws : aws);
     q('vmg').textContent = knots(vmg);
     q('stw').textContent = knots(stw);
-    q('twd').textContent = num(twd) ? `${String(Math.round((deg(twd) % 360 + 360) % 360)).padStart(3, '0')}°` : '—';
+    q('twd').textContent = from ?? '—';
     root.classList.toggle('wv-app-mode', isApp);
   }
   return {

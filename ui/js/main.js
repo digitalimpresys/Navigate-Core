@@ -174,6 +174,13 @@ $('#map-full').addEventListener('click', () => {
 });
 
 // ---------- Collegamento dati ----------
+// Da dove viene il vento reale. Il core lo dà rispetto al nord vero; senza declinazione (il
+// giroscopio dà solo la prua magnetica) resta quello magnetico, segnato con "M" come la prua.
+function windFrom() {
+  if (Number.isFinite(g('wind.twd'))) return fmt.bearing(g('wind.twd'));
+  const twa = g('wind.twa'), h = g('nav.headingMagnetic');
+  return Number.isFinite(twa) && Number.isFinite(h) ? `${fmt.bearing(h + twa)} M` : '—';
+}
 const bindings = {
   // Senza GPS: velocità e rotta della navigazione stimata, segnate con "≈".
   sog: () => (Number.isFinite(g('nav.sog')) ? fmt.knots(g('nav.sog')) : g('nav.dr')?.active ? `≈${fmt.knots(g('nav.dr').speed)}` : fmt.knots(undefined)),
@@ -182,7 +189,7 @@ const bindings = {
   cog: () => (Number.isFinite(g('nav.cog')) ? fmt.bearing(g('nav.cog')) : g('nav.dr')?.active ? `≈${fmt.bearing(g('nav.dr').course)}` : fmt.bearing(undefined)),
   depth: () => fmt.meters(g('nav.depth')),
   tws: () => fmt.knots(g('wind.tws')),
-  twd: () => fmt.bearing(g('wind.twd')),
+  twd: windFrom,
   aws: () => fmt.knots(g('wind.aws')),
   awa: () => fmt.relAngle(g('wind.awa')),
   soc: () => fmt.percent(g('elec.battery.house.soc')),
@@ -235,7 +242,7 @@ const INSTRUMENTS = [
   ['Profondità', 'metri', () => fmt.meters(g('nav.depth'))],
   ['Vento reale', 'nodi', () => fmt.knots(g('wind.tws'))],
   ['Angolo vento reale', 'D = dritta · S = sinistra', () => fmt.relShort(g('wind.twa'))],
-  ['Direzione vento', 'da', () => fmt.bearing(g('wind.twd'))],
+  ['Direzione vento', 'da', windFrom],
   ['Vento apparente', 'nodi', () => fmt.knots(g('wind.aws'))],
   ['Angolo apparente', 'D = dritta · S = sinistra', () => fmt.relShort(g('wind.awa'))],
   // Prestazioni sulla polare della barca (Setup → Barca), calcolate dal core
@@ -298,7 +305,7 @@ function render(msg) {
   {
     // VMG del core (la stessa degli Strumenti); senza polare si calcola qui allo stesso modo
     const twa = g('wind.twa'), stw = g('nav.stw');
-    wind.update({ awa: g('wind.awa'), aws: g('wind.aws'), twa, tws: g('wind.tws'), twd: g('wind.twd'), stw, vmg: g('perf.vmg') ?? (stw ?? g('nav.sog')) * Math.cos(twa) });
+    wind.update({ awa: g('wind.awa'), aws: g('wind.aws'), twa, tws: g('wind.tws'), from: windFrom(), stw, vmg: g('perf.vmg') ?? (stw ?? g('nav.sog')) * Math.cos(twa) });
   }
   heel.update(g('nav.roll'), imuMount?.verified === true ? '' : 'montaggio da verificare', imuMount?.verified === true);
   {
