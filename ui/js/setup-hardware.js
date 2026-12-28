@@ -164,6 +164,9 @@ export function initHardware(io) {
       if (!b.rate) return ['warn', 'ponte acceso, nessun dato dalla rete'];
     } else if (!on('board8')) return ['bad', 'serve la 8DI8DO'];
     if (a != null && a < 10000) return ['good', 'riceve dati'];
+    // Stato del CAN scritto dalla 8DI8DO: troppi errori, i messaggi arrivano illeggibili.
+    const can = vals['io.master.can'];
+    if (n2kSource() === 'board8' && can?.fresh && ['passive', 'bus-off', 'recovering'].includes(can.value)) return ['bad', 'errori sul cavo CAN'];
     return ['warn', 'nessun dato dalla rete'];
   }
   function powerState() {

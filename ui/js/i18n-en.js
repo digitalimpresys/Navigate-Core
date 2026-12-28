@@ -1211,6 +1211,7 @@ export const EN = {
   "La Heltec non risponde": "The Heltec is not answering",
   "La Heltec non è collegata": "The Heltec is not connected",
   "nessun dato dalla rete": "no data from the network",
+  "errori sul cavo CAN": "errors on the CAN cable",
   "Relè 16": "Relays 16",
   "Batterie e caricabatterie": "Batteries and chargers",
   "Tensione, corrente e carica di batterie, caricabatterie, pannelli solari e alternatore, letti via Bluetooth.": "Voltage, current and charge of batteries, chargers, solar panels and alternator, read over Bluetooth.",

@@ -42,7 +42,8 @@ propri `ESP32_CAN_TX_PIN` e `ESP32_CAN_RX_PIN`.
 Ogni 5 secondi, sotto i valori, il simulatore scrive una riga `CAN:` con lo stato del cavo:
 `ok`, `nessuno risponde` (nessuna scheda conferma i messaggi: fili CAN-H/CAN-L, GND comune,
 resistenze da 120 Ω), `errori sul cavo` o `BUS OFF`. Dopo un bus off riparte da solo (dalla
-0.2.0), senza staccare l'USB.
+0.2.0), senza staccare l'USB. Se dopo un bus off la trasmissione resta bloccata per 5 secondi, la
+ESP32 si riavvia (dalla 0.3.1): posizione e navi AIS tornano spente, come all'accensione.
 
 ## Comandi dal monitor seriale
 

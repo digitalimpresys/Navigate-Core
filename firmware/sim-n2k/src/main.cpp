@@ -70,7 +70,12 @@ static volatile uint32_t *const CAN_RXERR = (volatile uint32_t *)0x3FF6B038;
 static volatile uint32_t *const CAN_TXERR = (volatile uint32_t *)0x3FF6B03C;
 static unsigned long sentOk = 0, sentFail = 0, busOffs = 0;
 
-static void send(const tN2kMsg &m) { if (NMEA2000.SendMsg(m)) sentOk++; else sentFail++; }
+static unsigned long lastOkMs = 0;
+
+static void send(const tN2kMsg &m) {
+  if (NMEA2000.SendMsg(m)) { sentOk++; lastOkMs = millis(); }
+  else sentFail++;
+}
 
 static const char *canState() {
   const uint32_t sr = *CAN_SR, tec = *CAN_TXERR & 0xFF;
@@ -87,6 +92,14 @@ static void canWatch() {
     busOffs++;
     Serial.println("CAN: bus off, riparto");
     *CAN_MODE &= ~0x01u;
+  }
+  // Se la coda della libreria era piena al momento del bus off, nessuno la svuota più: la
+  // libreria rifiuta ogni messaggio anche se il controller è libero (SR bit 2). Si riavvia la
+  // ESP32. Con il cavo staccato il controller resta occupato a ritentare e qui non si passa.
+  if (millis() - lastOkMs >= 5000 && (*CAN_SR & 0x04)) {
+    Serial.println("CAN: trasmissione bloccata da 5 secondi, riavvio");
+    Serial.flush();
+    ESP.restart();
   }
 }
 
@@ -180,7 +193,7 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println("\nSimulatore NMEA 2000 di Navigate Core Major (solo per prove a banco)");
-  NMEA2000.SetProductInformation("00000001", PRODUCT_CODE, "SIMULATORE N2K", "0.3.0", "Navigate Core Major SIM");
+  NMEA2000.SetProductInformation("00000001", PRODUCT_CODE, "SIMULATORE N2K", "0.3.1", "Navigate Core Major SIM");
   // dispositivo di classe 75 (sensori), funzione 130 (atmosfera/vento), codice costruttore di prova
   NMEA2000.SetDeviceInformation(1, 130, 75, 2046);
   NMEA2000.SetMode(tNMEA2000::N2km_NodeOnly, 35);
@@ -189,7 +202,7 @@ void setup() {
                                        130314L, 127251L, 129038L, 129039L, 129794L, 129809L, 129810L, 0};
   NMEA2000.ExtendTransmitMessages(pgns);
   if (!NMEA2000.Open()) Serial.println("CAN non ancora aperto: riprova da solo");
-  t0 = millis();
+  t0 = lastOkMs = millis();
 }
 
 void loop() {
