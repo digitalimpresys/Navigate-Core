@@ -1,5 +1,5 @@
 #!/bin/sh
-# Avvio di Navigate Core in Docker. La prima volta mette la mappa del Golfo di Trieste dove il
+# Avvio di Navigate Core Major in Docker. La prima volta mette la mappa del Golfo di Trieste dove il
 # core la cerca (si può sostituire con un'altra: /var/lib/navigate/mappa.pmtiles).
 set -e
 D=/var/lib/navigate

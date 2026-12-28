@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Aggiornamento di Navigate Core senza compilare sul Pi (fase 7).
+# Aggiornamento di Navigate Core Major senza compilare sul Pi (fase 7).
 #
 #   sudo navigate-aggiorna.sh                 ultima versione del canale in uso (all'inizio main)
 #   sudo navigate-aggiorna.sh --ramo NOME     ultima versione di un ramo (prove); il ramo diventa
@@ -85,6 +85,8 @@ riavvia_kiosk() {
   for f in /home/*/.local/share/applications/navigate-core.desktop; do
     [ -f "$f" ] && [ -f "$PREFIX/ui/img/icona-512.png" ] \
       && sed -i "s|^Icon=applications-internet\$|Icon=$PREFIX/ui/img/icona-512.png|" "$f" 2>/dev/null || true
+    # ... e il nome nuovo del prodotto
+    [ -f "$f" ] && sed -i "s|^Name=Navigate Core\$|Name=Navigate Core Major|" "$f" 2>/dev/null || true
   done
 }
 
@@ -107,7 +109,7 @@ prova() {
       # lo script di aggiornamento della versione nuova prende il posto di questo
       [ -f "$APP/versioni/$nuova/navigate-aggiorna.sh" ] \
         && install -m 755 "$APP/versioni/$nuova/navigate-aggiorna.sh" /usr/local/sbin/navigate-aggiorna 2>/dev/null || true
-      say "Fatto: Navigate Core $nuova è in uso."
+      say "Fatto: Navigate Core Major $nuova è in uso."
       riavvia_kiosk
       return 0
     fi
@@ -275,7 +277,7 @@ fi
 
 tar -C "$DL" -xzf "$DL/navigate-core-arm64.tar.gz" || die "Il pacchetto non si apre."
 NUOVA="$(versione_di "$DL/navigate-core")"
-[ "$NUOVA" != '?' ] && [ -x "$DL/navigate-core/bin/navigate-core" ] || die "Il pacchetto non contiene Navigate Core."
+[ "$NUOVA" != '?' ] && [ -x "$DL/navigate-core/bin/navigate-core" ] || die "Il pacchetto non contiene Navigate Core Major."
 "$DL/navigate-core/bin/navigate-core" --help >/dev/null 2>&1 || die "Il core del pacchetto non parte su questo Pi."
 VECCHIA="$(in_uso)"
 if [ "$NUOVA" = "$VECCHIA" ]; then

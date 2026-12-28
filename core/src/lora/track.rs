@@ -120,7 +120,7 @@ impl Track {
     pub fn gpx(&self, name: &str) -> String {
         let name: String = name.chars().filter(|c| !"<>&".contains(*c)).collect();
         let mut out = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"Navigate Core\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n<trk><name>{name}</name><trkseg>\n"
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"Navigate Core Major\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n<trk><name>{name}</name><trkseg>\n"
         );
         for &(lat, lon, t) in &self.points {
             if t > 0 {

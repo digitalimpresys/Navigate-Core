@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Navigate Core - server dell'interfaccia (fase 0).
+"""Navigate Core Major - server dell'interfaccia (fase 0).
 
 Serve i file statici della UI e un solo comando di sistema:
   POST /api/v1/kiosk/exit   chiede al kiosk di chiudere Chromium e tornare al desktop.

@@ -1,7 +1,7 @@
-//! Attivazione con codice: Navigate Core parte in dimostrazione finché non ha un codice valido.
+//! Attivazione con codice: Navigate Core Major parte in dimostrazione finché non ha un codice valido.
 //!
 //! - Ogni Raspberry ha un "codice del Pi" (8 caratteri, dal numero di serie della scheda) che il
-//!   cliente manda a chi vende Navigate Core.
+//!   cliente manda a chi vende Navigate Core Major.
 //! - Il codice di attivazione è firmato (Ed25519) con una chiave privata che ha solo il
 //!   venditore (tools/licenza.py); qui c'è solo la chiave pubblica, quindi il Pi controlla il
 //!   codice da solo, senza Internet. Dentro il codice: codice del Pi, data di emissione,
@@ -203,7 +203,7 @@ pub fn decode(code: &str) -> Result<Licence, &'static str> {
     }
     let (payload, sig) = b.split_at(PAYLOAD_LEN);
     if payload[0] != 1 {
-        return Err("Codice di una versione più nuova: aggiorna Navigate Core");
+        return Err("Codice di una versione più nuova: aggiorna Navigate Core Major");
     }
     let sig = Signature::from_slice(sig).map_err(|_| "Codice non valido")?;
     let mut msg = MAGIC.to_vec();

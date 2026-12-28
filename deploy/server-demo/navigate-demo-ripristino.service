@@ -1,5 +1,5 @@
 [Unit]
-Description=Navigate Core demo: rimette le impostazioni originali (solo server demo)
+Description=Navigate Core Major demo: rimette le impostazioni originali (solo server demo)
 ConditionPathExists=/etc/navigate/server-demo
 
 [Service]

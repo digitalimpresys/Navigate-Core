@@ -1,4 +1,4 @@
-# Navigate Core in dimostrazione sul computer (Mac, Windows, Linux) con Docker.
+# Navigate Core Major in dimostrazione sul computer (Mac, Windows, Linux) con Docker.
 # Parte sempre in modalità dimostrazione (manca il codice di attivazione): barca simulata nel
 # Golfo di Trieste, Setup completo da provare con le proprie schede immaginarie.
 #

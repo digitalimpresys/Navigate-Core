@@ -1,5 +1,5 @@
 [Unit]
-Description=Navigate Core - controllo aggiornamento all'accensione
+Description=Navigate Core Major - controllo aggiornamento all'accensione
 # Se la corrente è mancata mentre si provava una versione nuova, rimette quella di prima
 # prima che parta il core.
 Before=navigate-core.service

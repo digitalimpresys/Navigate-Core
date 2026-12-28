@@ -1,5 +1,5 @@
 [Unit]
-Description=Navigate Core - copie di scorta chieste dal Setup
+Description=Navigate Core Major - copie di scorta chieste dal Setup
 
 [Path]
 PathExists=/run/navigate/copia-richiesta

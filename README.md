@@ -1,4 +1,4 @@
-# Navigate Core
+# Navigate Core Major
 
 Sistema di bordo autonomo per barca: un **core server** che gira in locale su Raspberry Pi
 o Linux (Ubuntu/Debian) e un'**interfaccia interamente touch** in stile infotainment
@@ -51,7 +51,7 @@ Con una Heltec V4/V2 con il firmware modem (`firmware/heltec-modem`) collegata v
 barche vicine con allarme di collisione, ritrasmissione mesh, chat, giroscopio BNO08x ricevuto
 via ESP-NOW (prua e sbandamento). Risponde alla stessa API JSON dei nodi (`/api/state`,
 `/api/userdata`, `/api/messages`, `/api/track`, `/meteo`...), usata dalla plancia e dall'app
-Android. Navigate Core non ha bisogno di NavPlotter per funzionare.
+Android. Navigate Core Major non ha bisogno di NavPlotter per funzionare.
 
 ### NMEA 2000
 
@@ -114,7 +114,7 @@ e le luci di navigazione; il pulsante **Plancia** porta alla schermata di naviga
 
 ## Attivazione con codice (vendita)
 
-Navigate Core parte in **modalità dimostrazione** finché non ha un codice di attivazione valido.
+Navigate Core Major parte in **modalità dimostrazione** finché non ha un codice di attivazione valido.
 Il cliente legge il **codice del Pi** in Setup → Attivazione e lo manda a chi vende; chi vende crea
 il codice sul suo computer con `python3 tools/licenza.py crea --pi ABCD-EFGH --mesi 12 --cliente "…"`
 (la prima volta `python3 tools/licenza.py nuova-chiave`, poi la chiave pubblica va in
@@ -148,7 +148,7 @@ schermo intero sulla pagina di avvio a ogni accensione. Se Chromium va in crash 
 | Aggiornare da sorgente (a barca ferma) | `cd ~/navigate-core && git pull --ff-only && ./deploy/raspberry-pi/install.sh` |
 | Sapere che versione è installata | Plancia > Impostazioni > **Versione installata** (la scrive `install.sh`) |
 | Uscire dal kiosk (fino al prossimo avvio) | Plancia > Impostazioni > **Esci al desktop**, oppure tieni premuto il logo Navigate per 1,5 s; da SSH `/opt/navigate-core/navigate-kiosk.sh stop` |
-| Riaprire il kiosk | menu del desktop > **Navigate Core** |
+| Riaprire il kiosk | menu del desktop > **Navigate Core Major** |
 | Stato del server | `systemctl status navigate-core` · log: `journalctl -u navigate-core -f` |
 | Configurare i sensori | `sudo nano /etc/navigate/core.toml` poi `sudo systemctl restart navigate-core` |
 | Togliere l'avvio automatico | `./deploy/raspberry-pi/uninstall.sh` |
@@ -213,5 +213,5 @@ ui/js/world.js         geografia della simulazione
 ui/js/units.js         conversioni SI → nodi/gradi/miglia
 ```
 
-> Navigate Core è un ausilio alla navigazione: non sostituisce le carte ufficiali, i bollettini
+> Navigate Core Major è un ausilio alla navigazione: non sostituisce le carte ufficiali, i bollettini
 > meteo, gli strumenti di sicurezza né la vigilanza a vista.

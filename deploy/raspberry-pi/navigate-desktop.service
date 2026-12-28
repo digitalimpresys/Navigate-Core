@@ -1,5 +1,5 @@
 [Unit]
-Description=Navigate Core - apre il desktop (chiude lo schermo a schermo intero)
+Description=Navigate Core Major - apre il desktop (chiude lo schermo a schermo intero)
 
 [Service]
 Type=oneshot

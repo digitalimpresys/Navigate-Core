@@ -111,7 +111,7 @@ export function initStatus(io) {
       <div class="su-card mp-card st-verdict ${v.level || ''}">
         <div class="st-vh"><span class="st-vm">${MARK[v.level] || ''}</span><b>${v.level === 'bad' ? 'Il Raspberry è al limite' : v.level === 'warn' ? 'Il Raspberry lavora molto' : 'Il Raspberry ha margine'}</b></div>
         <ul>${(v.why || []).map((w) => `<li>${esc(w)}</li>`).join('')}</ul>
-        <p class="muted-s">${esc(n.model || 'Computer')} · Navigate Core ${esc(n.version)} · acceso da ${upFor(n.uptimeS)} · sistema ${esc(n.kernel || '')}</p>
+        <p class="muted-s">${esc(n.model || 'Computer')} · Navigate Core Major ${esc(n.version)} · acceso da ${upFor(n.uptimeS)} · sistema ${esc(n.kernel || '')}</p>
       </div>
       <div class="st-grid2">
         <div class="su-card st-card">
@@ -189,13 +189,13 @@ export function mockStatus() {
       mem: { total: 8.45e9, avail: 5.1e9, swapTotal: 2.1e9, swapUsed: 0.05e9 },
       disks: [{ label: 'Sistema', path: '/', total: 120e9, free: 71e9 }],
       procs: [{ name: 'Riconoscimento (Hailo)', cpu: 18.5, mem: 610e6, count: 1 }, { name: 'Schermo (Chromium)', cpu: 12.1, mem: 980e6, count: 9 },
-        { name: 'Video telecamere (ffmpeg)', cpu: 5.2, mem: 120e6, count: 2 }, { name: 'Navigate Core', cpu: 2.4, mem: 48e6, count: 1 }, { name: 'Altro', cpu: 1.1, mem: 400e6, count: 180 }],
+        { name: 'Video telecamere (ffmpeg)', cpu: 5.2, mem: 120e6, count: 2 }, { name: 'Navigate Core Major', cpu: 2.4, mem: 48e6, count: 1 }, { name: 'Altro', cpu: 1.1, mem: 400e6, count: 180 }],
       hailo: { device: true, driver: '4.23.0', service: { ageS: 2, hailo: true, model: 'navplotter-marine-20261021-1617.hef', error: null, cameras: ['prua'], temp: 51.3, fps: 9.8 } },
     },
     verdict: { level: 'warn', cpu5: 41, why: ['Da quando è acceso l\'alimentazione è scesa sotto il minimo almeno una volta'] },
     history: hist,
     events: [
-      { t: now - 3 * 3600e3, level: 'info', text: 'Navigate Core avviato' },
+      { t: now - 3 * 3600e3, level: 'info', text: 'Navigate Core Major avviato' },
       { t: now - 3 * 3600e3 + 5000, level: 'warn', text: 'Prima di adesso: alimentazione insufficiente almeno una volta' },
       { t: now - 26 * 3600e3, level: 'warn', text: 'Hailo: HAILO_DRIVER_OPERATION_FAILED, Device disconnected' },
     ],

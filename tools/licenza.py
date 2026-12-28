@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Codici di attivazione di Navigate Core (per chi vende: si usa sul proprio computer).
+"""Codici di attivazione di Navigate Core Major (per chi vende: si usa sul proprio computer).
 
 Serve solo Python 3 (niente da installare). La chiave privata resta su questo computer:
 chi ce l'ha può creare codici, quindi non va mai messa nel repository né mandata a nessuno.
@@ -206,7 +206,7 @@ def add_months(day, months):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Codici di attivazione di Navigate Core")
+    ap = argparse.ArgumentParser(description="Codici di attivazione di Navigate Core Major")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("nuova-chiave", help="crea la chiave privata (una volta sola)")
     sub.add_parser("chiave-pubblica", help="stampa la chiave pubblica da mettere nel core")

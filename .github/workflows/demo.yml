@@ -1,6 +1,6 @@
 name: Demo per computer
 
-# Immagine Docker "Navigate Core in dimostrazione" per Mac, Windows e Linux (amd64 + arm64).
+# Immagine Docker "Navigate Core Major in dimostrazione" per Mac, Windows e Linux (amd64 + arm64).
 #   - pull request: si compila solo amd64 e si prova che parta in dimostrazione (niente pubblicazione)
 #   - main o avvio a mano: si compilano le due architetture e si pubblicano su
 #     ghcr.io/<proprietario>/navigate-core-demo:latest

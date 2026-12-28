@@ -1,4 +1,4 @@
-// Navigate Core · firmware della scheda master "8DI8DO" (Waveshare ESP32-S3-POE-ETH-8DI-8DO).
+// Navigate Core Major · firmware della scheda master "8DI8DO" (Waveshare ESP32-S3-POE-ETH-8DI-8DO).
 //
 // Fa una cosa sola: espone ingressi e uscite al core di Navigate via Ethernet.
 //   - server TCP sulla porta 4210, un client alla volta (il core);

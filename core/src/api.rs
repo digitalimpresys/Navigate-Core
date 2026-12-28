@@ -53,6 +53,8 @@ pub fn router(app: App, ui_dir: Option<PathBuf>) -> Router {
 
 async fn info(State(app): State<App>) -> Json<Value> {
     Json(json!({
+        // Identificativo per i programmi (ui/js/source.js, demo.js e pagine già aperte): non è il nome
+        // mostrato, resta questo anche se il prodotto cambia nome.
         "name": "Navigate Core",
         "version": env!("CARGO_PKG_VERSION"),
         "simulator": crate::demo::active(),

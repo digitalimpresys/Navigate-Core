@@ -1,4 +1,4 @@
-// Navigate Core · giroscopio via cavo: Waveshare ESP32-S3-ETH + BNO08x.
+// Navigate Core Major · giroscopio via cavo: Waveshare ESP32-S3-ETH + BNO08x.
 //
 // Stessi calcoli e stesse frasi del "Giroscopio Esp-Now" (repository Esp-Now, giroscopio-bno08x),
 // ma via Ethernet invece che senza fili: il core applica lo stesso montaggio (Setup → Giroscopio).

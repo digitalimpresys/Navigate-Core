@@ -1,4 +1,4 @@
-// Navigate Core · "Heltec senza fili": collegamento ESP-NOW tra il modem Heltec e la scheda 8DI8DO.
+// Navigate Core Major · "Heltec senza fili": collegamento ESP-NOW tra il modem Heltec e la scheda 8DI8DO.
 // Lo stesso file sta in firmware/heltec-modem/include e in firmware/io-8di8do/include: se cambia uno, va
 // copiato nell'altro.
 //

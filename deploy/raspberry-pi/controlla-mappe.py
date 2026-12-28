@@ -32,7 +32,7 @@ def main():
     try:
         os.listdir(a.cartella)
     except PermissionError:
-        raise SystemExit(f"{a.cartella} è del servizio Navigate Core: lancia lo script con sudo davanti.")
+        raise SystemExit(f"{a.cartella} è del servizio Navigate Core Major: lancia lo script con sudo davanti.")
     have = {}
     for zs in sorted(os.listdir(a.cartella), key=lambda s: int(s) if s.isdigit() else -1):
         if not zs.isdigit():

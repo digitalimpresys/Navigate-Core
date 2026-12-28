@@ -1,4 +1,4 @@
-# Navigate Core in Docker: solo dimostrazione, nessuna sorgente vera (niente GPS, schede, LoRa).
+# Navigate Core Major in Docker: solo dimostrazione, nessuna sorgente vera (niente GPS, schede, LoRa).
 [server]
 listen = "0.0.0.0:8080"
 ui_dir = "/opt/navigate-core/ui"

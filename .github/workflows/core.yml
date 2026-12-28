@@ -57,7 +57,7 @@ jobs:
           if [ "$REF_TYPE" = tag ]; then
             TAG="$REF"
             gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag \
-              --title "Navigate Core $TAG" --notes "Versione $TAG per Raspberry Pi (arm64)."
+              --title "Navigate Core Major $TAG" --notes "Versione $TAG per Raspberry Pi (arm64)."
           else
             TAG="navigate-${REF//\//-}"
             # Il tag resta dov'è (GitHub non lascia spostarlo con il token delle Actions):
@@ -67,7 +67,7 @@ jobs:
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release edit "$TAG" --notes "$NOTE"
             else
-              gh release create "$TAG" $PRE --target "$GITHUB_SHA" --title "Navigate Core ($REF)" --notes "$NOTE"
+              gh release create "$TAG" $PRE --target "$GITHUB_SHA" --title "Navigate Core Major ($REF)" --notes "$NOTE"
             fi
           fi
           gh release upload "$TAG" dist/navigate-core-arm64.tar.gz dist/navigate-core-arm64.tar.gz.sha256 \

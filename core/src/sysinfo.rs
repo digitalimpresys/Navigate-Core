@@ -180,7 +180,7 @@ pub fn proc_stat(text: &str) -> Option<(String, u64, u64)> {
 /// A quale gruppo appartiene un programma, per la tabella "chi consuma".
 pub fn group_of(name: &str, cmdline: &str, is_self: bool) -> &'static str {
     if is_self {
-        "Navigate Core"
+        "Navigate Core Major"
     } else if cmdline.contains("navigate_vision") {
         "Riconoscimento (Hailo)"
     } else if name.starts_with("chrom") || name == "cage" || cmdline.contains("chromium") {
@@ -617,7 +617,7 @@ pub fn spawn(data_dir: Option<&PathBuf>) {
                 .cloned()
                 .collect();
         }
-        push_event(s, "info", "Navigate Core avviato".into());
+        push_event(s, "info", "Navigate Core Major avviato".into());
     });
     let data_dir = data_dir.cloned();
     std::thread::Builder::new()
@@ -733,7 +733,7 @@ mod tests {
             "Riconoscimento (Hailo)"
         );
         assert_eq!(group_of("chromium", "", false), "Schermo (Chromium)");
-        assert_eq!(group_of("navigate-core", "", true), "Navigate Core");
+        assert_eq!(group_of("navigate-core", "", true), "Navigate Core Major");
     }
 
     #[test]

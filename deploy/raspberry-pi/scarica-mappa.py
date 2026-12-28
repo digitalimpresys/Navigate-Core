@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scarica la mappa vettoriale per l'uso senza internet: un solo file .pmtiles con i dati
 OpenStreetMap preparati da Protomaps (costa, terra, porti, strade, nomi), ritagliato sulla zona.
-Poi, con sudo, lo copia dove lo legge Navigate Core (/var/lib/navigate/mappa.pmtiles).
+Poi, con sudo, lo copia dove lo legge Navigate Core Major (/var/lib/navigate/mappa.pmtiles).
 
 Non è cartografia ufficiale: serve a orientarsi, a bordo resta necessaria la carta nautica.
 
@@ -104,7 +104,7 @@ def latest_build():
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Scarica la mappa vettoriale offline per Navigate Core.")
+    ap = argparse.ArgumentParser(description="Scarica la mappa vettoriale offline per Navigate Core Major.")
     ap.add_argument("--zona", default=ADRIATICO, help=f"lat1,lon1,lat2,lon2 (predefinita: Adriatico {ADRIATICO})")
     ap.add_argument("--zoom-max", type=int, default=14, choices=range(8, 16),
                     help="dettaglio massimo (14 basta: oltre la carta ingrandisce gli stessi dati)")
@@ -145,7 +145,7 @@ def main():
     if a.non_copiare:
         print(f"Non copiato. Per usarlo: sudo install -m 644 {out} {DEST}")
         return
-    print(f"Copio in {DEST} per Navigate Core (serve la password di sudo)...")
+    print(f"Copio in {DEST} per Navigate Core Major (serve la password di sudo)...")
     subprocess.run(["sudo", "mkdir", "-p", os.path.dirname(DEST)], check=True)
     subprocess.run(["sudo", "install", "-m", "644", out, DEST + ".nuovo"], check=True)
     subprocess.run(["sudo", "mv", "-f", DEST + ".nuovo", DEST], check=True)

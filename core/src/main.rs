@@ -1,4 +1,4 @@
-//! Navigate Core: server di bordo.
+//! Navigate Core Major: server di bordo.
 //!
 //! Legge i sensori (NMEA 0183 da seriale/USB, UDP, TCP), mantiene il bus dati e
 //! lo trasmette all'interfaccia touch via WebSocket. Serve anche i file della UI.
@@ -320,7 +320,7 @@ async fn main() {
         }
     };
     info!(
-        "Navigate Core {} in ascolto su http://{}",
+        "Navigate Core Major {} in ascolto su http://{}",
         env!("CARGO_PKG_VERSION"),
         cfg.server.listen
     );
