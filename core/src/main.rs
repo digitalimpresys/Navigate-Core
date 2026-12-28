@@ -39,6 +39,7 @@ mod nmea2000;
 mod onboard;
 mod pmtiles;
 mod polar;
+mod rete;
 mod routesim;
 mod rtspauth;
 mod sdnotify;
@@ -328,6 +329,9 @@ async fn main() {
         env!("CARGO_PKG_VERSION"),
         cfg.server.listen
     );
+    if let Ok(a) = listener.local_addr() {
+        rete::set_bound(a);
+    }
     // systemd: "pronto" (il kiosk può partire) e cane da guardia.
     sdnotify::ready(&cfg.server.listen);
     let shutdown = async {
