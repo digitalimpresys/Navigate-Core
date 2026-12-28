@@ -558,8 +558,13 @@ export function createPager(root, onChange) {
   const dots = [...root.querySelectorAll('.lp-dots [data-p]')];
   let cur = 0;
   try { cur = Math.min(pages.length - 1, Math.max(0, +(localStorage.getItem('nc.nav.leftPage') || 0))); } catch { /* niente */ }
-  const go = (i) => {
-    cur = Math.max(0, Math.min(pages.length - 1, i));
+  // Le pagine col bottone nascosto (Vento senza strumenti del vento, o barca a motore) si saltano
+  const shown = (j) => !dots[j] || !dots[j].hidden;
+  const go = (i, dir = 0) => {
+    i = Math.max(0, Math.min(pages.length - 1, i));
+    while (!shown(i) && i > 0) i += dir > 0 && i < pages.length - 1 ? 1 : -1;
+    if (!shown(i)) i = 0;
+    cur = i;
     track.style.transform = `translateX(${-cur * 100}%)`;
     dots.forEach((d, j) => d.classList.toggle('on', j === cur));
     pages.forEach((p, j) => p.setAttribute('aria-hidden', j === cur ? 'false' : 'true'));
@@ -573,7 +578,7 @@ export function createPager(root, onChange) {
   root.addEventListener('pointerup', (e) => {
     if (x0 === null) return;
     const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) go(cur + (dx < 0 ? 1 : -1));
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) { const n = cur + (dx < 0 ? 1 : -1); if (n >= 0 && n < pages.length && shown(n)) go(n); }
   });
   root.addEventListener('pointercancel', () => { x0 = null; });
   go(cur);
