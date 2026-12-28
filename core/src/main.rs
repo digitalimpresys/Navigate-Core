@@ -29,6 +29,7 @@ mod licenza;
 mod logbook;
 mod lora;
 mod maps;
+mod menu;
 mod meteo;
 mod modbus;
 mod navplotter_api;
@@ -215,6 +216,7 @@ async fn main() {
     // Simulazione lungo la rotta per le prove al tavolo: sempre spenta all'avvio.
     routesim::spawn(onboard_app.clone());
 
+    menu::init(&cfg);
     let mut inputs = Vec::new();
     // La Heltec (modem) la guida il Setup → Configurazione (hardware::spawn_heltec).
     for s in cfg

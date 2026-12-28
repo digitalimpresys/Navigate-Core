@@ -10,10 +10,12 @@ import { watchBoatKind } from './boatkind.js';
 import { startElectricalMock } from './electrical-source.js';
 import { createRealIo } from './realio.js';
 import { initDemo } from './demo.js';
+import { initDock } from './dock.js';
 import { startDataSource } from './source.js';
 
 // Prima di tutto: modalità dimostrazione (ultimo stato visto, verificato subito col core).
 initDemo();
+initDock();
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);

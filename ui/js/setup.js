@@ -7,6 +7,7 @@ import { LOCALE, T, keep } from './i18n.js';
 import { confirmBox } from './dialogs.js';
 import { initKioskExit } from './kiosk.js';
 import { initDemo } from './demo.js';
+import { initDock } from './dock.js';
 import { initTheme } from './theme.js';
 import { initOnScreenKeyboard } from './osk.js';
 import {
@@ -35,6 +36,7 @@ initKioskExit();
 const demoOnly = (on) => document.querySelectorAll('[data-demo-only]').forEach((e) => { e.hidden = !on; });
 // Il Setup non si ricarica quando la dimostrazione si accende o si spegne (si perderebbero le scelte in corso).
 initDemo({ onChange: demoOnly }).then(demoOnly);
+initDock();
 initOnScreenKeyboard();
 const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }); };
 tick(); setInterval(tick, 10000);

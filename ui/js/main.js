@@ -22,6 +22,7 @@ import * as userdata from './userdata.js';
 import { confirmBox, notice } from './dialogs.js';
 import { savedLights } from './electrical-source.js';
 import { initDemo } from './demo.js';
+import { initDock } from './dock.js';
 // Vele alzate o ammainate come nella Home: giù con luce di fonda o fanale di via (motore) accesi.
 // Le luci vengono dal bus se ci sono, altrimenti dal quadro salvato in questo browser.
 let litCache = { t: 0, set: new Set() };
@@ -112,18 +113,6 @@ function openApp(name) {
 }
 document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => openApp(b.dataset.app)));
 if (params.get('app')) openApp(params.get('app'));
-
-// ---------- LoRa e AIS nel dock: solo le fonti accese in Setup → Traffico ----------
-async function trafficDock() {
-  let tr = null;
-  try { tr = (await (await fetch(`${coreBase}/api/v1/setup`, { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json()).traffic || {}; } catch { return; }
-  for (const [k, id] of [['lora', '#dock-lora'], ['ais', '#dock-ais']]) {
-    const off = tr[k] === false;
-    $(id).hidden = off;
-    if (off && $(id).classList.contains('active')) openApp('nav');
-  }
-}
-setInterval(() => { if (coreBase !== null && routesView) trafficDock(); }, 30000);
 
 // ---------- Orologio ----------
 const tick = () => { $('#sb-clock').textContent = new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }); };
@@ -403,6 +392,12 @@ function render(msg) {
 store.onUpdate(render);
 
 let coreBase = null;
+// ---------- Nel menu solo ciò che c'è a bordo (Setup → Configurazione) ----------
+const refreshDock = initDock({
+  base: () => coreBase,
+  onHidden: (b) => { if (b.classList.contains('active')) openApp('nav'); },
+});
+
 // Stato del simulatore NMEA (dal core); la simulazione di rotta si aggiunge quando è accesa.
 let baseSim = false;
 // Scritta in alto: cambia anche quando sulla rete NMEA 2000 compare o sparisce un simulatore.
@@ -416,6 +411,7 @@ startDataSource(store.apply, (st) => {
     return;
   }
   coreBase = st.url.replace(/^ws/, 'http').replace(/\/api\/v1\/stream.*$/, '');
+  refreshDock();
   if (!imuMount) loadImu();
   // simulator: true, false o null (non verificato: trattato come non reale e detto).
   const real = st.simulator === false;
@@ -438,7 +434,6 @@ startDataSource(store.apply, (st) => {
     aisView = createAisView($('.view-ais'), { onCount: (n) => { const b = $('#ais-badge'); b.hidden = !n; b.textContent = n; } });
     if (params.get('mmsi')) aisView.select(params.get('mmsi'));
     if (/^[0-9A-F]{8}$/.test(params.get('peer') || '')) boatsView.select(params.get('peer'));
-    trafficDock();
   }
   coreChip = () => { const n2k = st.live && Number.isFinite(g('sys.n2k.simulator')); const txt = !st.live ? 'CORE OFFLINE' : st.simulator === true ? 'CORE · SIM' : n2k ? 'CORE · N2K SIM' : real ? 'CORE' : 'CORE · ?'; if (chip.textContent !== txt) chip.textContent = txt; chip.classList.toggle('live', st.live && real && !n2k); chip.classList.toggle('sim', st.live && (!real || n2k)); };
   coreChip();
