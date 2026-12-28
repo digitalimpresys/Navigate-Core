@@ -36,26 +36,37 @@ function badge() {
   (document.body || document.documentElement).appendChild(b);
 }
 
-const KEY = 'nc.demo';
+const listeners = new Set();
 
-/** Da chiamare prima di avviare le parti che possono simulare. Non fa aspettare la pagina: usa
- *  l'ultimo stato visto su questo schermo e lo controlla col core subito dopo; se era cambiato
- *  la pagina si ricarica da sola. Con `onChange` (il Setup, che non simula niente) la pagina non si
- *  ricarica: si chiama onChange(acceso) e si aggiorna solo la scritta DEMO. */
+/** Chiama fn quando il core conferma che la dimostrazione è accesa (subito, se lo è già). */
+export function onDemo(fn) { if (on) fn(); else listeners.add(fn); }
+
+/** Da chiamare prima di avviare le parti che possono simulare. Non fa aspettare la pagina: si
+ *  parte sempre fuori dalla dimostrazione e la si accende solo quando il core dice che è accesa.
+ *  Niente ultimo stato ricordato nel browser: col sistema in sola lettura il profilo di Chromium
+ *  torna com'era a ogni accensione, e un vecchio "acceso" faceva comparire la demo a ogni avvio.
+ *  Se poi cambia, la pagina si ricarica. Con `onChange` (il Setup, che non simula niente) la
+ *  pagina non si ricarica: si chiama onChange(acceso) e si aggiorna solo la scritta DEMO. */
 export function initDemo({ onChange } = {}) {
   if (started) return started;
   if (!LOCAL) {
-    try { on = localStorage.getItem(KEY) === '1'; } catch { on = false; }
+    try { localStorage.removeItem('nc.demo'); } catch { /* ignorato */ }
+    let known = false;   // il core ha già risposto almeno una volta
     const check = async () => {
       const v = await read();
-      if (v === null) return;
-      try { localStorage.setItem(KEY, v ? '1' : '0'); } catch { /* ignorato */ }
-      if (v === on) return;
-      if (!onChange) { location.reload(); return; }
-      on = v; badge(); onChange(v);
+      if (v !== null) {
+        const first = !known;
+        known = true;
+        if (v !== on) {
+          if (!first && !onChange) { location.reload(); return; }
+          on = v; badge(); onChange?.(v);
+          if (v) { listeners.forEach((fn) => fn()); listeners.clear(); }
+        }
+      }
+      // Finché il core non risponde si riprova presto: la scritta DEMO non deve tardare.
+      setTimeout(check, known ? 5000 : 1000);
     };
     check();
-    setInterval(check, 5000);
   }
   if (document.body) badge(); else addEventListener('DOMContentLoaded', badge);
   started = Promise.resolve(on);

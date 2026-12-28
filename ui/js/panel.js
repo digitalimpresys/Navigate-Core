@@ -10,7 +10,7 @@ const escH = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 import { startElectricalMock } from './electrical-source.js';
 import { initDemo, isDemo } from './demo.js';
 
-// Prima di tutto: modalità dimostrazione (ultimo stato visto, verificato subito col core).
+// Prima di tutto: modalità dimostrazione (spenta finché il core non dice che è accesa).
 initDemo();
 
 const $ = (s) => document.querySelector(s);

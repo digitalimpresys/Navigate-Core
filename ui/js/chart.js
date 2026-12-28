@@ -36,9 +36,10 @@ export function createChart(container, { onFollowChange } = {}) {
   let ais = [];
   let nextWp = 1;
   let nextWpReal = null;
-  // demo = geografia inventata (isola, rotta) per la simulazione. Con dati veri
-  // non si mostra: le carte reali arrivano in fase 3.
-  let demo = true;
+  // demo = geografia inventata (isola, rotta): solo per le anteprime senza core, che la accendono
+  // con setDemo(true). Si parte senza, così a bordo non compare mentre ci si collega.
+  let demo = false;
+  svg.classList.add('no-demo');
 
   const size = () => ({ w: container.clientWidth, h: container.clientHeight });
   const toScreen = (x, y) => {

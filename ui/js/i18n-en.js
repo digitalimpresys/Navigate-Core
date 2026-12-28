@@ -44,6 +44,7 @@ export const EN = {
   'Notte': 'Night',
   'Notte rossa': 'Red night',
   'SIMULAZIONE': 'SIMULATION',
+  'COLLEGAMENTO…': 'CONNECTING…',
   'Uomo a mare: salva la posizione': 'Man overboard: save the position',
   'Ingrandisci': 'Zoom in',
   'Riduci': 'Zoom out',

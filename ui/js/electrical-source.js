@@ -12,7 +12,7 @@
 // che li tradurrà in uscite delle schede KC868-A16.
 
 import { loadCircuits, migrateIds, ROLES } from './circuits.js';
-import { isDemo } from './demo.js';
+import { isDemo, onDemo } from './demo.js';
 
 const KEY = 'nc.panel.v2';
 const LIGHT_IDS = ['starboard', 'port', 'stern', 'steaming', 'anchor'];
@@ -72,6 +72,7 @@ export function startElectricalMock(onMessage, isReal = () => false, { realOn = 
       total += amps;
       v[`elec.circuit.${c.id}.on`] = on;
       v[`elec.circuit.${c.id}.powered`] = powered;
+      v[`elec.circuit.${c.id}.offline`] = false;   // toglie lo "scollegata" di prima della conferma del core
       v[`elec.circuit.${c.id}.current`] = +amps.toFixed(2);
     }
     const lit = new Set(circuits.filter((c) => c.role && (isReal(c.id) ? realOn(c.id) : state.on[c.id] && live)).flatMap((c) => ROLES[c.role]?.lights ?? []));
@@ -87,6 +88,9 @@ export function startElectricalMock(onMessage, isReal = () => false, { realOn = 
 
   onMessage({ type: 'snapshot', ts: Date.now(), values: values() });
   setInterval(() => { t += 1; onMessage({ type: 'delta', ts: Date.now(), values: values() }); }, 1000);
+
+  // La dimostrazione è confermata dal core dopo l'apertura: il quadro simulato compare subito.
+  if (!isDemo()) onDemo(() => onMessage({ type: 'delta', ts: Date.now(), values: values() }));
 
   // Allinea più finestre aperte (es. Home e Pannello su due schede).
   window.addEventListener('storage', (e) => {

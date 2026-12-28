@@ -424,6 +424,8 @@ setInterval(() => coreChip(), 2000);
 startDataSource(store.apply, (st) => {
   const chip = $('#sb-source');
   if (st.kind === 'mock') {
+    chart.setDemo(true);
+    chip.textContent = 'SIMULAZIONE';
     $('#set-source').textContent = 'Simulazione nel browser';
     $('#set-sensors').innerHTML = '<span class="muted">nessun core collegato</span>';
     return;
@@ -433,9 +435,6 @@ startDataSource(store.apply, (st) => {
   if (!imuMount) loadImu();
   // simulator: true, false o null (non verificato: trattato come non reale e detto).
   const real = st.simulator === false;
-  // La dimostrazione naviga sulla carta vera (Arcipelago Toscano): la carta disegnata resta
-  // solo per le anteprime senza core.
-  chart.setDemo(false);
   baseSim = st.simulator === true ? 'sim' : real ? false : 'unknown';
   setSimulated(g('sim.route')?.active || g('nav.position')?.sim === true ? 'sim' : baseSim);
   if (st.live) useRealMap(true);
