@@ -17,6 +17,7 @@ for svc in navigate-vision navigate-core navigate-ui navigate-aggiorna-avvio nav
   sudo rm -f "/etc/systemd/system/$svc.service"
 done
 sudo rm -f /etc/systemd/system.conf.d/navigate-watchdog.conf
+sudo rm -f /etc/udev/rules.d/99-navigate-heltec.rules
 sudo systemctl daemon-reload
 
 for f in "$KIOSK_HOME/.config/labwc/autostart" "$KIOSK_HOME/.config/wayfire.ini" "$KIOSK_HOME/.config/lxsession/LXDE-pi/autostart"; do
