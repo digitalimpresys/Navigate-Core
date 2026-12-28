@@ -39,6 +39,8 @@ struct Seen {
     board: bool,
     n2k: bool,
     instruments_0183: bool,
+    wind_0183: bool,
+    motor_boat: bool,
     power: bool,
     cameras: bool,
     ais: bool,
@@ -54,6 +56,8 @@ const INSTRUMENT_PATHS: [&str; 6] = [
     "env.waterTemp",
 ];
 
+const WIND_PATHS: [&str; 3] = ["wind.awa", "wind.aws", "wind.twa"];
+
 impl Seen {
     fn now(bus: &Bus) -> Seen {
         let real = |p: &str| {
@@ -61,14 +65,19 @@ impl Seen {
                 .filter(|e: &Entry| &*e.src != crate::sim::SOURCE_NAME)
         };
         let names = NMEA_0183.lock().unwrap().clone();
+        let from_0183 = |paths: &[&str]| {
+            paths
+                .iter()
+                .any(|p| real(p).is_some_and(|e| names.iter().any(|n| **n == *e.src)))
+        };
         Seen {
             heltec: hardware::heltec_enabled(),
             gyro: hardware::gyro_eth_enabled() || real("sys.imu.calibration").is_some(),
             board: hardware::any_board_enabled(),
             n2k: hardware::n2k_ever_seen(),
-            instruments_0183: INSTRUMENT_PATHS
-                .iter()
-                .any(|p| real(p).is_some_and(|e| names.iter().any(|n| **n == *e.src))),
+            instruments_0183: from_0183(&INSTRUMENT_PATHS),
+            wind_0183: from_0183(&WIND_PATHS),
+            motor_boat: crate::setup::section("boat")["kind"].as_str() == Some("motor"),
             power: hardware::power_configured() > 0 || real("elec.battery.house.voltage").is_some(),
             cameras: hardware::cameras_configured() > 0,
             ais: crate::ais::stats().0 > 0,
@@ -84,6 +93,8 @@ fn items(hw: &Value, traffic: &Value, demo: bool, seen: &Seen) -> Value {
     let shown = |k: &str| traffic[k].as_bool() != Some(false);
     json!({
         "instruments": on("n2k", seen.n2k) || on("gyro", seen.gyro) || seen.instruments_0183,
+        // Schermata Vento della Navigazione: barca a vela con gli strumenti del vento.
+        "wind": !seen.motor_boat && (on("n2k", seen.n2k) || seen.wind_0183),
         "pilot": on("pilot", seen.pilot),
         "boats": on("heltec", seen.heltec) && shown("lora"),
         "ais": on("ais", seen.ais) && shown("ais"),
@@ -138,10 +149,13 @@ mod tests {
 
     #[test]
     fn instruments_from_any_source() {
-        for k in ["n2k", "gyro"] {
+        for (k, want) in [
+            ("n2k", vec!["instruments", "wind"]),
+            ("gyro", vec!["instruments"]),
+        ] {
             let hw = json!({ k: { "enabled": true } });
             let v = items(&hw, &json!({}), false, &Seen::default());
-            assert_eq!(shown(&v), ["instruments"]);
+            assert_eq!(shown(&v), want);
         }
         let seen = Seen {
             instruments_0183: true,
@@ -155,10 +169,29 @@ mod tests {
     }
 
     #[test]
+    fn wind_only_on_sailing_boats() {
+        let hw = json!({ "n2k": { "enabled": true } });
+        let motor = Seen {
+            wind_0183: true,
+            motor_boat: true,
+            ..Seen::default()
+        };
+        for demo in [false, true] {
+            assert_eq!(items(&hw, &json!({}), demo, &motor)["wind"], false);
+        }
+        // Senza rete NMEA 2000 basta il vento da una sorgente NMEA 0183.
+        let sail = Seen {
+            wind_0183: true,
+            ..Seen::default()
+        };
+        assert_eq!(items(&json!({}), &json!({}), false, &sail)["wind"], true);
+    }
+
+    #[test]
     fn demo_shows_all_but_traffic_choices() {
         let hw = json!({ "ais": { "enabled": false }, "pilot": { "enabled": false } });
         let none = Seen::default();
-        assert_eq!(shown(&items(&hw, &json!({}), true, &none)).len(), 7);
+        assert_eq!(shown(&items(&hw, &json!({}), true, &none)).len(), 8);
         let v = items(&hw, &json!({ "lora": false }), true, &none);
         assert_eq!(v["boats"], false);
         assert_eq!(v["ais"], true);

@@ -33,6 +33,7 @@ function sailsUp() {
   return !litCache.set.has('steaming') && !litCache.set.has('anchor');
 }
 import { createHeel, createHighway, createRadar, createPager } from './navviews.js';
+import { createWind } from './windview.js';
 import { getUp, setUp, nextUp, onUpChange, createDirTracker } from './orient.js';
 const hms = (t) => new Date(t).toLocaleTimeString(LOCALE);
 
@@ -123,7 +124,8 @@ const boat = createBoat($('#boat-stage'));
 const heel = createHeel($('#heel'));
 const highway = createHighway($('#lp-highway'));
 const radar = createRadar($('#lp-radar'));
-createPager($('#left-pager'), (i) => { highway.setVisible(i === 1); radar.setVisible(i === 2); });
+const wind = createWind($('#lp-wind'));
+const pager = createPager($('#left-pager'), (i) => { highway.setVisible(i === 1); radar.setVisible(i === 2); });
 const chart = createChart($('#chart'), {
   onFollowChange: (on) => $('#recenter').classList.toggle('on', on),
 });
@@ -293,6 +295,11 @@ function render(msg) {
 
   const hdgAny = g('nav.heading') ?? g('nav.headingMagnetic');
   boat.update({ heading: hdgAny, cog: g('nav.cog'), awa: g('wind.awa'), twa: g('wind.twa'), sog: g('nav.sog'), roll: g('nav.roll'), wp: { btw: g('route.btw'), name: g('route.nextWp')?.name } });
+  {
+    // VMG del core (la stessa degli Strumenti); senza polare si calcola qui allo stesso modo
+    const twa = g('wind.twa'), stw = g('nav.stw');
+    wind.update({ awa: g('wind.awa'), aws: g('wind.aws'), twa, tws: g('wind.tws'), twd: g('wind.twd'), stw, vmg: g('perf.vmg') ?? (stw ?? g('nav.sog')) * Math.cos(twa) });
+  }
   heel.update(g('nav.roll'), imuMount?.verified === true ? '' : 'montaggio da verificare', imuMount?.verified === true);
   {
     // Direzione di riferimento per la strada: in prova di rotta la rotta simulata (la prua
@@ -395,7 +402,11 @@ let coreBase = null;
 // ---------- Nel menu solo ciò che c'è a bordo (Setup → Configurazione) ----------
 const refreshDock = initDock({
   base: () => coreBase,
-  onHidden: (b) => { if (b.classList.contains('active')) openApp('nav'); },
+  onHidden: (b) => {
+    if (b.classList.contains('active')) openApp('nav');
+    // Schermata Vento della Navigazione non più disponibile: si torna alla Bussola
+    if (b.dataset.p && pager.page === +b.dataset.p) pager.go(0);
+  },
 });
 
 // Stato del simulatore NMEA (dal core); la simulazione di rotta si aggiunge quando è accesa.
