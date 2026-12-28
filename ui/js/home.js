@@ -9,11 +9,11 @@ import { createBoat3D, LIGHTS, MODES, lightsFor } from './boat3d.js';
 import { watchBoatKind } from './boatkind.js';
 import { startElectricalMock } from './electrical-source.js';
 import { createRealIo } from './realio.js';
-import { initDemo } from './demo.js';
+import { initDemo, isDemo, onDemo } from './demo.js';
 import { initDock } from './dock.js';
 import { startDataSource } from './source.js';
 
-// Prima di tutto: modalità dimostrazione (ultimo stato visto, verificato subito col core).
+// Prima di tutto: modalità dimostrazione (spenta finché il core non dice che è accesa).
 initDemo();
 initDock();
 
@@ -156,7 +156,8 @@ boat.setSailsUp(!state().steaming && !state().anchor);
 renderStates();
 
 document.querySelectorAll('#mode-seg button').forEach((b) => b.addEventListener('click', () => panel.setRoles(MODE_CIRCUITS[b.dataset.mode])));
-if (MODE_CIRCUITS[params.get('mode')]) panel.setRoles(MODE_CIRCUITS[params.get("mode")]);
+const startMode = MODE_CIRCUITS[params.get('mode')];
+if (startMode) { panel.setRoles(startMode); if (!isDemo()) onDemo(() => panel.setRoles(startMode)); }
 
 // Barca a vela o a motore (Setup → Barca): modello, posto delle luci e niente "A vela" a motore.
 watchBoatKind((k) => {

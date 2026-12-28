@@ -85,8 +85,8 @@ export function createBoat(container) {
 
     <line class="hdg-vec" x1="0" y1="-132" x2="0" y2="${-R + 40}"/>
 
-    <g id="wind-true">${windArrow('wind-true', 'R')}</g>
-    <g id="wind-app">${windArrow('wind-app', 'A')}</g>
+    <g id="wind-true" style="display:none">${windArrow('wind-true', 'R')}</g>
+    <g id="wind-app" style="display:none">${windArrow('wind-app', 'A')}</g>
 
     <g id="boat">
       <ellipse class="shadow" cx="10" cy="12" rx="46" ry="124"/>
