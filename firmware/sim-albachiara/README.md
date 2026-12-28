@@ -2,7 +2,7 @@
 
 Terza barca simulata, copia di `sim-barca-serpico` (repository `navplotter-tdeck-plus`, commit 5e25168),
 con nome diverso e scenari che **girano intorno** al plotter. Serve a provare ricezione LoRa,
-visualizzazione e allarme di collisione di Navigate Core e dei plotter NavPlotter senza una seconda barca.
+visualizzazione e allarme di collisione di Navigate Core Major e dei plotter NavPlotter senza una seconda barca.
 
 Scheda: **Heltec WiFi LoRa 32 V3 (868 MHz)**. I pacchetti sono segnati come **simulati**.
 

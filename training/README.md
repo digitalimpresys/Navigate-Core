@@ -1,6 +1,6 @@
 # Un modello per il mare
 
-> Portato in Navigate Core da NavPlotter Linux (stessi script e stesso formato dei modelli). Il notebook di Colab
+> Portato in Navigate Core Major da NavPlotter Linux (stessi script e stesso formato dei modelli). Il notebook di Colab
 > scarica ancora gli script da Navplotter-Linux, che è pubblico: sono gli stessi file di questa cartella.
 
 Il modello che il Pi usa all'inizio (`yolov8s_h8.hef` del pacchetto hailo-models) è addestrato su COCO: conosce

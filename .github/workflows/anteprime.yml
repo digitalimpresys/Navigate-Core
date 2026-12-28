@@ -1,6 +1,6 @@
 name: Foto della demo
 
-# Fa le foto della demo (immagine Docker in dimostrazione) per la pagina "Prova Navigate Core".
+# Fa le foto della demo (immagine Docker in dimostrazione) per la pagina "Prova Navigate Core Major".
 # Le foto restano 7 giorni come artifact "foto-demo".
 on:
   workflow_dispatch:

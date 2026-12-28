@@ -1,5 +1,5 @@
 [Unit]
-Description=Navigate Core - "Esci al desktop" in modalità produzione
+Description=Navigate Core Major - "Esci al desktop" in modalità produzione
 
 [Path]
 PathModified=/run/navigate/kiosk-exit

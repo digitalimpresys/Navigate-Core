@@ -1,4 +1,4 @@
-// Foto della demo per la pagina "Prova Navigate Core": il core in dimostrazione deve rispondere
+// Foto della demo per la pagina "Prova Navigate Core Major": il core in dimostrazione deve rispondere
 // su BASE (es. l'immagine Docker). Uso:  BASE=http://localhost:8080 OUT=foto node scatta.js
 const { chromium } = require('playwright');
 const fs = require('fs');

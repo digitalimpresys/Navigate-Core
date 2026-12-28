@@ -1,5 +1,5 @@
 [Unit]
-Description=Navigate Core - richieste di aggiornamento dal Setup
+Description=Navigate Core Major - richieste di aggiornamento dal Setup
 
 [Path]
 PathExists=/run/navigate/aggiorna-richiesta

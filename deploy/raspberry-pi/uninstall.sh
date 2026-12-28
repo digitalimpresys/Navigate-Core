@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Toglie l'avvio automatico di Navigate Core (servizio web e kiosk).
+# Toglie l'avvio automatico di Navigate Core Major (servizio web e kiosk).
 set -euo pipefail
 KIOSK_USER="${SUDO_USER:-$USER}"
 KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6)"

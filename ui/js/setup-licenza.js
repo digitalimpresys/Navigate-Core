@@ -1,4 +1,4 @@
-// Setup → Attivazione. Navigate Core parte in dimostrazione: per usarlo a bordo serve il codice
+// Setup → Attivazione. Navigate Core Major parte in dimostrazione: per usarlo a bordo serve il codice
 // di attivazione, valido solo per questo Raspberry. GET /api/v1/licenza dà lo stato e il codice
 // del Pi; POST /api/v1/licenza { code, name, accept, confirms } attiva (prima volta: con le
 // condizioni d'uso), { code } rinnova, { renewUrl } cambia l'indirizzo del rinnovo automatico.
@@ -12,18 +12,18 @@ export const CONFIRMS = [
   'Ho inserito nel Setup i dati della mia barca (nome, misure, pescaggio): quelli di fabbrica erano solo un esempio.',
   'Ho impostato e controllato impianto elettrico, ingressi, uscite e pannello come sono davvero a bordo, e provato ogni interruttore.',
   'Ho controllato sensori, allarmi, telecamere e mappe e le soglie degli allarmi sono adatte alla mia barca.',
-  'So che Navigate Core è un aiuto alla navigazione: a bordo tengo le carte nautiche ufficiali e la responsabilità della condotta resta del comandante.',
+  'So che Navigate Core Major è un aiuto alla navigazione: a bordo tengo le carte nautiche ufficiali e la responsabilità della condotta resta del comandante.',
 ];
 
 export const TERMS = `
-<p><b>Condizioni d'uso di Navigate Core</b> (versione 1)</p>
+<p><b>Condizioni d'uso di Navigate Core Major</b> (versione 1)</p>
 <ol>
-  <li>Navigate Core è un sistema di aiuto alla navigazione e alla gestione della barca. Non sostituisce le carte nautiche ufficiali, gli strumenti di bordo obbligatori, la guardia e il buon senso marinaresco.</li>
+  <li>Navigate Core Major è un sistema di aiuto alla navigazione e alla gestione della barca. Non sostituisce le carte nautiche ufficiali, gli strumenti di bordo obbligatori, la guardia e il buon senso marinaresco.</li>
   <li>Mappe, profondità, segnali, dati AIS, meteo, previsioni, allarmi e riconoscimento con le telecamere possono essere incompleti, in ritardo o sbagliati. Le decisioni di navigazione restano sempre del comandante.</li>
-  <li>Chi attiva Navigate Core dichiara di aver impostato e controllato tutte le impostazioni per la propria barca (impianto elettrico, ingressi e uscite, pannello, sensori, allarmi, telecamere). Le impostazioni di fabbrica sono solo un esempio dimostrativo e non vanno usate così come sono.</li>
+  <li>Chi attiva Navigate Core Major dichiara di aver impostato e controllato tutte le impostazioni per la propria barca (impianto elettrico, ingressi e uscite, pannello, sensori, allarmi, telecamere). Le impostazioni di fabbrica sono solo un esempio dimostrativo e non vanno usate così come sono.</li>
   <li>I comandi delle uscite (luci, pompe, servizi) agiscono sull'impianto della barca: il collegamento elettrico va fatto a regola d'arte da personale qualificato, con le protezioni previste. Il venditore non risponde di danni dovuti a collegamenti o impostazioni sbagliate.</li>
   <li>Il codice di attivazione vale solo per questo Raspberry e fino alla data indicata. Alla scadenza navigazione, allarmi e pannello continuano a funzionare; il Setup non salva più modifiche fino al rinnovo.</li>
-  <li>Il software si fornisce così com'è. Nei limiti consentiti dalla legge, il venditore non risponde di danni diretti o indiretti dovuti all'uso o al mancato funzionamento di Navigate Core.</li>
+  <li>Il software si fornisce così com'è. Nei limiti consentiti dalla legge, il venditore non risponde di danni diretti o indiretti dovuti all'uso o al mancato funzionamento di Navigate Core Major.</li>
 </ol>`;
 
 export function initLicenza(io) {
@@ -46,7 +46,7 @@ export function initLicenza(io) {
       case 'valid': return `<p class="su-state good">✓ Attivato fino al ${dmy(st.expires)} (${st.daysLeft} giorni)${n}</p>`;
       case 'expiring': return `<p class="su-state warn">● Il codice scade il ${dmy(st.expires)}: mancano ${st.daysLeft} giorni. Chiedi il rinnovo e incolla qui il codice nuovo${n}</p>`;
       case 'expired': return `<p class="su-state bad">✕ Il codice è scaduto il ${dmy(st.expires)}. Navigazione, allarmi e pannello funzionano, ma il Setup non salva più finché non incolli un codice nuovo${n}</p>`;
-      default: return '<p class="su-state warn">● Non attivato: Navigate Core resta in modalità dimostrazione (dati simulati, scritta DEMO).</p>';
+      default: return '<p class="su-state warn">● Non attivato: Navigate Core Major resta in modalità dimostrazione (dati simulati, scritta DEMO).</p>';
     }
   }
 
@@ -58,12 +58,12 @@ export function initLicenza(io) {
       ${stateLine()}
       <div class="su-card mp-card" style="display:flex;flex-direction:column;gap:10px">
         <div class="pw-step"><span class="pw-n">1</span><span>Codice di questo Raspberry</span></div>
-        <p class="muted-s mp-sub">Mandalo a chi ti ha venduto Navigate Core: ti risponde con il codice di attivazione, che vale solo per questo Raspberry.</p>
+        <p class="muted-s mp-sub">Mandalo a chi ti ha venduto Navigate Core Major: ti risponde con il codice di attivazione, che vale solo per questo Raspberry.</p>
         <div class="sp-btns"><b style="font-size:28px;letter-spacing:.12em;font-family:ui-monospace,monospace">${esc(st?.pi || '—')}</b>
           <button class="set-btn" id="li-copy" ${st?.pi ? '' : 'disabled'}>Copia</button></div>
       </div>
       <div class="su-card mp-card" style="display:flex;flex-direction:column;gap:10px">
-        <div class="pw-step"><span class="pw-n">2</span><span>${first ? 'Attiva Navigate Core' : 'Codice nuovo (rinnovo)'}</span></div>
+        <div class="pw-step"><span class="pw-n">2</span><span>${first ? 'Attiva Navigate Core Major' : 'Codice nuovo (rinnovo)'}</span></div>
         <label class="su-field su-span2"><span>Codice di attivazione (incollalo tutto, anche su più righe)</span>
           <textarea id="li-code" rows="3" spellcheck="false" autocapitalize="characters" style="font-family:ui-monospace,monospace;font-size:15px;min-height:84px"></textarea></label>
         ${first ? `

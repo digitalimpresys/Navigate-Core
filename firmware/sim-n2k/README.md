@@ -3,7 +3,7 @@
 Una ESP32 che trasmette sulla rete CAN gli stessi messaggi NMEA 2000 che manderebbero gli
 strumenti di una barca a vela: vento apparente, profondità, velocità sull'acqua, prua,
 angolo di barra, temperatura dell'acqua, batteria, sbandamento. Serve per provare a banco la
-lettura NMEA 2000 di Navigate Core e il ponte NMEA 2000 → ESP-NOW del nodo Heltec (repository
+lettura NMEA 2000 di Navigate Core Major e il ponte NMEA 2000 → ESP-NOW del nodo Heltec (repository
 Esp-Now, cartella `ponte-nmea2000`), prima di avere gli strumenti veri.
 
 > **Solo per prove a banco.** Non collegarlo mai alla rete NMEA 2000 o SeaTalk ng della barca:

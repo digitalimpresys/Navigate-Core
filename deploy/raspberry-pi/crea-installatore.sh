@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Prepara l'installatore di Navigate Core per un Raspberry Pi 5 nuovo, senza compilare:
+# Prepara l'installatore di Navigate Core Major per un Raspberry Pi 5 nuovo, senza compilare:
 #   navigate-core-pi.tar.gz  (+ .sha256)
 # Dentro: core già compilato (bin/), interfaccia, script di installazione, configurazione di
 # fabbrica. Chi lo riceve:
 #   tar xzf navigate-core-pi.tar.gz && cd navigate-core-pi && ./deploy/raspberry-pi/install.sh
-# Senza codice di attivazione Navigate Core resta in dimostrazione.
+# Senza codice di attivazione Navigate Core Major resta in dimostrazione.
 # Uso:  crea-installatore.sh <binario navigate-core arm64> <cartella di uscita> [binario x86_64]
 # Il terzo, facoltativo, è il core per PC/server (es. il server demo): install.sh lo sceglie da
 # solo su x86_64. Compilarlo con una glibc vecchia così parte anche su Ubuntu 20.04/22.04:
@@ -25,14 +25,14 @@ install -m 644 "$REPO/vision/navigate_vision.py" "$ST/vision/navigate_vision.py"
 COMMIT="$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || echo '?')"
 echo "$COMMIT" > "$ST/VERSION"
 cat > "$ST/LEGGIMI.txt" <<TXT
-Navigate Core $COMMIT per Raspberry Pi 5 (Raspberry Pi OS Bookworm con desktop, 64 bit).
+Navigate Core Major $COMMIT per Raspberry Pi 5 (Raspberry Pi OS Bookworm con desktop, 64 bit).
 
   cd navigate-core-pi
   ./deploy/raspberry-pi/install.sh
   ./deploy/raspberry-pi/scarica-mappa.py --zona 45.40,13.05,45.85,13.95   (mappa del Golfo di Trieste)
   sudo reboot
 
-Al riavvio si apre Navigate Core a schermo intero, in modalità dimostrazione.
+Al riavvio si apre Navigate Core Major a schermo intero, in modalità dimostrazione.
 TXT
 [ -n "$BIN_X86" ] && cat >> "$ST/LEGGIMI.txt" <<TXT
 

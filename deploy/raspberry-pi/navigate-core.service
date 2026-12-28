@@ -1,5 +1,5 @@
 [Unit]
-Description=Navigate Core - server di bordo (sensori, bus dati, interfaccia)
+Description=Navigate Core Major - server di bordo (sensori, bus dati, interfaccia)
 # Niente attesa della rete (fase 7): ascolta su 0.0.0.0 e le sorgenti di rete riprovano da sole,
 # così sensori USB e allarmi partono ~8 s prima all'accensione.
 

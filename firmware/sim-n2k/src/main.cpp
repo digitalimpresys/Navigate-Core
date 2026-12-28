@@ -1,4 +1,4 @@
-// Simulatore NMEA 2000 per le prove a banco di Navigate Core.
+// Simulatore NMEA 2000 per le prove a banco di Navigate Core Major.
 //
 // Trasmette a 250 kbit/s i messaggi che manderebbero gli strumenti di una barca a vela:
 //   130306 vento apparente          128267 profondità
@@ -179,8 +179,8 @@ static void commands() {
 void setup() {
   Serial.begin(115200);
   delay(300);
-  Serial.println("\nSimulatore NMEA 2000 di Navigate Core (solo per prove a banco)");
-  NMEA2000.SetProductInformation("00000001", PRODUCT_CODE, "SIMULATORE N2K", "0.3.0", "Navigate Core SIM");
+  Serial.println("\nSimulatore NMEA 2000 di Navigate Core Major (solo per prove a banco)");
+  NMEA2000.SetProductInformation("00000001", PRODUCT_CODE, "SIMULATORE N2K", "0.3.0", "Navigate Core Major SIM");
   // dispositivo di classe 75 (sensori), funzione 130 (atmosfera/vento), codice costruttore di prova
   NMEA2000.SetDeviceInformation(1, 130, 75, 2046);
   NMEA2000.SetMode(tNMEA2000::N2km_NodeOnly, 35);

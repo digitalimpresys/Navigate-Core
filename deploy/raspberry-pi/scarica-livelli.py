@@ -2,7 +2,7 @@
 """Prepara per una zona i livelli della carta da usare senza internet: profondità a colori e
 linee di profondità (disegnate qui dai dati EMODnet Bathymetry, UE: vedi profondita.py) e
 segnali, boe e fari (tasselli OpenSeaMap). Li mette in una cartella e poi, con sudo, li copia
-dove li serve Navigate Core (/var/lib/navigate/layers/<livello>/z/x/y.png).
+dove li serve Navigate Core Major (/var/lib/navigate/layers/<livello>/z/x/y.png).
 
 Non sono cartografia ufficiale: servono a orientarsi, a bordo resta necessaria la carta nautica.
 
@@ -167,7 +167,7 @@ def main():
 
     if a.no_copia:
         return
-    print("Copio nel Raspberry per Navigate Core (serve la password di sudo)...")
+    print("Copio nel Raspberry per Navigate Core Major (serve la password di sudo)...")
     subprocess.run(["sudo", "mkdir", "-p", "/var/lib/navigate/layers"], check=True)
     src = a.cartella.rstrip("/") + "/"
     subprocess.run(

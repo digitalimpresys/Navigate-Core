@@ -375,7 +375,7 @@ impl Node {
         json!({
             "name": self.name(), "type": s.node_type, "share": s.share, "alarmRange": s.alarm_range, "lang": s.lang,
             "tiles": s.tiles, "sound": s.sound, "id": format!("{:08X}", self.my_id.unwrap_or(0)),
-            "version": concat!("Navigate Core ", env!("CARGO_PKG_VERSION")),
+            "version": concat!("Navigate Core Major ", env!("CARGO_PKG_VERSION")),
             "wifiOff": 0, "sleep": 0, "msg": true, "alarmProfile": s.alarm_profile,
             "alarmCpa": (s.alarm_cpa * 100.0).round() / 100.0, "alarmTcpa": s.alarm_tcpa,
             "apOnly": true, "net": 0, "staSsid": "", "staPassSet": false, "ssid": "", "host": host,

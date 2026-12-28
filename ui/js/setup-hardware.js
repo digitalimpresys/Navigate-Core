@@ -243,13 +243,13 @@ export function initHardware(io) {
     const guess = c?.kind === 'raspberry' ? 'raspberry' : c?.kind === 'linux' ? 'linux' : '';
     const os = hw.computer.os || guess;
     return `<div class="hw-row">
-        <label class="su-field"><span>Navigate Core gira su</span><select class="set-select" id="hw-os">
+        <label class="su-field"><span>Navigate Core Major gira su</span><select class="set-select" id="hw-os">
           <option value="" ${os ? '' : 'selected'}>— scegli —</option>
           ${OS.map(([v, l]) => `<option value="${v}" ${v === os ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <div class="hw-code"><span>Codice identificativo</span><b>${esc(c?.code || '—')}</b></div>
         <button class="set-btn" id="hw-copy" ${c?.code ? '' : 'disabled'}>Copia</button>
       </div>
-      <p class="muted-s">Il codice serve per avere il codice di attivazione (Setup → Attivazione): mandalo a chi ti ha dato Navigate Core.${c?.kind === 'docker' ? ' Con Docker il codice e le impostazioni restano nei dati di Navigate (il volume navigate-dati): finché non lo cancelli, restano anche dopo un aggiornamento o un riavvio.' : ''}</p>
+      <p class="muted-s">Il codice serve per avere il codice di attivazione (Setup → Attivazione): mandalo a chi ti ha dato Navigate Core Major.${c?.kind === 'docker' ? ' Con Docker il codice e le impostazioni restano nei dati di Navigate (il volume navigate-dati): finché non lo cancelli, restano anche dopo un aggiornamento o un riavvio.' : ''}</p>
       ${os === 'raspberry' ? `<div class="hw-sub">
         <b>Scheda SD di riserva o passaggio a SSD</b>
         <p class="muted-s"><b>SD di riserva</b>: metti una scheda SD da almeno 16 GB in un lettore USB, collegalo al Raspberry e in Sistema → Copia di scorta premi "Copia qui". Se un giorno la scheda del Raspberry si rompe, basta mettere quella e riaccendere: si riparte con tutte le impostazioni.</p>
@@ -368,7 +368,7 @@ export function initHardware(io) {
     root.querySelector('#hw-body').innerHTML = `
       <p class="muted su-note">Dall'alto in basso, in ordine di importanza, quello che può esserci a bordo. Per ogni voce rispondi "C'è a bordo?": se sì, sotto compaiono lo stato e le impostazioni. Quello che scegli qui, e quello che il core riconosce da solo, si vede anche nella pagina Stato.</p>
       ${strip()}
-      ${card('computer', '', 'Computer', 'Il Raspberry o il computer su cui gira Navigate Core', { body: computerBody() })}
+      ${card('computer', '', 'Computer', 'Il Raspberry o il computer su cui gira Navigate Core Major', { body: computerBody() })}
       ${card('gps', 1, 'GPS USB', 'Il minimo per navigare senza Internet: posizione, rotta e velocità sulla carta offline, rotte, giornale e allarmi. Va bene qualsiasi GPS USB NMEA 0183 (GPS "a mouse", chiavette u-blox).', {
     toggle: { on: hw.gps.enabled && !hgps, disabled: hgps, note: hgps ? 'C\'è la Heltec V4: la posizione arriva dal suo GPS, quindi il GPS USB non serve e resta spento.' : '' },
     body: gpsBody(),

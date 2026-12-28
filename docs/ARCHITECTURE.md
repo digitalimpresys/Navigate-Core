@@ -1,8 +1,8 @@
-# Navigate Core — Architettura
+# Navigate Core Major — Architettura
 
 > Stato: bozza v0.1 (30 novembre 2026). Documento vivo: si aggiorna a ogni fase.
 
-Navigate Core è un sistema di bordo **autonomo**: un server "core" che gira in locale su
+Navigate Core Major è un sistema di bordo **autonomo**: un server "core" che gira in locale su
 Raspberry Pi o su un PC Linux (Ubuntu/Debian), legge direttamente i sensori della barca e
 li presenta su un'interfaccia **interamente touch**, in stile infotainment automobilistico.
 
@@ -178,7 +178,7 @@ ricezione locale, perché l'orologio del Raspberry senza rete può essere sbagli
 Navigate/NavPlotter (stesso protocollo di Navplotter-Linux, docs/PROTOCOL.md): le barche vicine
 vanno sul bus come `ais.targets`, l'allarme di collisione come `lora.alarm`. In parallelo il core
 espone l'API JSON dei nodi (`/api/state`, `/api/config`, `/api/userdata`, `/api/messages`,
-`/api/track`, `/api/track.gpx`, `/meteo`, `/tiles/`), così una web app NavPlotter (non più inclusa in Navigate Core dalla fase 10)
+`/api/track`, `/api/track.gpx`, `/meteo`, `/tiles/`), così una web app NavPlotter (non più inclusa in Navigate Core Major dalla fase 10)
 e l'app Android funzionano senza modifiche. Waypoint, rotte e traccia restano in
 `/var/lib/navigate`.
 
@@ -499,7 +499,7 @@ sensori 1-Wire per temperature, switch PoE per le telecamere, router 4G/5G.
 - **Degrado elegante:** se manca un sensore, la UI lo mostra; il resto continua a funzionare.
 - **Rete:** il core ascolta solo sulla LAN di bordo; accesso remoto solo via VPN (WireGuard).
 - **Nessun comando attivo** (relè) senza conferma esplicita sullo schermo. Pilota automatico: i tasti vanno subito come su un telecomando (scelta di Gianni, 5 dic 2026), ma solo con i comandi accesi nel Setup e il pilota collegato; la virata va tenuta premuta 1 s.
-- Navigate Core è un **ausilio alla navigazione**: non sostituisce le carte ufficiali né la
+- Navigate Core Major è un **ausilio alla navigazione**: non sostituisce le carte ufficiali né la
   guardia.
 
 ---

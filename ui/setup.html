@@ -7,7 +7,7 @@
   <link rel="icon" href="img/icona.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="img/icona-192.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <title>Navigate Core · Setup</title>
+  <title>Navigate Core Major · Setup</title>
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/panel.css">
   <link rel="stylesheet" href="css/setup.css">
@@ -16,7 +16,7 @@
   <div class="app">
     <header class="statusbar">
       <div class="sb-left">
-        <span class="brand"><span class="brand-mark"></span>Navigate</span>
+        <span class="brand"><span class="brand-mark"></span>Navigate Core Major</span>
         <span class="chip">Setup</span>
         <span class="chip chip-mock" id="su-preview" hidden>ANTEPRIMA: niente viene salvato</span>
       </div>
@@ -383,7 +383,7 @@
                 <label class="su-field"><span>TCPA</span><div class="su-unit"><input data-col="alarmTcpa" type="number" step="1" min="1" max="60" inputmode="numeric"><b>min</b></div></label>
               </div>
             </div>
-            <p class="muted su-note">Uomo a mare e ancora hanno i loro comandi (pulsante MOB, app Ancora). Ogni allarme compare nella barra rossa su tutti gli schermi con il suo suono; "Silenzia" toglie il suono per 2 minuti su quello schermo, l'allarme resta finché la causa non è finita. "Prova" fa comparire l'allarme per 30 secondi su tutti gli schermi, con la scritta PROVA, senza scriverlo nel giornale. Navigate Core è un aiuto: non sostituisce la guardia.</p>
+            <p class="muted su-note">Uomo a mare e ancora hanno i loro comandi (pulsante MOB, app Ancora). Ogni allarme compare nella barra rossa su tutti gli schermi con il suo suono; "Silenzia" toglie il suono per 2 minuti su quello schermo, l'allarme resta finché la causa non è finita. "Prova" fa comparire l'allarme per 30 secondi su tutti gli schermi, con la scritta PROVA, senza scriverlo nel giornale. Navigate Core Major è un aiuto: non sostituisce la guardia.</p>
           </div>
 
           <!-- Telecamere -->
@@ -443,7 +443,7 @@
             </div>
             <div class="su-card mp-card">
               <div class="pw-step"><span class="pw-n">3</span><span>Modalità dimostrazione</span></div>
-              <p class="muted-s mp-sub">Accende tutte le simulazioni per presentare Navigate Core: barca che naviga da sola, pilota finto, prova di rotta, quadro elettrico finto. Su ogni schermo compare la scritta DEMO. La barca simulata non va mai in aria via LoRa e non comanda nessuna uscita vera. Si spegne da sola quando il Raspberry si riavvia.</p>
+              <p class="muted-s mp-sub">Accende tutte le simulazioni per presentare Navigate Core Major: barca che naviga da sola, pilota finto, prova di rotta, quadro elettrico finto. Su ogni schermo compare la scritta DEMO. La barca simulata non va mai in aria via LoRa e non comanda nessuna uscita vera. Si spegne da sola quando il Raspberry si riavvia.</p>
               <div id="sy-demo"></div>
             </div>
             <p class="muted su-note">Senza Internet: copia su una chiavetta <code>navigate-core-arm64.tar.gz</code> e <code>navigate-core-arm64.tar.gz.sha256</code> (dalla pagina Releases di GitHub), poi sul Raspberry <code>sudo navigate-aggiorna --file /media/…/navigate-core-arm64.tar.gz</code>. Per una versione di prova di un ramo: <code>sudo navigate-aggiorna --ramo NOME</code>.</p>
@@ -459,7 +459,7 @@
           <div class="su-page" data-page="licenza" id="su-licenza">
             <div class="su-head"><h2>Attivazione</h2><span class="su-msg" data-msg="licenza"></span></div>
             <div id="li-body"></div>
-            <p class="muted su-note">Il codice si controlla qui sul Raspberry, anche senza Internet. Navigazione, allarmi e pannello non si fermano mai per il codice: senza attivazione Navigate Core resta in dimostrazione, a codice scaduto si blocca solo il salvataggio del Setup.</p>
+            <p class="muted su-note">Il codice si controlla qui sul Raspberry, anche senza Internet. Navigazione, allarmi e pannello non si fermano mai per il codice: senza attivazione Navigate Core Major resta in dimostrazione, a codice scaduto si blocca solo il salvataggio del Setup.</p>
           </div>
 
           <!-- Account -->

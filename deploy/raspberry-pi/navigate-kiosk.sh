@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Avvia Chromium a schermo intero sull'interfaccia Navigate Core.
+# Avvia Chromium a schermo intero sull'interfaccia Navigate Core Major.
 # Se Chromium va in crash lo riapre; se lo chiudi tu (Alt+F4) resta chiuso e torni
-# al desktop. Per riaprirlo: menu > Navigate Core, oppure rilancia questo script.
+# al desktop. Per riaprirlo: menu > Navigate Core Major, oppure rilancia questo script.
 # "navigate-kiosk.sh stop" lo chiude da un altro terminale o via SSH.
 
 PORT="${NAVIGATE_PORT:-8080}"
@@ -27,7 +27,7 @@ rm -f "$STOP_FLAG"
 # Una sola istanza.
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/navigate-kiosk.lock"
 if ! flock -n 9; then
-  echo "Navigate Core è già in esecuzione." >&2
+  echo "Navigate Core Major è già in esecuzione." >&2
   exit 0
 fi
 

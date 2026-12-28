@@ -1,5 +1,5 @@
 [Unit]
-Description=Navigate Core - interfaccia web (fase 0)
+Description=Navigate Core Major - interfaccia web (fase 0)
 After=network.target
 
 [Service]

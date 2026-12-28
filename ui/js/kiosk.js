@@ -13,7 +13,7 @@ function ensureDialog() {
   dialog.innerHTML = `
     <div class="kd-box glass" role="dialog" aria-modal="true" aria-labelledby="kd-title">
       <h2 id="kd-title">Uscire al desktop?</h2>
-      <p id="kd-text">L'infotainment si chiude e torni al desktop del Raspberry. Per riaprirlo: menu &gt; Accessori &gt; Navigate Core, oppure riavvia.</p>
+      <p id="kd-text">L'infotainment si chiude e torni al desktop del Raspberry. Per riaprirlo: menu &gt; Accessori &gt; Navigate Core Major, oppure riavvia.</p>
       <div class="kd-btns">
         <button class="kd-cancel">Annulla</button>
         <button class="kd-ok">Esci al desktop</button>
@@ -37,7 +37,7 @@ function ensureDialog() {
 
 export function askExitToDesktop() {
   const d = ensureDialog();
-  d.querySelector('#kd-text').textContent = "L'infotainment si chiude e torni al desktop del Raspberry. Per riaprirlo: menu > Accessori > Navigate Core, oppure riavvia.";
+  d.querySelector('#kd-text').textContent = "L'infotainment si chiude e torni al desktop del Raspberry. Per riaprirlo: menu > Accessori > Navigate Core Major, oppure riavvia.";
   d.classList.add('open');
 }
 

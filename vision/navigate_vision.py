@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""navigate-vision: riconoscimento oggetti delle telecamere di Navigate Core con l'acceleratore Hailo.
+"""navigate-vision: riconoscimento oggetti delle telecamere di Navigate Core Major con l'acceleratore Hailo.
 
 Un servizio a parte dal core, così il core non dipende dal software dell'Hailo e il riconoscimento può girare
 anche su un'altra macchina. Parla solo con il core, in HTTP:

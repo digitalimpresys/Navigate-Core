@@ -1,5 +1,5 @@
 [Unit]
-Description=Navigate Core - schermo di bordo a schermo intero (senza desktop)
+Description=Navigate Core Major - schermo di bordo a schermo intero (senza desktop)
 # Modalità "produzione" (fase 7): niente desktop, solo Chromium dentro cage (un compositore
 # Wayland minimo) su tty1, appena il core è pronto. "Esci al desktop" avvia lightdm, che
 # ferma questo servizio (Conflicts). Si attiva e disattiva con navigate-kiosk-modo.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepara il pacchetto di aggiornamento di Navigate Core (core già compilato + interfaccia):
+# Prepara il pacchetto di aggiornamento di Navigate Core Major (core già compilato + interfaccia):
 #   navigate-core-arm64.tar.gz  e  navigate-core-arm64.tar.gz.sha256
 # Lo usa GitHub (CI) per le versioni da scaricare; sul Pi lo installa navigate-aggiorna.sh.
 # Uso:  pacchetto.sh <binario navigate-core> <cartella di uscita>

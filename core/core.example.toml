@@ -1,4 +1,4 @@
-# Navigate Core — configurazione del server di bordo.
+# Navigate Core Major — configurazione del server di bordo.
 # Sul Raspberry Pi si trova in /etc/navigate/core.toml.
 # Dopo una modifica:   sudo systemctl restart navigate-core
 

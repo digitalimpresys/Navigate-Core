@@ -1,11 +1,11 @@
-# Modem Heltec per Navigate Core
+# Modem Heltec per Navigate Core Major
 
 Firmware per **Heltec WiFi LoRa 32 V4** (ESP32-S3 + SX1262, GPS L76K) e **V2** (ESP32 + SX1276), collegata
-via USB al Raspberry Pi. La scheda fa da radio per Navigate Core: riceve ogni pacchetto LoRa sul canale delle
+via USB al Raspberry Pi. La scheda fa da radio per Navigate Core Major: riceve ogni pacchetto LoRa sul canale delle
 barche (869,525 MHz, SF9, BW 125 kHz, sync 0x4E, compatibile con i nodi NavPlotter) e trasmette i byte che le
 manda il core. Mesh, chat, allarme di collisione e interfaccia girano nel core (`core/src/lora`).
 
-Origine: il modem di NavPlotter Linux (versione 0.3.2), ora mantenuto qui. Navigate Core non dipende da
+Origine: il modem di NavPlotter Linux (versione 0.3.2), ora mantenuto qui. Navigate Core Major non dipende da
 NavPlotter.
 
 ## Seriale verso il Raspberry

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Navigate Core — installazione su Raspberry Pi OS (Bookworm, con desktop).
+# Navigate Core Major — installazione su Raspberry Pi OS (Bookworm, con desktop).
 #
 # Cosa fa:
 #   1. copia l'interfaccia in /opt/navigate-core/ui
@@ -260,7 +260,7 @@ DESKTOP_TMP="$(mktemp)"
 cat > "$DESKTOP_TMP" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Navigate Core
+Name=Navigate Core Major
 Comment=Apre l'infotainment di bordo a schermo intero
 Exec=$LAUNCH
 Icon=$PREFIX/ui/img/icona-512.png
@@ -269,7 +269,7 @@ Terminal=false
 DESKTOP
 sudo install -o "$KIOSK_USER" -g "$(id -gn "$KIOSK_USER")" -m 644 "$DESKTOP_TMP" "$APPS/navigate-core.desktop"
 rm -f "$DESKTOP_TMP"
-[ -s "$APPS/navigate-core.desktop" ] && echo "Voce di menu creata: Navigate Core (Accessori)"
+[ -s "$APPS/navigate-core.desktop" ] && echo "Voce di menu creata: Navigate Core Major (Accessori)"
 
 # --- Controllo finale -----------------------------------------------------
 say "Controllo del server"
@@ -297,6 +297,6 @@ Fatto. Al prossimo riavvio il Raspberry andrà direttamente sull'infotainment:
 
 Per uscire dalla modalità kiosk:   Impostazioni > Esci al desktop, oppure tieni premuto
                                    il logo Navigate in alto a sinistra (o Alt+F4)
-Per riaprirla:                     menu > Navigate Core
+Per riaprirla:                     menu > Navigate Core Major
 Per togliere l'avvio automatico:   ./deploy/raspberry-pi/uninstall.sh
 MSG
