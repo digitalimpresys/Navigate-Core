@@ -24,6 +24,7 @@ mod grib;
 mod hardware;
 mod imu;
 mod imupair;
+mod n2kbridge;
 mod io;
 mod licenza;
 mod logbook;
@@ -312,6 +313,7 @@ async fn main() {
         .merge(copia::router())
         .merge(sysinfo::router())
         .merge(imupair::router())
+        .merge(n2kbridge::router())
         .merge(onboard::router(onboard_app));
 
     let listener = match tokio::net::TcpListener::bind(&cfg.server.listen).await {

@@ -19,12 +19,15 @@ USB a 115200 baud, righe di testo terminate da `\n`, pacchetti in esadecimale.
 | modem → core | `TXOK` / `TXERR <motivo>` / `BUSY` / `DUTY` | esito di una trasmissione |
 | modem → core | `GPS <frase NMEA>` | solo V4: frasi RMC e GGA del modulo GPS |
 | modem → core | `IMU <frase NMEA>` | frasi del giroscopio Esp-Now ricevute in ESP-NOW (HDM, XDR, ROT, PNVIMU) |
+| modem → core | `N2K <frase NMEA>` | strumenti e navi AIS dal ponte NMEA 2000, ricevuti in ESP-NOW (dalla 0.6.0) |
 | modem → core | `# <testo>` | diagnostica, da ignorare |
 | core → modem | `TX <esadecimale>` | trasmetti questi byte (1–255) |
 | core → modem | `INFO` | ripeti `READY` |
 | core → modem | `DUTY?` | tempo di trasmissione usato nell'ultima ora |
 | core → modem | `IMU?` | `# imu on <MAC giroscopio\|none> <frasi> <perse> <scartate> <altri trasmettitori>` |
 | core → modem | `IMU PAIR` / `IMU MAC aa:bb:cc:dd:ee:ff` | dimentica il giroscopio agganciato / aggancia quello |
+| core → modem | `N2K?` | `# n2k on\|off <MAC ponte\|none> <frasi> <perse> <scartate> <altri ponti>` (dalla 0.6.0) |
+| core → modem | `N2K PAIR` / `N2K MAC aa:bb:cc:dd:ee:ff` | dimentica il ponte agganciato / aggancia quello |
 | core → modem | `LINK?` | `# link on\|off <MAC 8DI8DO\|none> <mandati> <ripetuti> <persi> <ricevuti> <rotti>` (dalla 0.4.0) |
 | core → modem | `LINK PAIR` / `LINK MAC aa:bb:cc:dd:ee:ff` | dimentica la 8DI8DO agganciata / aggancia quella |
 | core → modem | `NET?` | `# net on\|off <rete\|none> <IP> <rssi> <mandati> <ricevuti>` (dalla 0.5.0) |
@@ -42,6 +45,20 @@ usa per prua magnetica, beccheggio, rollio e accostata.
 Il modem accetta **un solo giroscopio**: al primo avvio si aggancia al primo trasmettitore che manda `$PNVIMU`
 e ne salva il MAC (`# imu paired with gyro <MAC>`). Da allora ignora gli altri dispositivi ESP-NOW. Per
 cambiare giroscopio: `IMU PAIR` oppure `IMU MAC <MAC>`.
+
+## Ponte NMEA 2000 (dalla 0.6.0)
+
+Senza la 8DI8DO gli strumenti della barca arrivano dal **ponte NMEA 2000** (repository Esp-Now,
+`ponte-nmea2000`: ESP32 + SN65HVD230, solo ascolto). Il ponte manda in ESP-NOW, canale 1, profondità, velocità
+sull'acqua, vento, temperature, pressione, batteria, prua e navi AIS come frasi NMEA 0183; il modem le passa al
+core come righe `N2K <frase>`. Fino alla 0.5.0 le scartava.
+
+- **Aggancio** a un solo ponte: il primo che manda `$PNVN2K` viene salvato (`# n2k paired with bridge <MAC>`),
+  così i dati di una barca vicina non finiscono sugli schermi. Per cambiarlo: `N2K PAIR` o `N2K MAC`, o il
+  tasto in Setup → Configurazione → NMEA 2000.
+- Il ponte manda la prua con le stesse frasi del giroscopio: il modem lo riconosce da `$PNVN2K` e non lo
+  aggancia come giroscopio (prima di agganciarne uno ascolta per 2,5 secondi). Giroscopio e ponte possono
+  stare accesi insieme: nel core la prua del giroscopio passa davanti.
 
 ## Senza fili, tramite la 8DI8DO (dalla 0.4.0)
 

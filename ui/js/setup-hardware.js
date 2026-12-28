@@ -151,10 +151,18 @@ export function initHardware(io) {
     if (b.connected) return ['good', 'funziona'];
     return ['bad', 'non risponde'];
   }
+  // Da dove arriva l'NMEA 2000: la scelta salvata, altrimenti la scheda che c'è a bordo.
+  const n2kSource = () => (['board8', 'heltec'].includes(hw.n2k.source) ? hw.n2k.source : !on('board8') && on('heltec') ? 'heltec' : 'board8');
   function n2kState() {
     if (!on('n2k')) return ['off', 'non c\'è'];
-    if (!on('board8')) return ['bad', 'serve la 8DI8DO'];
     const a = st?.n2k?.lastAgeMs;
+    if (n2kSource() === 'heltec') {
+      if (!on('heltec')) return ['bad', 'serve la Heltec'];
+      const b = st?.n2k?.bridge;
+      if (b?.supported === false) return ['bad', 'aggiorna il firmware della Heltec'];
+      if (b?.lastAgeMs == null || b.lastAgeMs > 10000) return ['warn', 'il ponte ESP32 non si sente'];
+      if (!b.rate) return ['warn', 'ponte acceso, nessun dato dalla rete'];
+    } else if (!on('board8')) return ['bad', 'serve la 8DI8DO'];
     if (a != null && a < 10000) return ['good', 'riceve dati'];
     return ['warn', 'nessun dato dalla rete'];
   }
@@ -318,10 +326,15 @@ export function initHardware(io) {
   }
 
   function n2kBody() {
+    const heltec = n2kSource() === 'heltec';
     return `<div class="hw-row">
-        <div class="su-field"><span>Arriva al Raspberry</span><div class="hw-seg"><button class="on">Dalla 8DI8DO (cavo di rete)</button></div></div>
+        <div class="su-field"><span>Arriva al Raspberry</span><div class="hw-seg">
+          <button class="${heltec ? '' : 'on'}" data-n2k-source="board8">Dalla 8DI8DO (cavo di rete)</button><button class="${heltec ? 'on' : ''}" data-n2k-source="heltec">Dalla Heltec V4 (USB)</button></div></div>
       </div>
-      <p class="muted-s">La 8DI8DO si collega alla rete NMEA 2000 della barca con il suo ingresso CAN (solo lettura: Navigate non scrive mai sulla rete) e passa i messaggi al Raspberry sul cavo di rete. Arrivano vento, profondità, velocità, motore e quello che gli strumenti mettono in rete.</p>`;
+      ${heltec ? `<p class="muted-s">Un ponte ESP32 con modulo CAN si collega alla rete NMEA 2000 della barca (solo lettura: Navigate non scrive mai sulla rete) e manda i dati senza fili alla Heltec, che li passa al Raspberry sul cavo USB. Arrivano vento, profondità, velocità, temperature, prua, batteria e navi AIS. I dati del motore no: per quelli serve la 8DI8DO.</p>
+      <div data-detail="n2k"></div>
+      <div class="hw-row"><button class="set-btn" id="hw-n2k-pair">Associa un altro ponte</button><span class="muted-s" id="hw-n2k-msg"></span></div>`
+    : `<p class="muted-s">La 8DI8DO si collega alla rete NMEA 2000 della barca con il suo ingresso CAN (solo lettura: Navigate non scrive mai sulla rete) e passa i messaggi al Raspberry sul cavo di rete. Arrivano vento, profondità, velocità, motore e quello che gli strumenti mettono in rete.</p>`}`;
   }
 
   function powerBody() {
@@ -441,6 +454,13 @@ export function initHardware(io) {
     }
     const gy = st?.gyro, gyd = root.querySelector('[data-detail="gyro"]');
     if (gyd) gyd.innerHTML = gy?.info ? `<p class="muted-s">${esc(gy.info)}</p>` : gy?.enabled && gy.error ? `<p class="muted-s">${esc(gy.error)}</p>` : '';
+    const br = st?.n2k?.bridge, bd = root.querySelector('[data-detail="n2k"]');
+    if (bd) {
+      bd.innerHTML = !br ? ''
+        : br.supported === false ? `<p class="su-hint">La Heltec ha il firmware <span>${esc(br.firmware)}</span>: per l'NMEA 2000 serve il 0.6.0 o successivo.</p>`
+          : br.mac ? `<p class="muted-s"><span>Ponte associato</span>: <b>${esc(br.mac)}</b>${br.lastAgeMs != null && br.lastAgeMs < 10000 ? ` · <b>${esc(br.rate)}</b> <span>messaggi al secondo dalla rete</span>` : ''}</p>`
+            : br.supported ? '<p class="muted-s">Nessun ponte ancora associato: il primo che la Heltec sente si associa da solo.</p>' : '';
+    }
     const h = st?.heltec, hd = root.querySelector('[data-detail="heltec"]');
     if (hd) hd.innerHTML = h?.info ? `<p class="muted-s">${esc(h.info)}</p>` : h?.error && h.enabled ? `<p class="muted-s">${esc(h.error)}</p>` : '';
   }
@@ -458,6 +478,14 @@ export function initHardware(io) {
     root.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => { location.hash = b.dataset.goto; }));
     root.querySelectorAll('[data-ports]').forEach((b) => b.addEventListener('click', async () => { await poll(true); render(); }));
         root.querySelectorAll('[data-gyro-kind]').forEach((b) => b.addEventListener('click', () => { hw.gyro.kind = b.dataset.gyroKind; io.set(hw); render(); io.save(); }));
+    root.querySelectorAll('[data-n2k-source]').forEach((b) => b.addEventListener('click', () => { hw.n2k.source = b.dataset.n2kSource; io.set(hw); render(); io.save(); }));
+    root.querySelector('#hw-n2k-pair')?.addEventListener('click', async () => {
+      const msg = root.querySelector('#hw-n2k-msg');
+      let r = null;
+      try { r = await io.api('POST', '/api/v1/hardware/n2k-bridge', { action: 'pair' }); } catch { /* sotto */ }
+      msg.textContent = r?.ok ? 'Fatto: ora si associa il primo ponte che la Heltec sente.' : r?.json?.error || 'Il core non risponde';
+      poll(false);
+    });
     root.querySelector('#hw-os')?.addEventListener('change', (e) => { hw.computer.os = e.target.value; touch(); render(); });
     root.querySelector('#hw-copy')?.addEventListener('click', async (e) => {
       try { await navigator.clipboard.writeText(st?.computer?.code || ''); e.target.textContent = 'Copiato'; } catch { e.target.textContent = 'Non copiato'; }

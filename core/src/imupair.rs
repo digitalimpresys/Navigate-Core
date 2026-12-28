@@ -267,21 +267,30 @@ fn linked() -> bool {
     CMD.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
-fn send(cmd: &str) -> bool {
+pub(crate) fn send(cmd: &str) -> bool {
     CMD.lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .is_some_and(|t| t.send(format!("{cmd}\n")).is_ok())
 }
 
+/// Versione del firmware della Heltec collegata (dal READY).
+pub(crate) fn modem_version() -> Option<String> {
+    st().version.clone()
+}
+
 fn version_ok(v: &str) -> bool {
+    version_at_least(v, MIN_VERSION)
+}
+
+pub(crate) fn version_at_least(v: &str, min: (u32, u32, u32)) -> bool {
     let mut p = v.split('.').map(|x| x.parse::<u32>().unwrap_or(0));
     let t = (
         p.next().unwrap_or(0),
         p.next().unwrap_or(0),
         p.next().unwrap_or(0),
     );
-    t >= MIN_VERSION
+    t >= min
 }
 
 /// `READY <versione> <id> ...` della Heltec (avvio o riavvio della scheda).

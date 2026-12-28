@@ -11,6 +11,9 @@
 // manda una frase $PNVIMU valida e ne salva il MAC (memoria NVS, resta dopo lo spegnimento). Da allora gli
 // altri trasmettitori ESP-NOW vengono ignorati. "IMU PAIR" dimentica il giroscopio e aspetta il prossimo,
 // "IMU MAC aa:bb:cc:dd:ee:ff" lo imposta a mano. Passano solo le frasi HDM, XDR, ROT e PNVIMU.
+// Anche il ponte NMEA 2000 manda $PNVIMU (la prua della rete, con le frasi del giroscopio), ma non è un
+// giroscopio: si riconosce dalla frase $PNVN2K, una al secondo (modem_n2k.h). Per questo prima di agganciarsi
+// il modem ascolta il candidato per 2,5 secondi, e se scopre di essersi agganciato a un ponte lo dimentica.
 // Scritto per il core Arduino 2.x (ESP-IDF 4.4), come nav_imu.h del nodo Heltec.
 #pragma once
 #include <Arduino.h>
@@ -22,6 +25,7 @@
 #define IMU_CHANNEL 1
 #define IMU_QUEUE 16          // frasi in attesa di andare sulla seriale
 #define IMU_LINE 100
+#define IMU_SURE_MS 2500      // ascolto prima dell'aggancio: un ponte dice chi è ogni secondo
 
 static char imuQueue[IMU_QUEUE][IMU_LINE];
 static volatile uint8_t imuHead = 0, imuTail = 0;
@@ -31,6 +35,9 @@ static bool imuOk = false;
 static uint8_t imuMac[6];             // il giroscopio agganciato
 static volatile bool imuPaired = false, imuSaveMac = false;
 static volatile uint32_t imuForeign = 0;   // pacchetti di altri trasmettitori, ignorati
+static uint8_t imuCand[6], imuBridge[6];   // candidato giroscopio; ultimo ponte NMEA 2000 riconosciuto
+static volatile uint32_t imuCandSince = 0, imuCandLast = 0;   // 0 = nessun candidato
+static volatile bool imuBridgeSeen = false, imuForget = false;
 
 // Solo le frasi del giroscopio: HDM, XDR, ROT (qualsiasi talker) e $PNVIMU
 static bool imuWanted(const char* s) {
@@ -50,14 +57,40 @@ static bool imuParseMac(const String& text, uint8_t* m) {
   return true;
 }
 
-// Checksum NMEA: XOR di tutto quello che sta tra '$' e '*'
+// Checksum NMEA: XOR di tutto quello che sta tra '$' (o '!', le frasi AIS) e '*'
 static bool imuChecksumOk(const char* s) {
-  if(*s != '$') return false;
+  if(*s != '$' && *s != '!') return false;
   uint8_t ck = 0;
   const char* p = s + 1;
   while(*p && *p != '*') ck ^= (uint8_t)*p++;
   if(*p != '*' || !isxdigit((unsigned char)p[1]) || !isxdigit((unsigned char)p[2])) return false;
   return (uint8_t)strtoul(p + 1, nullptr, 16) == ck;
+}
+
+// Quel trasmettitore è un ponte NMEA 2000: mai come giroscopio, neanche se era già agganciato (firmware
+// fino alla 0.5.0, che non lo distingueva)
+static void imuNotGyro(const uint8_t* mac) {
+  memcpy(imuBridge, mac, 6);
+  imuBridgeSeen = true;
+  if(imuCandSince && memcmp(mac, imuCand, 6) == 0) imuCandSince = 0;
+  if(imuPaired && memcmp(mac, imuMac, 6) == 0) { imuPaired = false; imuSaveMac = false; imuForget = true; }
+}
+
+// Senza giroscopio agganciato: vero quando questo trasmettitore manda $PNVIMU da IMU_SURE_MS e non è un ponte
+static bool imuCandidate(const uint8_t* mac) {
+  if(imuBridgeSeen && memcmp(mac, imuBridge, 6) == 0) return false;
+  uint32_t now = millis();
+  if(!now) now = 1;
+  if(!imuCandSince || now - imuCandLast > 2000) {
+    memcpy(imuCand, mac, 6);
+    imuCandSince = imuCandLast = now;
+    return false;
+  }
+  if(memcmp(mac, imuCand, 6) != 0) return false;
+  imuCandLast = now;
+  if(now - imuCandSince < IMU_SURE_MS) return false;
+  imuCandSince = 0;
+  return true;
 }
 
 // Chiamata dal task del WiFi per ogni pacchetto ESP-NOW: le frasi buone vanno in coda
@@ -73,7 +106,7 @@ static void imuOnRecv(const uint8_t* mac, const uint8_t* data, int len) {
     if(strlen(line) >= IMU_LINE || !imuChecksumOk(line) || !imuWanted(line)) { imuBad++; continue; }
     if(!imuPaired) {
       // Non ancora agganciato: solo un giroscopio manda $PNVIMU, il suo MAC diventa quello buono
-      if(strncmp(line, "$PNVIMU,", 8) != 0) continue;
+      if(strncmp(line, "$PNVIMU,", 8) != 0 || !imuCandidate(mac)) continue;
       memcpy(imuMac, mac, 6);
       imuPaired = true;
       imuSaveMac = true;
@@ -126,6 +159,11 @@ static void imuStore(bool keep) {
 
 // Da loop(): una frase per volta, ognuna in una riga intera
 static void imuLoop() {
+  if(imuForget) {
+    imuForget = false;
+    if(!imuPaired) imuStore(false);
+    hostWrite("# imu waiting for a gyro\n");
+  }
   if(imuSaveMac) {
     imuSaveMac = false;
     imuStore(true);
