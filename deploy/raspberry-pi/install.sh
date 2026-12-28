@@ -169,6 +169,14 @@ if systemctl is-enabled -q navigate-kiosk.service 2>/dev/null; then
   sudo systemctl daemon-reload
 fi
 
+# Porta USB della Heltec V4 al gruppo dialout (su OpenPlotter è di plugdev e il core non può aprirla).
+# Vale subito anche per una scheda già collegata.
+sudo install -D -m 644 "$HERE/99-navigate-heltec.rules" /etc/udev/rules.d/99-navigate-heltec.rules
+if command -v udevadm >/dev/null; then
+  { sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=tty; } \
+    || echo "Regola USB della Heltec non applicata adesso: varrà dal prossimo riavvio." >&2
+fi
+
 SUPP_GROUPS="dialout"
 getent group bluetooth >/dev/null && SUPP_GROUPS="dialout bluetooth"
 sed -e "s/@PORT@/$PORT/g" -e "s/@GROUPS@/$SUPP_GROUPS/g" "$HERE/$SERVICE.service" | sudo tee "/etc/systemd/system/$SERVICE.service" >/dev/null

@@ -1,0 +1,4 @@
+# Navigate Core: porta USB dell'ESP32-S3 (Heltec V4) al gruppo dialout, quello del servizio navigate-core.
+# Su OpenPlotter la porta va al gruppo plugdev e il core riceve "Permission denied".
+# ":=" impedisce alle regole successive di cambiare di nuovo gruppo e permessi.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", GROUP:="dialout", MODE:="0660"

@@ -98,6 +98,8 @@ Se la V4 non si fa programmare, tieni premuto **BOOT** (PRG) mentre la colleghi.
   trasmettere senza antenna.
 - Sul Raspberry compare come `/dev/ttyACM0` (`/dev/serial/by-id/usb-Espressif...`); il core la trova da solo
   con `device = "auto"`.
+- "Permission denied" sulla porta: il sistema l'ha data a un gruppo diverso da `dialout` (OpenPlotter: `plugdev`).
+  `install.sh` mette la regola udev `99-navigate-heltec.rules`; su un'installazione di prima basta rilanciarlo.
 - Aprire la porta può riavviare la V4: il core manda `INFO` e aspetta `READY`.
 - Il core Arduino 2.0.14 ha un difetto nella USB dell'ESP32-S3: un comando arrivato durante un riavvio poteva
   bloccare per sempre la ricezione (la scheda mandava dati ma non accettava più `INFO` né `TX`). Dalla 0.3.2 il
