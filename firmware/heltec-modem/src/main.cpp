@@ -11,6 +11,8 @@
 //                 GPS <NMEA sentence>                      V4 with its GPS module: the RMC and GGA sentences
 //                 IMU <NMEA sentence>                      the Giroscopio Esp-Now heard over ESP-NOW (channel 1):
 //                                                          HDM, XDR (pitch, roll), ROT and PNVIMU, as they come
+//                 N2K <NMEA sentence>                      an NMEA 2000 bridge heard over ESP-NOW: instruments and
+//                                                          AIS ships (include/modem_n2k.h)
 //                 # <text>                                 diagnostics, to be ignored
 //   Pi -> modem   TX <hex>                                 transmit these bytes (1-255)
 //                 INFO                                     say READY again
@@ -18,6 +20,7 @@
 //                 IMU?                                     "# imu on|off <gyro MAC|none> <sentences> <dropped> <bad> <foreign>"
 //                 IMU PAIR                                 forget the gyro, lock on to the next one sending $PNVIMU
 //                 IMU MAC aa:bb:cc:dd:ee:ff                lock on to that gyro (kept in flash)
+//                 N2K? | N2K PAIR | N2K MAC <mac>           the NMEA 2000 bridge (include/modem_n2k.h)
 //                 LINK? | LINK PAIR | LINK MAC <mac>        the ESP-NOW link to an 8DI8DO (include/modem_link.h)
 //                 NET? | NET SSID <name> | NET PASS <pw> | NET OFF   WiFi to a Navigate P4 (include/modem_net.h)
 //
@@ -32,7 +35,7 @@
 #include "hal/usb_serial_jtag_ll.h"
 #endif
 
-#define FIRMWARE_VERSION "0.5.0"
+#define FIRMWARE_VERSION "0.6.0"
 
 #ifdef BOARD_HELTEC_V4
 // ---- Heltec WiFi LoRa 32 V4 pins (ESP32-S3, SX1262 with a power amplifier, L76K GPS module) ----
@@ -141,14 +144,16 @@ void hostPrintf(const char* fmt, ...) {
   hostWrite(buf);
 }
 
-// One ESP-NOW receive callback for both: link frames from the 8DI8DO, NMEA sentences from the gyro
+// One ESP-NOW receive callback for all: link frames from the 8DI8DO, NMEA sentences from the NMEA 2000 bridge
+// and from the gyro
 static void espNowRecv(const uint8_t* mac, const uint8_t* data, int len);
 #include "modem_imu.h"
+#include "modem_n2k.h"
 #include "modem_link.h"
 #include "modem_net.h"
 static void espNowRecv(const uint8_t* mac, const uint8_t* data, int len) {
   if(nclIsFrame(data, len)) linkOnFrame(mac, data, len);
-  else imuOnRecv(mac, data, len);
+  else if(!n2kOnRecv(mac, data, len)) imuOnRecv(mac, data, len);
 }
 
 void printReady() {
@@ -199,6 +204,8 @@ void handleLine(String line) {
   else if(line == "DUTY?") hostPrintf("# duty %lu %lu\n", (unsigned long)dutyUsed(), DUTY_LIMIT_MS);
   else if(line == "IMU?") imuStatus();
   else if(line.startsWith("IMU ")) imuCommand(line.substring(4));
+  else if(line == "N2K?") n2kStatus();
+  else if(line.startsWith("N2K ")) n2kCommand(line.substring(4));
   else if(line == "LINK?") linkStatus();
   else if(line.startsWith("LINK ")) linkCommand(line.substring(5));
   else if(line == "NET?") netStatus();
@@ -418,6 +425,7 @@ void setup() {
   uint64_t mac = ESP.getEfuseMac();
   myId = (uint32_t)(mac >> 16) ^ (uint32_t)mac;
   initRadio();
+  n2kBegin();
   imuBegin();
   if(imuOk) { linkBegin(); netBegin(); }
   printReady();
@@ -430,6 +438,7 @@ void loop() {
   handleGps();
 #endif
   imuLoop();
+  n2kLoop();
   if(imuOk) { linkLoop(); netLoop(); }
   if(ledOff && (long)(millis() - ledOff) >= 0) { digitalWrite(PIN_LED, LOW); ledOff = 0; }
 }

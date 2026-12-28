@@ -438,6 +438,19 @@ pub fn n2k_allowed() -> bool {
     crate::setup::section("hardware")["n2k"]["enabled"].as_bool() != Some(false)
 }
 
+/// Da dove si prende l'NMEA 2000: "board8" (8DI8DO o HAT CAN, via cavo) o "heltec" (ponte ESP32
+/// via ESP-NOW). Senza una scelta nel Setup valgono tutti e due.
+pub fn n2k_from(source: &str) -> bool {
+    n2k_picked(&crate::setup::section("hardware"), source)
+}
+
+fn n2k_picked(hw: &Value, source: &str) -> bool {
+    match hw["n2k"]["source"].as_str() {
+        Some(s @ ("board8" | "heltec")) => s == source,
+        _ => true,
+    }
+}
+
 // ---------- Batterie, telecamere, riconoscimento: si usano salvo un "No" nel Setup ----------
 
 fn allowed(key: &str) -> bool {
@@ -818,6 +831,7 @@ async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
     let n2k_last = N2K_LAST.load(std::sync::atomic::Ordering::Relaxed);
     let n2k = json!({
         "allowed": n2k_allowed(),
+        "bridge": crate::n2kbridge::status(),
         "lastAgeMs": (n2k_last > 0).then(|| crate::bus::now_ms().saturating_sub(n2k_last)),
     });
     let mut out = json!({
@@ -919,6 +933,19 @@ pub fn router() -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn n2k_source_choice() {
+        for (hw, board8, heltec) in [
+            (json!(null), true, true),
+            (json!({ "n2k": { "enabled": true } }), true, true),
+            (json!({ "n2k": { "source": "board8" } }), true, false),
+            (json!({ "n2k": { "source": "heltec" } }), false, true),
+        ] {
+            assert_eq!(n2k_picked(&hw, "board8"), board8, "{hw}");
+            assert_eq!(n2k_picked(&hw, "heltec"), heltec, "{hw}");
+        }
+    }
 
     fn with_sum(body: &str) -> String {
         let s = body.bytes().fold(0u8, |a, b| a ^ b);

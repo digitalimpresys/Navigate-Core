@@ -166,6 +166,10 @@ impl Input {
                 return;
             }
             self.parse_and_publish(nmea.as_bytes(), true);
+        } else if let Some(nmea) = text.strip_prefix("N2K ") {
+            self.bridge_line(nmea);
+        } else if text.starts_with("# n2k ") {
+            crate::n2kbridge::on_line(text);
         } else if text.starts_with("# imu ") {
             if !cfg!(test) {
                 crate::imupair::on_line(text);
@@ -176,6 +180,7 @@ impl Input {
             // (nei test lo stato del giroscopio è dei test suoi)
             if !cfg!(test) {
                 crate::imupair::on_ready(text);
+                crate::n2kbridge::on_ready(text);
             }
             if let Some((node, link)) = lora {
                 let id = text
@@ -246,6 +251,44 @@ impl Input {
     /// Gestisce una riga NMEA ricevuta: parsing e pubblicazione sul bus.
     pub fn line(&self, raw: &[u8]) {
         self.parse_and_publish(raw, false);
+    }
+
+    /// Frase del ponte NMEA 2000 passata dalla Heltec (n2kbridge.rs): strumenti e navi AIS.
+    fn bridge_line(&self, nmea: &str) {
+        self.count_only();
+        // Il segnale del ponte non è un dato: dice solo che il ponte è acceso.
+        if crate::n2kbridge::on_hello(nmea) || !crate::hardware::n2k_from("heltec") {
+            return;
+        }
+        crate::hardware::n2k_seen();
+        if self.demo_muted() || !crate::hardware::n2k_allowed() {
+            return;
+        }
+        if nmea.starts_with('!') {
+            if crate::hardware::ais_allowed() {
+                crate::ais::feed_0183(nmea);
+            }
+            return;
+        }
+        match nmea0183::parse(nmea) {
+            // Il ponte manda anche la frase di taratura del giroscopio, ma non è un giroscopio.
+            Ok(mut updates) => {
+                updates.retain(|(p, _)| *p != "sys.imu.calibration");
+                if !updates.is_empty() {
+                    let source = Source::new(
+                        crate::n2kbridge::SOURCE_NAME,
+                        self.source.priority.saturating_add(1),
+                    );
+                    self.bus.publish(&source, updates);
+                }
+            }
+            Err(nmea0183::Error::Unsupported) => {
+                self.stats.unsupported.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(_) => {
+                self.stats.errors.fetch_add(1, Ordering::Relaxed);
+            }
+        }
     }
 
     /// Riga del giroscopio via cavo (ESP32-S3-ETH, `firmware/gyro-eth`): le stesse frasi del
@@ -407,6 +450,11 @@ impl Input {
 
     /// Messaggio NMEA 2000 completo: decodifica e pubblicazione sul bus.
     pub fn n2k_message(&self, pgn: u32, data: &[u8]) {
+        // Setup → Configurazione → NMEA 2000: scelto il ponte attraverso la Heltec.
+        if !crate::hardware::n2k_from("board8") {
+            self.count_only();
+            return;
+        }
         crate::hardware::n2k_seen();
         if self.demo_muted() {
             self.count_only();
@@ -1173,6 +1221,65 @@ mod tests {
             bus.snapshot(|p| p == "nav.position")
                 .contains_key("nav.position")
         );
+    }
+
+    #[test]
+    fn n2k_bridge_lines() {
+        // Le frasi come le compone il ponte (ponte_n2k.ino), con il checksum
+        fn n2k(body: &str) -> Vec<u8> {
+            let ck = body.bytes().fold(0u8, |a, b| a ^ b);
+            format!("N2K ${body}*{ck:02X}").into_bytes()
+        }
+        let bus = Arc::new(Bus::new(Default::default()));
+        let input = Input::new(bus.clone(), Source::new("heltec", 6), "modem".into());
+        for l in [
+            "IIDPT,12.3,0.4",
+            "IIVHW,,T,,M,5.2,N,9.6,K",
+            "IIMWV,42.0,R,14.2,N,A",
+            "IIMWV,61.0,T,10.1,N,A",
+            "IIMWD,301.0,T,,M,10.1,N,5.2,M",
+            "IIMTW,17.5,C",
+            "IIXDR,C,21.0,C,AIRTEMP,P,1.0132,B,BARO,U,12.60,V,BATTERY",
+            "HCHDM,231.4,M",
+            "PNVN2K,123,45",
+            "PNVIMU,7,3",
+        ] {
+            input.modem_line(&n2k(l));
+        }
+        let v = input.view();
+        assert_eq!((v.errors, v.unsupported), (0, 0));
+        let all = bus.snapshot(|_| true);
+        let num = |p: &str| all.get(p).and_then(|v| v["value"].as_f64().or(v.as_f64()));
+        for (path, want) in [
+            ("nav.depthBelowTransducer", 12.3),
+            ("nav.depthTransducerOffset", 0.4),
+            ("nav.stw", 5.2 * 1852.0 / 3600.0),
+            ("wind.awa", 42f64.to_radians()),
+            ("wind.twa", 61f64.to_radians()),
+            ("env.waterTemp", 17.5),
+            ("env.airTemp", 21.0),
+            ("env.pressure", 101_320.0),
+            ("elec.battery.house.voltage", 12.6),
+            ("nav.headingMagnetic", 231.4f64.to_radians()),
+        ] {
+            let got = num(path).unwrap_or_else(|| panic!("manca {path}: {all:?}"));
+            assert!((got - want).abs() < 1e-6, "{path}: {got}");
+        }
+        assert!(!all.contains_key("sys.imu.calibration"));
+
+        // Il giroscopio (sorgente della Heltec) passa davanti alla prua del ponte, e ci resta
+        bus.publish(
+            &input.source,
+            [("nav.headingMagnetic", serde_json::json!(1.0))],
+        );
+        input.modem_line(&n2k("HCHDM,90.0,M"));
+        let h = bus.snapshot(|p| p == "nav.headingMagnetic");
+        let h = &h["nav.headingMagnetic"];
+        assert_eq!(h["value"].as_f64().or(h.as_f64()), Some(1.0));
+
+        // Checksum sbagliato: conta come errore
+        input.modem_line(b"N2K $IIMTW,17.5,C*00");
+        assert_eq!(input.view().errors, 1);
     }
 
     #[test]

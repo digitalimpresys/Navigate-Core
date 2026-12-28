@@ -257,6 +257,10 @@ pub fn parse(line: &str) -> Result<Updates, Error> {
                     }
                     ("P", "B") => out.push(("env.pressure", json!(v * 1e5))),
                     ("P", "P") => out.push(("env.pressure", json!(v))),
+                    // batteria servizi, come la manda il ponte NMEA 2000
+                    ("U", "V") if name == "BATTERY" => {
+                        out.push(("elec.battery.house.voltage", json!(v)))
+                    }
                     ("C", "C") if name.contains("AIR") || name.contains("ENV_OUTAIR") => {
                         out.push(("env.airTemp", json!(v)))
                     }
