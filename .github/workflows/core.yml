@@ -13,6 +13,12 @@ on:
     paths: ["core/**", "ui/**", "vision/**", "deploy/raspberry-pi/**", "deploy/fabbrica/**", ".github/workflows/core.yml"]
   workflow_dispatch:
 
+# Un solo giro per ramo: con più unioni ravvicinate un giro vecchio finiva per ultimo e
+# pubblicava la sua versione sopra quella nuova. Ora il giro nuovo ferma quello vecchio.
+concurrency:
+  group: core-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   arm64:
     runs-on: ubuntu-24.04-arm
