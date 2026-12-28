@@ -60,6 +60,8 @@ async fn info(State(app): State<App>) -> Json<Value> {
         "routeSim": crate::routesim::active(),
         // Tipo di barca scelto in Setup → Barca: per ora cambia solo il disegno (vela o motore).
         "boatKind": if crate::setup::section("boat")["kind"].as_str() == Some("motor") { "motor" } else { "sail" },
+        // Voci del menu in basso da mostrare: solo ciò che c'è a bordo.
+        "menu": crate::menu::view(&app.bus),
         "sources": app
             .inputs
             .iter()

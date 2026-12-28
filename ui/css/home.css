@@ -97,6 +97,8 @@
   text-decoration: none;
   box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 40%, transparent);
 }
+.enter[hidden] { display: none; }
+.enter-row:has(> .enter[hidden]) { grid-template-columns: 1fr; }
 [data-theme="red"] .enter { color: #000; }
 .enter.enter-2 { background: var(--panel); color: var(--text); border: 1px solid var(--line); box-shadow: var(--shadow); }
 .lp-note a { color: var(--accent); }

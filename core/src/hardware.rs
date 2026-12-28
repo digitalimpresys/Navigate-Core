@@ -464,6 +464,30 @@ pub fn pilot_allowed() -> bool {
     allowed("pilot")
 }
 
+/// Il giroscopio via cavo è scelto e acceso.
+pub fn gyro_eth_enabled() -> bool {
+    gyro_eth_now().enabled
+}
+
+/// Almeno una scheda di uscite (8DI8DO o Modbus 16 relè) è accesa.
+pub fn any_board_enabled() -> bool {
+    BOARDS.iter().any(|b| board_now(b).enabled)
+}
+
+/// Dalla rete NMEA 2000 è arrivato almeno un messaggio da quando il core è partito.
+pub fn n2k_ever_seen() -> bool {
+    N2K_LAST.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
+
+/// Batterie e caricabatterie impostati per la lettura Bluetooth.
+pub fn power_configured() -> usize {
+    crate::setup::ble_targets().len() + crate::setup::victron_keys().len()
+}
+
+pub fn cameras_configured() -> usize {
+    crate::cameras::parse(&crate::setup::section("cameras")).len()
+}
+
 pub fn heltec_enabled() -> bool {
     HWant::now().enabled
 }
@@ -873,12 +897,12 @@ fn power_status() -> Value {
         "listening": b["listening"],
         "problem": b["problem"],
         "devices": devices,
-        "configured": crate::setup::ble_targets().len() + crate::setup::victron_keys().len(),
+        "configured": power_configured(),
     })
 }
 
 fn cameras_status() -> Value {
-    let n = crate::cameras::parse(&crate::setup::section("cameras")).len();
+    let n = cameras_configured();
     let v = crate::camvision::vision_report();
     json!({
         "allowed": cameras_allowed(),
