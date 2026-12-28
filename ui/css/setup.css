@@ -401,6 +401,9 @@ body.su-dragging .su-io-side.su-drop { background: color-mix(in srgb, var(--acce
 .st-verdict { border-left: 6px solid var(--good); }
 .st-verdict.warn { border-left-color: var(--warn); }
 .st-verdict.bad { border-left-color: var(--bad); }
+.st-access { display: flex; flex-direction: column; gap: 8px; }
+.st-access p { margin: 0; }
+.st-url { font: 700 26px ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
 .st-vh { display: flex; align-items: center; gap: 12px; font-size: 20px; }
 .st-vm { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--good); color: #fff; }
 .st-verdict.warn .st-vm { background: var(--warn); color: #000; }

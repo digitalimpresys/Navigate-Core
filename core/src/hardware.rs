@@ -307,6 +307,17 @@ fn board_now(b: &Board) -> BWant {
     board_want(&crate::setup::section("hardware"), b, toml.as_deref())
 }
 
+/// Gli indirizzi delle schede via cavo in uso, per riconoscere la loro rete.
+fn boards_ips() -> Vec<std::net::Ipv4Addr> {
+    BOARDS
+        .iter()
+        .map(board_now)
+        .chain([gyro_eth_now()])
+        .filter(|w| w.enabled)
+        .filter_map(|w| w.addr.split(':').next()?.parse().ok())
+        .collect()
+}
+
 /// La sorgente di core.toml è una delle schede che guida il Setup (allora non parte da sé).
 pub fn is_setup_board(s: &crate::config::SourceCfg) -> bool {
     BOARDS.iter().any(|b| {
@@ -852,6 +863,7 @@ async fn status(headers: HeaderMap, Query(q): Query<Q>) -> Response {
         "heltec": heltec,
         "demo": crate::demo::active(),
         "computer": computer(),
+        "net": crate::rete::status(&boards_ips(), Path::new("/.dockerenv").exists()),
     });
     if q.ports == Some(1) {
         out["ports"] = list_ports()

@@ -73,6 +73,32 @@ function board(hw, info) {
     </div>`;
 }
 
+// Come aprire Navigate da un tablet, telefono o computer: gli indirizzi li dà il core
+// (core/src/rete.rs). In Docker, o se la pagina è aperta da un nome su Internet, gli indirizzi
+// interni non servono: vale quello già usato da questo browser.
+const LOCAL_HOST = /^(localhost|127\.|\[::1\])/;
+const LAN_HOST = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)|\.(local|lan|home)$|^[^.]+$/;
+function access(net, kind) {
+  if (!net) return '';
+  const here = location.hostname, list = net.addresses || [];
+  const url = (ip) => `http://${ip}${net.port === 80 ? '' : `:${net.port}`}`;
+  const big = (u) => `<b class="st-url" data-i18n-skip>${esc(u)}</b>`;
+  const good = list.filter((a) => !a.boards);
+  let body;
+  if (!LOCAL_HOST.test(here) && (kind === 'docker' || (!LAN_HOST.test(here) && !list.some((a) => a.ip === here)))) {
+    body = `${big(location.origin)}<p class="muted-s">È l'indirizzo che stai usando adesso: aprilo uguale nel browser dell'altro apparecchio.</p>`;
+  } else if (kind === 'docker') {
+    body = '<p class="muted-s">Navigate gira in Docker e da qui non vede l\'indirizzo del computer. Dall\'altro apparecchio apri l\'indirizzo IP del computer seguito dalla porta scelta con Docker (di solito 8080).</p>';
+  } else if (!good.length) {
+    body = '<p class="muted-s">Nessuna rete collegata: collega il Raspberry al Wi-Fi o al router e l\'indirizzo compare qui.</p>';
+  } else {
+    body = good.map((a) => `<div>${big(url(a.ip))} <span class="muted-s">${a.wifi ? 'Wi-Fi' : 'Cavo di rete'}</span></div>`).join('')
+      + `<p class="muted-s">${good.length > 1 ? 'Usa quello della rete a cui è collegato l\'altro apparecchio: di solito è il primo.' : 'Scrivilo nel browser dell\'altro apparecchio, collegato alla stessa rete.'}</p>`
+      + list.filter((a) => a.boards).map((a) => `<p class="muted-s"><span data-i18n-skip>${esc(a.ip)}</span> <span>è la rete interna delle schede: dal tablet non si usa.</span></p>`).join('');
+  }
+  return `<div class="su-card mp-card st-access"><div class="st-vh"><b>Apri Navigate da un altro apparecchio</b></div>${body}</div>`;
+}
+
 export function initStatus(io) {
   const root = $('#su-status');
   let timer = null, last = null, hw = null, info = null;
@@ -107,7 +133,7 @@ export function initStatus(io) {
           : svc.error ? `<b class="bad">fermo</b>: ${esc(svc.error)}${/disconnect|ioctl/i.test(svc.error) ? ' · <b>si sblocca riavviando il Raspberry</b>' : ''}`
             : svc.hailo ? `<b class="good">al lavoro</b> con ${esc(svc.model || '?')}${svc.cameras?.length ? ` su ${svc.cameras.length} telecamer${svc.cameras.length > 1 ? 'e' : 'a'}` : ', nessuna telecamera col riconoscimento acceso'}`
               : 'servizio acceso senza Hailo';
-    root.querySelector('#st-body').innerHTML = `${board(hw, info)}
+    root.querySelector('#st-body').innerHTML = `${access(hw?.net, hw?.computer?.kind)}${board(hw, info)}
       <div class="su-card mp-card st-verdict ${v.level || ''}">
         <div class="st-vh"><span class="st-vm">${MARK[v.level] || ''}</span><b>${v.level === 'bad' ? 'Il Raspberry è al limite' : v.level === 'warn' ? 'Il Raspberry lavora molto' : 'Il Raspberry ha margine'}</b></div>
         <ul>${(v.why || []).map((w) => `<li>${esc(w)}</li>`).join('')}</ul>
