@@ -285,8 +285,10 @@ export function initHardware(io) {
   function heltecOptions(device) {
     const net = device === '8di8do';
     const list = ports.filter((p) => /Espressif|CP210/.test(p.path));
+    // Il core segna come "usate" tutte queste porte (non sono per il GPS): qui si possono scegliere.
+    // Serve con due schede uguali, per esempio la Heltec e la radio di Chimera: il nome ha il MAC.
     const opts = [`<option value="auto" ${device === 'auto' ? 'selected' : ''}>USB, automatica (cerca da sola)</option>`]
-      .concat(list.map((p) => `<option value="${esc(p.path)}" ${p.path === device ? 'selected' : ''} ${p.used && p.path !== device ? 'disabled' : ''}>USB: ${esc(p.name)}${p.used ? ' (già usata)' : ''}</option>`));
+      .concat(list.map((p) => `<option value="${esc(p.path)}" ${p.path === device ? 'selected' : ''}>USB: ${esc(p.name)}</option>`));
     if (!net && device !== 'auto' && !list.some((p) => p.path === device)) opts.push(`<option value="${esc(device)}" selected>${esc(device)} (non collegata)</option>`);
     opts.push(`<option value="8di8do" ${net ? 'selected' : ''}>Senza fili: ESP-NOW tramite la 8DI8DO</option>`);
     return opts.join('');
