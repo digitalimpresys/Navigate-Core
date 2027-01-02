@@ -15,6 +15,7 @@ import { initAutopilot, createPilotView } from './autopilot.js';
 import { createCamPip } from './campip.js';
 import { createAnchorView } from './anchor.js';
 import { createBoatsView } from './boats.js';
+import { extMarks, initExternal } from './external.js';
 import { createAisView } from './aisview.js';
 import { createCamerasView } from './cameras.js';
 import { createLogbookView } from './logbook.js';
@@ -373,7 +374,7 @@ function render(msg) {
     const an = g('anchor.position');
     realMap.update({
       own: p ? { lat: p.lat, lon: p.lon, est: p.est === true, errM: p.errM, heading: hdgAny, cog: g('nav.cog'), sog: g('nav.sog') } : null,
-      targets: g('ais.targets') || [],
+      targets: g('ais.targets') || [], external: extMarks(),
       wps, dest: next ? (routeWps ? next.index : 0) : null, route: routeWps || [],
       anchor: an ? { lat: an.lat, lon: an.lon, radius: g('anchor.radius') ?? 40, alarm: !!g('alarm.anchor') } : null,
     });
@@ -443,6 +444,7 @@ startDataSource(store.apply, (st) => {
     routesView = createRoutesView($('.view-routes:not(.view-anchor)'), { mapEl: $('#rt-map') });
     anchorView = createAnchorView($('.view-anchor'), { mapEl: $('#an-map'), coreBase: () => coreBase });
     pilotWin = initAutopilot(document.body, { open: () => openApp('pilot'), hiddenOn: () => document.querySelector('.view-pilot')?.classList.contains('active') });
+    initExternal(() => coreBase);
     boatsView = createBoatsView($('.view-boats'), {
       coreBase: () => coreBase,
       onUnread: (n) => { const b = $('#boats-badge'); b.hidden = !n; b.textContent = n; },

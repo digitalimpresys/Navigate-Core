@@ -191,6 +191,7 @@ export function createMap(container, opts = {}) {
     targets: [],        // barche LoRa e navi AIS (ais.targets): { name, lat, lon, cog rad, sog m/s, alarm, src }
     wps: [], dest: null, route: [], track: [], showTrack: true,
     anchor: null,       // { lat, lon, radius m, alarm }
+    external: [],       // nodi della rete esterna (external.js): posizioni indicative, niente allarmi
   };
   const tiles = new Map();
   let dirty = true;
@@ -430,6 +431,24 @@ export function createMap(container, opts = {}) {
       c.fillStyle = p.id === data.dest ? '#ff8a00' : '#ffd23f'; c.fill();
       c.lineWidth = 2; c.strokeStyle = '#1a1a1a'; c.stroke();
       label(p.name, x + 11, y + 5, '#fff');
+    }
+
+    // Nodi della rete esterna: rombo viola, più tenue se vecchi, cerchio tratteggiato dove la
+    // posizione è dichiarata imprecisa. Sotto le barche vere, che contano di più.
+    for (const n of data.external) {
+      const [x, y] = proj(n.lat, n.lon);
+      if (x < -200 || y < -200 || x > w + 200 || y > h + 200) continue;
+      c.save();
+      c.globalAlpha = Date.now() / 1000 - n.sentito > 7200 ? 0.5 : 0.95;
+      const r = (n.precisione_m || 0) / (156543.03 * Math.cos(n.lat * D2R) / 2 ** view.z);
+      if (r > 14) {
+        c.beginPath(); c.arc(x, y, Math.min(r, 4 * (w + h)), 0, Math.PI * 2);
+        c.setLineDash([3, 6]); c.lineWidth = 1.5; c.strokeStyle = '#b18cff'; c.stroke(); c.setLineDash([]);
+      }
+      c.beginPath(); c.moveTo(x, y - 7); c.lineTo(x + 7, y); c.lineTo(x, y + 7); c.lineTo(x - 7, y); c.closePath();
+      c.fillStyle = '#b18cff'; c.fill(); c.lineWidth = 1.5; c.strokeStyle = '#111'; c.stroke();
+      label(n.sigla, x + 11, y + 5, '#d8c6ff');
+      c.restore();
     }
 
     // Barche LoRa (verdi) e navi AIS (azzurre) vicine

@@ -329,12 +329,14 @@ const alarmsPage = initAlarms({
 function fillTraffic() {
   const tr = cfg.traffic || {};
   $$('[data-traffic]').forEach((el) => { el.checked = tr[el.dataset.traffic] !== false; });
+  $('#ext-net').value = cfg.external?.network === 'meshtastic' ? 'meshtastic' : 'none';
 }
 $$('[data-traffic]').forEach((el) => el.addEventListener('change', () => markDirty('traffic')));
+$('#ext-net').addEventListener('change', () => markDirty('traffic'));
 $('[data-save="traffic"]').addEventListener('click', () => {
   const traffic = {};
   $$('[data-traffic]').forEach((el) => { traffic[el.dataset.traffic] = el.checked; });
-  save('traffic', { traffic });
+  save('traffic', { traffic, external: { network: $('#ext-net').value } });
 });
 let trafficTimer = null;
 async function loadTraffic() {
@@ -351,6 +353,13 @@ async function loadTraffic() {
     else set('#tr-ais-state', `ricevitore attivo: ${a.messages} messaggi, l'ultimo ${a.lastAgeS ?? '?'} s fa · ${a.targets} navi sulla carta`, a.lastAgeS != null && a.lastAgeS < 120 ? 'good' : 'warn');
     set('#tr-lora-state', `${st.lora.targets} barche LoRa sulla carta`, '');
   }
+  let ex = null;
+  if (preview) ex = { network: 'none' };
+  else { try { const r = await api('GET', '/api/v1/external'); if (r.ok) ex = r.json; } catch { /* ignorato */ } }
+  if (!ex) set('#ext-state', 'il core non risponde', 'warn');
+  else if (ex.network === 'none') set('#ext-state', 'spenta', '');
+  else if (!ex.ok) set('#ext-state', ex.error, 'warn');
+  else set('#ext-state', `collegata: ${ex.nodes.length} nodi, ${ex.nodes.filter((n) => n.lat != null).length} con posizione`, 'good');
   trafficTimer = setTimeout(loadTraffic, 3000);
 }
 

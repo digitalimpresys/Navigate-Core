@@ -4,11 +4,13 @@
 import * as store from './store.js';
 import { keep, lang, t } from './i18n.js';
 import { loraQuiet } from './safety.js';
+import { extAge, extName, extState, onExternal } from './external.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const D2R = Math.PI / 180;
 const ALL = 'ALL';
+const EXT = 'EXT'; // rete esterna (Meshtastic…): una sola conversazione, di sola lettura
 const STATUS = { 1: 'in invio…', 2: 'inviato', 3: 'consegnato', 4: 'letto', 5: 'nessuna conferma' };
 const hex = (id) => (id >>> 0).toString(16).toUpperCase().padStart(8, '0');
 
@@ -111,6 +113,48 @@ export function createBoatsView(root, { coreBase, onUnread, onOpen }) {
     return [...c.values()];
   }
 
+  // ---- Rete esterna: messaggi e nodi ricevuti da Chimera. Nessun suono: il canale è pubblico.
+  let extSeen = null; // messaggi già letti su questo schermo
+  const extKey = (m) => `${m.da}/${m.id}`;
+  function extUnread() {
+    const all = extState().messages || [];
+    if (extSeen === null && extState().ok) extSeen = new Set(all.map(extKey)); // all'apertura non sono novità
+    return extSeen ? all.filter((m) => !extSeen.has(extKey(m))).length : 0;
+  }
+  function extRow() {
+    const s = extState();
+    if (s.network === 'none') return '';
+    const n = extUnread();
+    const sub = s.ok ? `${s.nodes.length} nodi · ${s.nodes.filter((x) => x.lat != null).length} con posizione` : `<span class="warn">${esc(s.error || '')}</span>`;
+    return `<button class="bt-row${sel === EXT ? ' on' : ''}" data-conv="${EXT}">
+        <span class="bt-name">${keep(extName())}${n ? ` <span class="bt-badge">${n}</span>` : ''}</span>
+        <span class="bt-sub">${sub}</span></button>`;
+  }
+  function renderExt() {
+    const s = extState();
+    const open = $('.bt-nodes', chat)?.open, top = $('.bt-nodes div', chat)?.scrollTop || 0;
+    const box0 = $('.bt-msgs', chat), stay = box0 && box0.scrollTop + box0.clientHeight < box0.scrollHeight - 40 ? box0.scrollTop : null;
+    (s.messages || []).forEach((m) => (extSeen ??= new Set()).add(extKey(m)));
+    const jumps = (n) => (n.mio ? t('la nostra scheda') : n.salti === 0 ? t('diretto') : n.salti == null ? '' : t(n.salti === 1 ? '1 salto' : `${n.salti} salti`));
+    chat.innerHTML = `<div class="bt-top"><div class="bt-head">${keep(extName())}</div>
+        <div class="muted-s">${s.ok ? t('Rete pubblica, solo ricezione. Non è un mezzo di soccorso: in emergenza usa il VHF.') : esc(s.error || '')}</div></div>
+      <div class="bt-msgs">${(s.messages || []).length ? s.messages.map((m) => `<div class="bt-msg">
+          <div class="bt-from">${keep(m.da_nome)}${m.a_tutti ? '' : ` · ${t('privato')}`}</div>
+          <div class="bt-text">${keep(m.testo)}</div><div class="bt-meta">${extAge(m.ora)}</div></div>`).join('')
+        : `<div class="rt-empty">${t('Nessun messaggio')}</div>`}</div>
+      <details class="bt-nodes"${open ? ' open' : ''}><summary>${t('Nodi sentiti')} (${(s.nodes || []).length})</summary><div>${(s.nodes || []).map((n) =>
+        `<p><b>${keep(n.nome)}</b> · <span class="muted-s">${[jumps(n), extAge(n.sentito), n.lat != null ? t('con posizione') : '', n.via_internet ? t('via internet') : ''].filter(Boolean).join(' · ')}</span></p>`).join('')}</div></details>`;
+    const box = $('.bt-msgs', chat);
+    box.scrollTop = stay ?? box.scrollHeight;
+    $('.bt-nodes div', chat).scrollTop = top;
+  }
+  onExternal((s) => {
+    if (sel === EXT && s.network === 'none') sel = ALL;
+    if (!root.classList.contains('active')) return;
+    renderList();
+    if (sel === EXT) renderExt();
+  });
+
   async function markRead() {
     if (!root.classList.contains('active') || !msgs.some((m) => m.unread && convOf(m) === sel)) return;
     const body = new URLSearchParams(sel === ALL ? { all: '1' } : { peer: sel });
@@ -128,10 +172,11 @@ export function createBoatsView(root, { coreBase, onUnread, onOpen }) {
       return `<button class="bt-row${c.id === sel ? ' on' : ''}${t?.alarm ? ' alarm' : ''}" data-conv="${c.id}">
         <span class="bt-name">${keep(c.name)}${c.unread ? ` <span class="bt-badge">${c.unread}</span>` : ''}</span>
         <span class="bt-sub">${sub}</span></button>`;
-    }).join('');
+    }).join('') + extRow();
   }
 
   function renderChat() {
+    if (sel === EXT) { renderExt(); return; }
     const old = $('.bt-send input', chat);
     const draft = old?.value || '', focused = old && document.activeElement === old;
     const c = conversations().find((x) => x.id === sel) || { id: sel, name: sel };

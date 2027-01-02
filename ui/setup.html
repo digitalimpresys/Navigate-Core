@@ -315,6 +315,13 @@
               <p class="muted-s mp-sub">Le barche con il nostro sistema sentite dalla Heltec, anche senza AIS. Una barca che ha AIS e LoRa compare una volta sola.</p>
               <span class="su-state" id="tr-lora-state">…</span>
             </div>
+            <div class="su-card mp-card">
+              <b>Rete esterna</b>
+              <label class="su-field"><span>Rete</span><select class="set-input" id="ext-net">
+                <option value="none">Nessuna</option><option value="meshtastic">Meshtastic</option><option value="meshcore" disabled>MeshCore (in arrivo)</option></select></label>
+              <p class="muted-s mp-sub">Nodi e messaggi di una rete di appassionati, con una scheda radio a parte e Navigate Core Chimera. Una rete alla volta, solo in ricezione. Le posizioni sono indicative e non danno l'allarme di collisione. Non è un mezzo di soccorso: in emergenza usa il VHF.</p>
+              <span class="su-state" id="ext-state">…</span>
+            </div>
             <p class="muted su-note">Senza spunta le barche di quella fonte non compaiono sulla carta né nel radar e non danno l'allarme di collisione. La tua barca non compare mai: il core la riconosce dall'MMSI scritto in Barca. Non è un radar: dove non c'è nessuno potrebbe esserci una barca senza AIS né LoRa.</p>
           </div>
 

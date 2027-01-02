@@ -34,6 +34,8 @@ pub fn init(cfg: &Config) {
 /// Quello che il core sente o ha impostato, per le voci senza una scelta nel Setup.
 #[derive(Default)]
 struct Seen {
+    /// Rete esterna scelta nel Setup (Chimera): i suoi messaggi stanno nella pagina LoRa.
+    external: bool,
     heltec: bool,
     gyro: bool,
     board: bool,
@@ -71,6 +73,7 @@ impl Seen {
                 .any(|p| real(p).is_some_and(|e| names.iter().any(|n| **n == *e.src)))
         };
         Seen {
+            external: crate::chimera::enabled(),
             heltec: hardware::heltec_enabled(),
             gyro: hardware::gyro_eth_enabled() || real("sys.imu.calibration").is_some(),
             board: hardware::any_board_enabled(),
@@ -96,7 +99,7 @@ fn items(hw: &Value, traffic: &Value, demo: bool, seen: &Seen) -> Value {
         // Schermata Vento della Navigazione: barca a vela con gli strumenti del vento.
         "wind": !seen.motor_boat && (on("n2k", seen.n2k) || seen.wind_0183),
         "pilot": on("pilot", seen.pilot),
-        "boats": on("heltec", seen.heltec) && shown("lora"),
+        "boats": (on("heltec", seen.heltec) && shown("lora")) || seen.external,
         "ais": on("ais", seen.ais) && shown("ais"),
         "cameras": on("cameras", seen.cameras),
         "energy": on("power", seen.power),
@@ -195,5 +198,14 @@ mod tests {
         let v = items(&hw, &json!({ "lora": false }), true, &none);
         assert_eq!(v["boats"], false);
         assert_eq!(v["ais"], true);
+        // solo con la rete esterna la pagina LoRa c'è comunque
+        let ext = Seen {
+            external: true,
+            ..Seen::default()
+        };
+        assert_eq!(
+            shown(&items(&json!({}), &json!({}), false, &ext)),
+            ["boats"]
+        );
     }
 }

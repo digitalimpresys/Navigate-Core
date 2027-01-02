@@ -191,6 +191,13 @@ via AIS sia via LoRa (entro 60 m, stessa velocità) compare una volta. `!AIVDO` 
 Setup → Barca (il nostro trasponder) non sono traffico. Setup → Traffico accende o spegne AIS e
 LoRa (sezione `traffic`); `GET /api/v1/traffic` dà messaggi ricevuti e bersagli.
 
+**Rete esterna (Meshtastic, poi MeshCore).** `core/src/chimera.rs` interroga in locale
+(`127.0.0.1:8095/stato`) il programma separato Navigate Core Chimera, che legge la scheda radio, e dà
+nodi e messaggi alle pagine con `GET /api/v1/external`. La rete si sceglie in Setup → Traffico
+(sezione `external` di setup.json), una alla volta; solo ricezione. Questi nodi non entrano in
+`ais.targets`: la posizione è indicativa e non fa scattare l'allarme di collisione. In carta sono
+rombi viola; messaggi e nodi stanno nella pagina LoRa.
+
 **Mappe offline e livelli.** Il core serve la mappa di sfondo in `/tiles/z/x/y.jpg` e i livelli
 sopra la mappa in `/layers/<id>/z/x/y.png` (`depth` e `contours` disegnati da `deploy/raspberry-pi/profondita.py`
 dalla griglia EMODnet Bathymetry, con colori per acque basse e linee a 2-50 m, perché i livelli

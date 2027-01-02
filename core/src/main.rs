@@ -16,6 +16,7 @@ mod cameras;
 mod camptz;
 mod camvideo;
 mod camvision;
+mod chimera;
 mod config;
 mod copia;
 mod demo;
@@ -302,6 +303,7 @@ async fn main() {
         .merge(camalarm::router())
         .merge(logbook::router(logbook))
         .merge(ais::router())
+        .merge(chimera::router())
         .merge(routesim::router(onboard_app.clone()))
         .merge(demo::router())
         .merge(licenza::router())
